@@ -2051,8 +2051,8 @@ impl<'a> Invocation<'a> {
                     self.status = 1;
                     return;
                 }
-                if name == "bg" && !self.options.monitor.unwrap_or(false) {
-                    self.report(&descriptors[2], "bg: job control is disabled");
+                if matches!(name, "fg" | "bg") && !self.options.monitor.unwrap_or(false) {
+                    self.report(&descriptors[2], &format!("{name}: job control is disabled"));
                     self.status = 1;
                     return;
                 }
@@ -2086,10 +2086,9 @@ impl<'a> Invocation<'a> {
                     Err(io::Error::other("unexpected job arguments"))
                 } else {
                     match name {
-                        "fg" => jobs.resume(
-                            selector,
-                            self.options.notify && self.options.monitor.unwrap_or(false),
-                        ),
+                        "fg" => jobs.resume(selector, self.options.notify, |text| {
+                            descriptors[1].write(text)
+                        }),
                         "wait" => jobs.wait_background(
                             args,
                             self.options.interactive

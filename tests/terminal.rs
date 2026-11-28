@@ -738,3 +738,39 @@ fn bg_defaults_to_the_latest_suspended_job_and_requires_monitoring() {
     assert_eq!(read("empty-err"), "zledsh: bg: no suspended job\n");
     tty.finish();
 }
+
+#[test]
+fn fg_restores_job_modes_and_separates_announcement_from_errors() {
+    let mut tty = Terminal::start("fg-modes> ", &[("TERM", "dumb")], |home| {
+        executable(
+            &home.join("pause"),
+            "stty -echo; stty -g > stopped-mode\nkill -s STOP \"$$\"\nstty -g > resumed-mode\nstty echo\nexit 23\n",
+        );
+    });
+    tty.expect("fg-modes> ");
+    tty.send("stty -g > shell-mode; ./pause\n");
+    tty.expect(" Stopped (");
+    tty.expect("fg-modes> ");
+    tty.send("stty -g > prompt-mode; set +m; fg %1 > disabled-out 2> disabled-err; printf 'disabled:%s\\n' \"$?\"; set -m; jobs %1 > still-stopped\n");
+    tty.expect("\r\ndisabled:1\r\n");
+    tty.expect("fg-modes> ");
+    tty.send("fg %99 > missing-out 2> missing-err; printf 'missing:%s\\n' \"$?\"; fg -- %1 > announced 2> fg-err; printf 'job:%s\\n' \"$?\"; stty -g > final-mode\n");
+    tty.expect("\r\nmissing:1\r\njob:23\r\n");
+    tty.expect("fg-modes> ");
+    let read = |name| std::fs::read_to_string(tty.home().join(name)).unwrap();
+    assert_eq!(read("prompt-mode"), read("shell-mode"));
+    assert_ne!(read("stopped-mode"), read("shell-mode"));
+    assert_eq!(read("resumed-mode"), read("stopped-mode"));
+    assert_eq!(read("final-mode"), read("shell-mode"));
+    assert!(read("still-stopped").contains("Stopped"));
+    assert_eq!(read("disabled-out"), "");
+    assert_eq!(
+        read("disabled-err"),
+        "zledsh: fg: job control is disabled\n"
+    );
+    assert_eq!(read("missing-out"), "");
+    assert_eq!(read("missing-err"), "zledsh: fg: no matching job\n");
+    assert_eq!(read("announced"), "./pause\n");
+    assert_eq!(read("fg-err"), "");
+    tty.finish();
+}

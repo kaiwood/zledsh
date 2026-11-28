@@ -517,11 +517,27 @@ impl Foreground {
         self.wait(job, terminal, cancel_on_stop, notify, label)
     }
 
-    pub fn resume(&mut self, selector: Option<&str>, notify: bool) -> io::Result<u8> {
+    pub fn resume(
+        &mut self,
+        selector: Option<&str>,
+        notify: bool,
+        announce: impl FnOnce(&str) -> io::Result<()>,
+    ) -> io::Result<u8> {
         self.refresh()?;
+        let index = match selector {
+            Some(selector) => self.select(Some(selector), false)?,
+            None => self
+                .jobs
+                .iter()
+                .enumerate()
+                .filter(|(_, job)| job.done.is_none())
+                .max_by_key(|(_, job)| job.activity)
+                .map(|(index, _)| index)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no matching job"))?,
+        };
         let terminal = self.terminal()?;
-        let index = self.select(selector, false)?;
-        let mut job = self.jobs.remove(index);
+        let job = &mut self.jobs[index];
+        announce(&format!("{}\n", job.label))?;
         if let Some(modes) = job.modes {
             set_attributes(&modes)?;
         }
@@ -529,6 +545,7 @@ impl Foreground {
         if job.stopped {
             job.resume()?;
         }
+        let job = self.jobs.remove(index);
         self.wait(job.pipeline, terminal, false, notify, job.label)
     }
 
