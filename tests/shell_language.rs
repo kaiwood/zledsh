@@ -538,6 +538,32 @@ fn set_listing_does_not_execute_literal_shell_syntax() {
     assert!(!dir.path().join("marker").exists());
 }
 
+#[test]
+fn set_listing_round_trips_non_utf8_values() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let value = b"text\xff7 ' \t\n\n";
+    assert_output(
+        shell(dir.path())
+            .args(["-c", "LIST_NATIVE=$1; set > saved", "set-test"])
+            .arg(std::ffi::OsStr::from_bytes(value))
+            .output()
+            .unwrap(),
+        0,
+        "",
+        "",
+    );
+    assert_output_bytes(
+        shell(dir.path())
+            .args(["-c", r#". ./saved; printf '%s' "$LIST_NATIVE""#])
+            .output()
+            .unwrap(),
+        0,
+        value,
+        "",
+    );
+}
+
 // POSIX.1-2024 export -p: the listing can be used as shell input.
 #[test]
 fn export_p_round_trips_set_and_unset_exports() {

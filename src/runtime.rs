@@ -2056,9 +2056,7 @@ impl<'a> Invocation<'a> {
                 .collect();
             variables.extend(self.variables.clone());
             for (name, value) in variables {
-                let value =
-                    String::from_utf8(value).map_err(|_| "set listing requires UTF-8 values")?;
-                let quoted = quote_value(&value);
+                let quoted = quote_scalar(&value);
                 output
                     .write(&format!("{name}={quoted}\n"))
                     .map_err(|error| error.to_string())?;
