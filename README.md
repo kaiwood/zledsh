@@ -79,7 +79,7 @@ Use `set -v` (`set -o verbose`) to echo shell input to stderr as it is read. Use
 
 Verbose input and traces can reveal secrets in terminal scrollback and explicit redirections, even while history is paused. zledsh does not add diagnostic output to history and drops agent output snapshots that overlap its own or its native workers’ diagnostic writes. This does not redact ordinary command output or traces from independently launched shells.
 
-Use `readonly name=value` to protect a shell variable from reassignment or `unset`. `export name` can still export the existing value. `readonly -p` lists the protected variables.
+Use `readonly name=value` to protect a shell variable from reassignment or `unset`. `export name` can still export the existing value. `readonly -p` lists protected variables as reusable commands, including non-UTF-8 values.
 
 Use `export -p` to list exported shell variables as reusable `export` commands. The listing preserves non-UTF-8 values and distinguishes unset names from empty values.
 

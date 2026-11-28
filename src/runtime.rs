@@ -1196,7 +1196,10 @@ impl<'a> Invocation<'a> {
             }
             return;
         }
-        let text_args = if matches!(name, "exec" | "export" | "cd" | "set" | "printf") {
+        let text_args = if matches!(
+            name,
+            "exec" | "export" | "cd" | "set" | "printf" | "readonly"
+        ) {
             Vec::new()
         } else {
             match text_operands(args) {
@@ -1460,7 +1463,7 @@ impl<'a> Invocation<'a> {
                 };
             }
             "readonly" => {
-                self.status = match self.mark_readonly(args, &descriptors[1]) {
+                self.status = match self.mark_readonly(&argv[1..], &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
                         report(&descriptors[2], &format!("readonly: {error}"));
@@ -2559,13 +2562,13 @@ impl<'a> Invocation<'a> {
         Ok(step.status)
     }
 
-    fn mark_readonly(&mut self, args: &[String], output: &Descriptor) -> Result<(), String> {
+    fn mark_readonly(&mut self, args: &[OsString], output: &Descriptor) -> Result<(), String> {
         if args.is_empty() || args == ["-p"] {
             let mut names: Vec<_> = self.readonly.iter().collect();
             names.sort_unstable();
             for name in names {
-                let binding = match self.variable(name) {
-                    Some(value) => format!("{name}={}", quote_value(&value)),
+                let binding = match self.variable_os(name) {
+                    Some(value) => format!("{name}={}", quote_scalar(value.as_bytes())),
                     None => name.clone(),
                 };
                 output
@@ -2574,12 +2577,23 @@ impl<'a> Invocation<'a> {
             }
             return Ok(());
         }
-        for arg in args.strip_prefix(&[String::from("--")]).unwrap_or(args) {
-            let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        let args = match args {
+            [flag, rest @ ..] if flag == "--" => rest,
+            _ => args,
+        };
+        for arg in args {
+            let bytes = arg.as_bytes();
+            let boundary = bytes
+                .iter()
+                .position(|&byte| byte == b'=')
+                .unwrap_or(bytes.len());
+            let name = std::str::from_utf8(&bytes[..boundary]).unwrap_or_default();
             if !valid_name(name) {
                 return Err("expected a variable name or assignment".into());
             }
-            self.assign(arg)?;
+            if let Some(value) = bytes.get(boundary + 1..) {
+                self.assign_bytes(name, value.to_vec())?;
+            }
             self.readonly.insert(name.into());
         }
         Ok(())
@@ -2591,13 +2605,6 @@ impl<'a> Invocation<'a> {
         } else {
             Ok(())
         }
-    }
-
-    fn assign(&mut self, assignment: &str) -> Result<(), String> {
-        if let Some((name, value)) = assignment.split_once('=') {
-            self.assign_value(name, value.into())?;
-        }
-        Ok(())
     }
 
     fn assign_value(&mut self, name: &str, value: String) -> Result<(), String> {

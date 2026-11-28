@@ -669,6 +669,50 @@ printf '<%s>\n' "$fixed" "${missing-unset}"
 }
 
 #[test]
+fn readonly_p_round_trips_native_empty_and_unset_values() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    assert_output(
+        shell(dir.path())
+            .env("NATIVE", std::ffi::OsStr::from_bytes(b"a\xff7\n"))
+            .args([
+                "-c",
+                "WRITABLE=ordinary; readonly NATIVE EMPTY= MISSING; readonly -p > saved",
+            ])
+            .output()
+            .unwrap(),
+        0,
+        "",
+        "",
+    );
+    let listing = fs::read_to_string(dir.path().join("saved")).unwrap();
+    assert!(listing.lines().any(|line| line == "readonly MISSING"));
+    assert!(!listing.contains("WRITABLE"));
+    assert_output_bytes(
+        shell(dir.path())
+            .args(["-c", r#". ./saved; printf '<%s><%s><%s>' "${NATIVE-unset}" "${EMPTY-unset}" "${MISSING-unset}""#])
+            .output()
+            .unwrap(),
+        0, b"<a\xff7\n><><unset>", "",
+    );
+    for (action, diagnostic) in [
+        ("NATIVE=new", "NATIVE: read-only variable"),
+        ("unset NATIVE", "unset: NATIVE: read-only variable"),
+        ("MISSING=new", "MISSING: read-only variable"),
+    ] {
+        assert_output(
+            shell(dir.path())
+                .args(["-c", &format!(". ./saved; {action}; printf unexpected")])
+                .output()
+                .unwrap(),
+            2,
+            "",
+            &format!("zledsh: {diagnostic}\n"),
+        );
+    }
+}
+
+#[test]
 fn readonly_rejects_indirect_writes_and_does_not_leak_a_function_local() {
     let home = tempfile::tempdir().unwrap();
     let output = shell(home.path())
