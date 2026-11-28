@@ -202,6 +202,25 @@ printf '%s' new 1<>output
 // POSIX Shell Command Language 2.7.4.
 // POSIX.1-2024 2.2.1 and 2.7.4: a line join does not quote a delimiter.
 #[test]
+fn here_document_joins_lines_before_testing_the_delimiter() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "value=expanded\n/bin/cat <<END\nnot a delimiter: \\\nEND\n$value:$((1 + 2)):$(printf word)\n END\nEND";
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .args(["-c", source])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"not a delimiter: END\nexpanded:3:word\n END\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn continued_here_delimiters_keep_their_quoting_mode() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"value=expanded

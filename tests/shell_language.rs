@@ -841,6 +841,25 @@ printf '%s:%s\n' "$x" "${changed-unset}"
     );
 }
 
+// POSIX.1-2024 2.9.1: an empty expansion is not the command name.
+#[test]
+fn empty_command_words_and_assignment_only_status_follow_expansion() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"unset missing
+$missing printf '%s\n' selected
+value=$(printf stored; exit 23)
+printf '%s:%s\n' "$?" "$value"
+first=one second=$first
+printf '%s:%s\n' "$?" "$second"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "selected\n23:stored\n0:one\n",
+        "",
+    );
+}
+
 #[test]
 fn assignment_prefixes_have_command_local_scope_except_for_special_builtins() {
     let home = tempfile::tempdir().unwrap();
