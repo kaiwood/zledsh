@@ -1156,7 +1156,7 @@ fn redirect(input: &mut Source<'_>) -> ParseResult<Option<Redirect>> {
                 return Ok(Some(Redirect::HereString { fd, word }));
             }
             let strip_tabs = ahead.next_if_eq(&'-').is_some();
-            while ahead.next_if(|ch| matches!(ch, ' ' | '\t')).is_some() {}
+            skip_space(&mut ahead)?;
             let (delimiter, expand) = here_delimiter(&mut ahead)?;
             let document = HereDocument {
                 text: Rc::default(),
@@ -1203,7 +1203,14 @@ pub(crate) fn descriptor_number(text: &str) -> Option<usize> {
 fn here_delimiter(input: &mut Source<'_>) -> ParseResult<(String, bool)> {
     let mut text = String::new();
     let mut quoted = false;
-    while let Some(ch) = input.next_if(|&ch| !boundary(ch) && ch != '(') {
+    loop {
+        skip_continuations(input)?;
+        let Some(ch) = input.next_if(|&ch| !boundary(ch) && ch != '(') else {
+            break;
+        };
+        if ch == '$' {
+            skip_continuations(input)?;
+        }
         match ch {
             '\'' => {
                 quoted = true;
@@ -1231,7 +1238,6 @@ fn here_delimiter(input: &mut Source<'_>) -> ParseResult<(String, bool)> {
                 }
             }
             '\\' => match input.next() {
-                Some('\n') => {}
                 Some(ch) => {
                     quoted = true;
                     text.push(ch);

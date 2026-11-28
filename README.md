@@ -132,7 +132,7 @@ Use `${#value}` to get a value’s character count. `${value:=default}` sets and
 
 An unquoted backslash followed by a newline joins physical lines. Reserved words, alias names, assignments, and redirect descriptor prefixes can span those lines; a continuation does not quote the joined text. For example, `&&`, `||`, case terminators, and redirection operators such as `>>` can continue between their characters without adding a space. Function and `for` variable names and parameter expansions, such as `${name:-word}`, can also span a continuation.
 
-Use `$'…'` for quoted text with escapes, such as `$'first\nsecond'`. The result stays one argument. Escapes in words can produce non-UTF-8 bytes; a NUL escape ends the quoted value. Here-document delimiters still require UTF-8.
+Use `$'…'` for quoted text with escapes, such as `$'first\nsecond'`. The result stays one argument. Escapes in words can produce non-UTF-8 bytes; a NUL escape ends the quoted value. Here-document delimiters can span a continuation and still require UTF-8.
 
 Unquoted parameter expansions and `$(...)` results in command arguments are split using `IFS` (space, tab, and newline by default). A custom `IFS` is interpreted in the selected `LC_CTYPE` locale; splitting keeps every byte that is not part of a delimiter. Quote expansions like `"$value"` to keep whitespace and empty values in one argument. Assignments, redirection filenames, and here-document bodies are not field-split.
 
