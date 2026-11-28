@@ -167,6 +167,19 @@ fn run_shell(
                         .encode(line.as_bytes())
                         .expect("UTF-8 editor input"),
                 ),
+                Line::ViEdited(line) => {
+                    let Ok(edited) = invocation.source_encoding.encode(line.as_bytes()) else {
+                        unreachable!("vi returned UTF-8 input");
+                    };
+                    invocation.interactive_history = Some(history);
+                    invocation.run_vi_edit(&edited, input);
+                    history = invocation
+                        .interactive_history
+                        .take()
+                        .expect("interactive history");
+                    last_command = None;
+                    continue;
+                }
                 Line::Cancelled => {
                     source.clear();
                     invocation.status = 130;

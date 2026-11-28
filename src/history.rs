@@ -51,6 +51,12 @@ impl History {
         self.entries.iter().map(|(_, command)| command.as_str())
     }
 
+    pub(crate) fn numbered(&self, number: usize) -> Option<usize> {
+        self.entries
+            .binary_search_by_key(&number, |entry| entry.0)
+            .ok()
+    }
+
     pub(crate) fn fc(&mut self, args: &[String]) -> Result<Fc, String> {
         if self.paused {
             return Err("history is paused".into());

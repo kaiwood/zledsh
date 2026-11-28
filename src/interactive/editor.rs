@@ -1,4 +1,5 @@
 mod completion_menu;
+mod vi;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -19,6 +20,7 @@ pub(super) struct EditorTerminal {
     original: libc::termios,
     editor: libc::termios,
     kills: KillRing,
+    vi: vi::Session,
 }
 
 impl EditorTerminal {
@@ -32,6 +34,7 @@ impl EditorTerminal {
             original,
             editor: editor_attributes(original),
             kills: KillRing::default(),
+            vi: vi::Session::default(),
         })
     }
 
@@ -44,6 +47,7 @@ impl EditorTerminal {
 
     pub(super) fn clear_kill_ring(&mut self) {
         self.kills.clear();
+        self.vi = vi::Session::default();
     }
 
     pub(super) fn read_line(
@@ -60,6 +64,12 @@ impl EditorTerminal {
         set_attributes(&self.editor)?;
         let mut stderr = io::stderr().lock();
         let kills = (!history.paused).then_some(&mut self.kills);
+        let mut private_vi = vi::Session::default();
+        let vi = if history.paused {
+            &mut private_vi
+        } else {
+            &mut self.vi
+        };
         let line = stderr
             .write_all(b"\x1b[?2004h")
             .and_then(|()| write_prompt(&mut stderr, prompt))
@@ -71,7 +81,7 @@ impl EditorTerminal {
                     primary.then_some(history),
                     kills,
                     shell,
-                    (draft, &self.original, &self.editor),
+                    (draft, &self.original, &self.editor, vi),
                 )
             });
         stderr.write_all(b"\x1b[?2004l")?;
@@ -97,6 +107,7 @@ impl Drop for EditorTerminal {
 
 pub(super) enum Line {
     Submitted(String),
+    ViEdited(String),
     Cancelled,
     EofKey,
     End,
@@ -193,7 +204,7 @@ fn read_keys(
     mut history: Option<&mut History>,
     mut kills: Option<&mut KillRing>,
     shell: &mut Invocation<'_>,
-    (draft, cooked, raw): (String, &libc::termios, &libc::termios),
+    (draft, cooked, raw, vi_session): (String, &libc::termios, &libc::termios, &mut vi::Session),
 ) -> io::Result<Line> {
     let primary = history.is_some();
     // Only the last prompt row belongs to the editable line. Reprint the
@@ -210,12 +221,21 @@ fn read_keys(
     echo.flush()?;
     let mut line = draft.into_bytes();
     let mut cursor = line.len();
-    let mut vi = shell.options.vi.then(ViMode::default);
+    let mut vi = shell.options.vi.then(vi::Mode::default);
     let mut pending_vi_byte = None;
     loop {
         let next = match pending_vi_byte.take() {
             Some(byte) => Some(Key::Byte(byte)),
-            None => read_key(input, shell)?,
+            None => match vi.as_mut().and_then(|mode| mode.macros.pop_front()) {
+                Some(27) => Some(Key::Escape),
+                Some(byte) => Some(Key::Byte(byte)),
+                None => {
+                    if let Some(mode) = &mut vi {
+                        mode.macro_bytes = 0;
+                    }
+                    read_key(input, shell)?
+                }
+            },
         };
         let Some(mut key) = next else { break };
         if let Key::EscapeThen(byte) = key {
@@ -223,7 +243,196 @@ fn read_keys(
             key = Key::Escape;
         }
         if let Some(mode) = &mut vi {
-            key = mode.translate(key, input, cooked)?;
+            let mut screen =
+                completion_menu::Screen::new(input_prompt, &display_draft(&line[..cursor]));
+            let locale = shell.matching_locale();
+            let action = || mode.key(key, &mut line, &mut cursor, vi_session, cooked);
+            let action = match locale {
+                Some(locale) => locale.with(action),
+                None => action(),
+            };
+            key = match action {
+                vi::Action::Key(Key::ViQuote) => {
+                    let byte = match mode.macros.pop_front() {
+                        Some(byte) => Some(byte),
+                        None => read_key_byte(input)?,
+                    };
+                    byte.map_or(Key::Bell, Key::Literal)
+                }
+                vi::Action::Key(key) => key,
+                vi::Action::Alias(letter) => {
+                    if let Some(alias) = shell.editor_alias(&format!("_{}", char::from(letter))) {
+                        mode.macro_bytes = mode.macro_bytes.saturating_add(alias.len());
+                        if mode.macro_bytes <= 4096 {
+                            for byte in alias.bytes().rev() {
+                                mode.macros.push_front(byte);
+                            }
+                            continue;
+                        }
+                        mode.macros.clear();
+                        Key::Bell
+                    } else {
+                        continue;
+                    }
+                }
+                vi::Action::Complete(op) => {
+                    if vi_pathnames(shell, mode, op, &mut line, &mut cursor, echo, &mut screen)? {
+                        Key::ViRedraw
+                    } else {
+                        Key::Bell
+                    }
+                }
+                vi::Action::History(b'v', number) => {
+                    if history.as_deref().is_none_or(|history| history.paused) {
+                        echo.write_all(b"\x07")?;
+                        echo.flush()?;
+                        continue;
+                    }
+                    let mut selected = None;
+                    if let Some(number) = number {
+                        selected = history.as_deref_mut().filter(|h| !h.paused).and_then(|h| {
+                            h.refresh();
+                            h.entries()
+                                .nth(h.numbered(number)?)
+                                .map(|s| s.as_bytes().to_vec())
+                        });
+                        if selected.is_none() {
+                            echo.write_all(b"\x07")?;
+                            echo.flush()?;
+                            continue;
+                        }
+                    }
+                    screen.draw(echo, &line, line.len(), None)?;
+                    echo.write_all(b"\x1b[?2004l\n")?;
+                    echo.flush()?;
+                    set_attributes(cooked)?;
+                    let edited = edit_draft(shell, selected.as_deref().unwrap_or(&line), true);
+                    set_attributes(raw)?;
+                    match edited {
+                        Ok(Some(mut text)) => {
+                            text.push(b'\n');
+                            return String::from_utf8(text)
+                                .map(Line::ViEdited)
+                                .map_err(io::Error::other);
+                        }
+                        Ok(None) => {}
+                        Err(error) => writeln!(echo, "zledsh: edit draft: {error}")?,
+                    }
+                    echo.write_all(b"\x1b[?2004h")?;
+                    echo.write_all(header.as_bytes())?;
+                    screen = completion_menu::Screen::new(input_prompt, "").at_start();
+                    screen.draw(echo, &line, cursor, None)?;
+                    echo.flush()?;
+                    continue;
+                }
+                vi::Action::History(op, count) => {
+                    let Some(history) = history.as_deref_mut().filter(|h| !h.paused) else {
+                        echo.write_all(b"\x07")?;
+                        echo.flush()?;
+                        continue;
+                    };
+                    if history_index.is_none() {
+                        history.refresh();
+                    }
+                    let len = history.entries().len();
+                    let at = history_index.unwrap_or(len);
+                    let amount = count.unwrap_or(1);
+                    if op == b'_' {
+                        let word = history.entries().next_back().and_then(|s| match count {
+                            Some(count) => s.split_ascii_whitespace().nth(count - 1),
+                            None => s.split_ascii_whitespace().next_back(),
+                        });
+                        if let Some(word) = word {
+                            let at = next_char(&line, cursor);
+                            mode.insert(
+                                &mut line,
+                                &mut cursor,
+                                at..at,
+                                format!(" {word}").as_bytes(),
+                            );
+                            screen.draw(echo, &line, cursor, None)?;
+                        } else {
+                            echo.write_all(b"\x07")?;
+                        }
+                        echo.flush()?;
+                        continue;
+                    }
+                    let mut bell = false;
+                    let target = match op {
+                        b'k' | b'-' => at.checked_sub(amount),
+                        b'j' | b'+' => {
+                            let next = at.saturating_add(amount);
+                            bell = next > len;
+                            Some(next.min(len))
+                        }
+                        b'G' => count.map_or((len > 0).then_some(0), |n| history.numbered(n)),
+                        _ => {
+                            if matches!(op, b'/' | b'?') {
+                                screen.clear(echo)?;
+                                echo.write_all(&[op])?;
+                                echo.flush()?;
+                                match vi_search_input(input, echo, shell, cooked)? {
+                                    ViSearchInput::Pattern(pattern) => {
+                                        let pattern = if pattern.is_empty() {
+                                            vi_session.search.as_ref().map(|(_, s)| s.clone())
+                                        } else {
+                                            Some(pattern)
+                                        };
+                                        if let Some(pattern) = pattern {
+                                            vi_session.search = Some((op == b'/', pattern));
+                                        }
+                                    }
+                                    ViSearchInput::Cancelled => return Ok(Line::Cancelled),
+                                    ViSearchInput::Interrupted => {}
+                                    ViSearchInput::End => return Ok(Line::End),
+                                }
+                                echo.write_all(b"\r\n")?;
+                                screen = completion_menu::Screen::new(input_prompt, "").at_start();
+                            }
+                            vi_session.search.as_ref().and_then(|(backward, pattern)| {
+                                vi_search(history, shell, at, *backward ^ (op == b'N'), pattern)
+                            })
+                        }
+                    };
+                    if let Some(target) = target {
+                        if history_index.is_none() && target < len {
+                            saved_draft = (line.clone(), cursor);
+                        }
+                        if target != at {
+                            history_index = (target < len).then_some(target);
+                            (line, cursor) = history.entries().nth(target).map_or_else(
+                                || saved_draft.clone(),
+                                |s| (s.as_bytes().to_vec(), 0),
+                            );
+                            mode.copied();
+                        }
+                    } else {
+                        bell = true;
+                    }
+                    if bell {
+                        echo.write_all(b"\x07")?;
+                    }
+                    screen.draw(echo, &line, cursor, None)?;
+                    echo.flush()?;
+                    continue;
+                }
+            };
+            if key == Key::Ignored {
+                continue;
+            }
+            // vi moved the buffer before dispatching the redraw or submission.
+            if key == Key::ViSubmit {
+                screen.draw(echo, &line, line.len(), None)?;
+                line.push(b'\n');
+                return String::from_utf8(line)
+                    .map(Line::Submitted)
+                    .map_err(io::Error::other);
+            }
+            if matches!(key, Key::ViRedraw) {
+                screen.draw(echo, &line, cursor, None)?;
+                echo.flush()?;
+                continue;
+            }
         }
         if let Some(before) = before_edit.take().filter(|(text, _)| *text != line) {
             undo.push_back(before);
@@ -275,7 +484,9 @@ fn read_keys(
             echo.flush()?;
             key = result.next;
         }
-        if let Key::Byte(byte @ (b' '..=b'~' | 128..=255)) = key {
+        if let Key::Byte(byte @ (b' '..=b'~' | 128..=255))
+        | Key::Literal(byte @ (b' '..=b'~' | 128..=255)) = key
+        {
             if cursor == line.len() {
                 line.push(byte);
                 cursor += 1;
@@ -309,12 +520,14 @@ fn read_keys(
                     .map(Line::Submitted)
                     .map_err(io::Error::other);
             }
-            Key::Byte(3) => {
+            Key::Byte(3) | Key::Interrupt => {
                 if cursor != line.len() {
                     screen.draw(echo, &line, line.len(), None)?;
                 }
                 return Ok(Line::Cancelled);
             }
+            Key::ViEof => return Ok(Line::EofKey),
+            Key::ViRedraw => {}
             Key::Byte(4) if line.is_empty() => return Ok(Line::EofKey),
             Key::Byte(4) | Key::Delete if cursor < line.len() => {
                 line.drain(cursor..next_char(&line, cursor));
@@ -487,7 +700,7 @@ fn read_keys(
                 echo.write_all(b"\x1b[?2004l\n")?;
                 echo.flush()?;
                 set_attributes(cooked)?;
-                let edited = edit_draft(shell, &line);
+                let edited = edit_draft(shell, &line, false);
                 set_attributes(raw)?;
                 match edited {
                     Ok(Some(text)) => {
@@ -598,6 +811,11 @@ enum Key {
     Escape,
     EscapeThen(u8),
     ClearLine,
+    Interrupt,
+    ViRedraw,
+    ViSubmit,
+    ViEof,
+    ViQuote,
     Literal(u8),
     Bell,
     Ignored,
@@ -618,7 +836,7 @@ fn read_key(input: &mut impl BufRead, shell: &mut Invocation<'_>) -> io::Result<
     let _editing = crate::traps::Editing::start();
     if wait_for_input(shell)? {
         return Ok(Some(if crate::traps::take_editor_interrupt() {
-            Key::Byte(3)
+            Key::Interrupt
         } else {
             Key::Trap
         }));
@@ -626,8 +844,7 @@ fn read_key(input: &mut impl BufRead, shell: &mut Invocation<'_>) -> io::Result<
     match read_key_byte(input)? {
         Some(27) if shell.options.vi => read_vi_escape(input).map(Some),
         Some(27) => read_escape(input).map(Some),
-        Some(24) if shell.options.vi => Ok(Some(Key::Bell)),
-        Some(24) => Ok(Some(if read_key_byte(input)? == Some(5) {
+        Some(24) if !shell.options.vi => Ok(Some(if read_key_byte(input)? == Some(5) {
             Key::ExternalEdit
         } else {
             Key::Ignored
@@ -636,56 +853,211 @@ fn read_key(input: &mut impl BufRead, shell: &mut Invocation<'_>) -> io::Result<
     }
 }
 
-#[derive(Default)]
-struct ViMode {
-    command: bool,
+enum ViSearchInput {
+    Pattern(String),
+    Cancelled,
+    Interrupted,
+    End,
 }
 
-impl ViMode {
-    fn translate(
-        &mut self,
-        key: Key,
-        input: &mut impl BufRead,
-        cooked: &libc::termios,
-    ) -> io::Result<Key> {
-        let result = match key {
-            Key::Byte(byte) if byte == cooked.c_cc[libc::VINTR] && byte != 0 => Key::Byte(3),
-            Key::Trap | Key::Byte(3 | b'\n' | b'\r' | 12) => key,
-            Key::Escape if !self.command => {
-                self.command = true;
-                Key::Left
+fn vi_search_input(
+    input: &mut impl BufRead,
+    echo: &mut impl Write,
+    shell: &mut Invocation<'_>,
+    cooked: &libc::termios,
+) -> io::Result<ViSearchInput> {
+    let mut pattern = Vec::new();
+    let _editing = crate::traps::Editing::start();
+    loop {
+        if wait_for_input(shell)? {
+            if crate::traps::take_editor_interrupt() {
+                return Ok(ViSearchInput::Cancelled);
             }
-            key if !self.command => match key {
-                Key::Byte(byte) if byte == cooked.c_cc[libc::VERASE] => Key::Byte(127),
-                Key::Byte(byte) if byte == cooked.c_cc[libc::VKILL] => Key::ClearLine,
-                Key::Byte(byte) if byte == cooked.c_cc[libc::VEOF] => Key::Byte(4),
-                Key::Byte(22) => read_key_byte(input)?.map_or(Key::Bell, Key::Literal),
-                Key::Byte(b' '..=b'~' | 128..=255 | 23) | Key::Paste => key,
-                Key::Byte(b'\t') => Key::Literal(b'\t'),
-                _ => Key::Bell,
-            },
-            Key::Byte(byte @ (b'i' | b'I' | b'a' | b'A')) => {
-                self.command = false;
-                match byte {
-                    b'I' => Key::Home,
-                    b'a' => Key::Right,
-                    b'A' => Key::End,
-                    _ => Key::Ignored,
+            // Return to the normal editor loop to dispatch a pending trap.
+            return Ok(ViSearchInput::Interrupted);
+        }
+        let Some(byte) = read_key_byte(input)? else {
+            return Ok(ViSearchInput::End);
+        };
+        if byte != 0 && byte == cooked.c_cc[libc::VINTR] {
+            return Ok(ViSearchInput::Cancelled);
+        }
+        match byte {
+            b'\n' | b'\r' => {
+                return Ok(ViSearchInput::Pattern(
+                    String::from_utf8_lossy(&pattern).into_owned(),
+                ));
+            }
+            byte if byte != 0 && byte == cooked.c_cc[libc::VERASE] => {
+                if !pattern.is_empty() {
+                    pattern.truncate(previous_char(&pattern, pattern.len()));
+                    echo.write_all(b"\x08 \x08")?;
                 }
             }
-            Key::Byte(b'h') => Key::Left,
-            Key::Byte(b'l' | b' ') => Key::Right,
-            Key::Byte(b'0') => Key::Home,
-            Key::Byte(b'$') => Key::End,
-            Key::Byte(b'w') => Key::NextWord,
-            Key::Byte(b'b') => Key::PreviousWord,
-            Key::Byte(b'x') => Key::Delete,
-            Key::Byte(b'u') => Key::Byte(31),
-            Key::Escape => Key::Ignored,
-            _ => Key::Bell,
-        };
-        Ok(result)
+            0 => {}
+            byte => {
+                pattern.push(byte);
+                if byte.is_ascii_control() {
+                    write!(echo, "\\x{byte:02x}")?;
+                } else {
+                    echo.write_all(&[byte])?;
+                }
+            }
+        }
+        echo.flush()?;
     }
+}
+
+fn vi_search(
+    history: &History,
+    shell: &Invocation<'_>,
+    at: usize,
+    backward: bool,
+    pattern: &str,
+) -> Option<usize> {
+    let (pattern, anchored) = pattern
+        .strip_prefix('^')
+        .map_or((pattern, false), |rest| (rest, true));
+    let pattern = crate::pattern::TextPattern::compile(
+        (!anchored)
+            .then_some(b'*')
+            .into_iter()
+            .chain(pattern.bytes())
+            .chain([b'*'])
+            .map(|b| (b, false)),
+    )
+    .ok()?;
+    let find = || {
+        if backward {
+            history
+                .entries()
+                .take(at)
+                .rposition(|text| pattern.matches(text.as_bytes()))
+        } else {
+            history
+                .entries()
+                .enumerate()
+                .skip(at + 1)
+                .find_map(|(index, text)| pattern.matches(text.as_bytes()).then_some(index))
+        }
+    };
+    if let Some(locale) = shell.matching_locale() {
+        locale.with(find)
+    } else {
+        find()
+    }
+}
+
+fn vi_pathnames(
+    shell: &Invocation<'_>,
+    mode: &mut vi::Mode,
+    op: u8,
+    line: &mut Vec<u8>,
+    cursor: &mut usize,
+    echo: &mut impl Write,
+    screen: &mut completion_menu::Screen<'_>,
+) -> io::Result<bool> {
+    let Some(vi::PathnameWord(range, mut word)) = vi::pathname_word(line, *cursor) else {
+        return Ok(false);
+    };
+    let home = word
+        .starts_with(&[(b'~', false), (b'/', false)])
+        .then(|| shell.variable("HOME"))
+        .flatten();
+    if let Some(home) = home {
+        word.splice(..1, home.bytes().map(|byte| (byte, true)));
+    }
+    if !word
+        .iter()
+        .any(|&(byte, quoted)| !quoted && matches!(byte, b'?' | b'*' | b'['))
+    {
+        word.push((b'*', false));
+    }
+    let glob = || {
+        crate::pathname::pattern(word.into_iter(), false)
+            .ok()
+            .flatten()
+            .map(crate::pathname::expand)
+            .unwrap_or_default()
+    };
+    let paths = if let Some(locale) = shell.matching_locale() {
+        locale.with(glob)
+    } else {
+        glob()
+    };
+    let paths: Vec<_> = paths
+        .iter()
+        .filter_map(|path| {
+            let text = path.to_str()?;
+            let directory = std::path::Path::new(path).is_dir();
+            Some((
+                if directory {
+                    format!("{text}/")
+                } else {
+                    text.to_owned()
+                },
+                directory,
+            ))
+        })
+        .collect();
+    let Some((first, directory)) = paths.first() else {
+        return Ok(false);
+    };
+    // Keep expanded paths single shell words, including whitespace and metacharacters.
+    let quote = |text: &str| {
+        if text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_./-".contains(&b))
+        {
+            text.to_owned()
+        } else {
+            crate::runtime::quote_value(text)
+        }
+    };
+    match op {
+        b'=' => {
+            screen.draw(echo, line, line.len(), None)?;
+            echo.write_all(b"\r\n")?;
+            for (path, _) in paths {
+                write!(echo, "{}\r\n", display(path.as_bytes()))?;
+            }
+            *screen = std::mem::replace(screen, completion_menu::Screen::new("", "")).at_start();
+        }
+        b'*' => {
+            let words = paths
+                .iter()
+                .map(|(path, _)| quote(path))
+                .collect::<Vec<_>>()
+                .join(" ");
+            mode.insert(line, cursor, range, words.as_bytes());
+            if *cursor < line.len() {
+                *cursor = next_char(line, *cursor);
+            }
+        }
+        _ => {
+            let prefix: String = first
+                .char_indices()
+                .take_while(|(i, ch)| {
+                    paths
+                        .iter()
+                        .all(|(value, _)| value.get(*i..).is_some_and(|s| s.starts_with(*ch)))
+                })
+                .map(|(_, ch)| ch)
+                .collect();
+            if prefix.is_empty() {
+                return Ok(false);
+            }
+            let mut result = quote(&prefix);
+            if paths.len() == 1
+                && !directory
+                && (range.end == line.len() || !line[range.end].is_ascii_whitespace())
+            {
+                result.push(' ');
+            }
+            mode.insert(line, cursor, range, result.as_bytes());
+        }
+    }
+    Ok(true)
 }
 
 // A standalone Escape switches modes. Leave a following command byte
@@ -707,7 +1079,7 @@ fn read_vi_escape(input: &mut impl BufRead) -> io::Result<Key> {
     Ok(Key::Escape)
 }
 
-fn edit_draft(shell: &mut Invocation<'_>, draft: &[u8]) -> io::Result<Option<Vec<u8>>> {
+fn edit_draft(shell: &mut Invocation<'_>, draft: &[u8], vi: bool) -> io::Result<Option<Vec<u8>>> {
     const LIMIT: u64 = 1024 * 1024;
     if draft.len() as u64 > LIMIT {
         return Err(io::Error::other("draft is too large"));
@@ -716,11 +1088,15 @@ fn edit_draft(shell: &mut Invocation<'_>, draft: &[u8]) -> io::Result<Option<Vec
     let mut file = tempfile::NamedTempFile::new_in(directory.path())?;
     file.write_all(draft)?;
     file.flush()?;
-    let editor = shell
-        .variable("VISUAL")
-        .filter(|editor| !editor.is_empty())
-        .or_else(|| shell.variable("EDITOR").filter(|editor| !editor.is_empty()))
-        .unwrap_or_else(|| "vi".into());
+    let editor = if vi {
+        "vi".into()
+    } else {
+        shell
+            .variable("VISUAL")
+            .filter(|editor| !editor.is_empty())
+            .or_else(|| shell.variable("EDITOR").filter(|editor| !editor.is_empty()))
+            .unwrap_or_else(|| "vi".into())
+    };
     let path = file
         .path()
         .to_str()

@@ -371,6 +371,18 @@ impl<'a> Invocation<'a> {
         self.run_source_with_descriptors(source, input, &self.persistent_fds.clone(), false, false)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn run_vi_edit(&mut self, source: &str, input: &mut impl BufRead) {
+        self.status = 0;
+        let descriptors = self.persistent_fds.clone();
+        if let Err(error) =
+            self.run_source_with_descriptors(source, input, &descriptors, false, true)
+        {
+            self.report(&descriptors[2], &format!("vi edit: {error}"));
+            self.status = 2;
+        }
+    }
+
     pub fn run_command_string(
         &mut self,
         source: &str,
@@ -435,6 +447,11 @@ impl<'a> Invocation<'a> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn aliases(&self) -> impl Iterator<Item = &str> {
         self.aliases.keys().map(String::as_str)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn editor_alias(&self, name: &str) -> Option<&str> {
+        self.aliases.get(name).map(String::as_str)
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1118,7 +1135,7 @@ impl<'a> Invocation<'a> {
         crate::locale::Locale::new(&self.locale_setting("LC_CTYPE"), "C")
     }
 
-    fn matching_locale(&self) -> Option<crate::locale::Locale> {
+    pub(crate) fn matching_locale(&self) -> Option<crate::locale::Locale> {
         crate::locale::Locale::new(
             &self.locale_setting("LC_CTYPE"),
             &self.locale_setting("LC_COLLATE"),

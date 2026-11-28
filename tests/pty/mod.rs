@@ -167,6 +167,10 @@ impl Terminal {
 
     pub fn finish(mut self) -> tempfile::TempDir {
         self.send("exit 0\n");
+        self.wait_success()
+    }
+
+    pub fn wait_success(mut self) -> tempfile::TempDir {
         if !self.direct {
             self.expect("tty restored\r\n");
         }
