@@ -874,7 +874,7 @@ fn array_header(input: &mut Source<'_>) -> Option<(String, bool)> {
 
 fn function_header(input: &mut Source<'_>) -> Option<String> {
     let mut ahead = input.clone();
-    let name = variable_name(&mut ahead)?;
+    let name = continued_name(&mut ahead).ok()??;
     skip_space(&mut ahead).ok()?;
     ahead.next_if_eq(&'(')?;
     skip_space(&mut ahead).ok()?;
@@ -951,7 +951,7 @@ fn for_loop(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     if input.peek().is_none() {
         return Err(ParseError::Incomplete("expected for variable"));
     }
-    let name = variable_name(input).ok_or("expected a variable name after for")?;
+    let name = continued_name(input)?.ok_or("expected a variable name after for")?;
     if input
         .peek()
         .is_some_and(|&ch| !matches!(ch, ' ' | '\t' | ';' | '\n'))
@@ -1261,23 +1261,7 @@ fn here_delimiter(input: &mut Source<'_>) -> ParseResult<(String, bool)> {
 
 fn word(input: &mut Source<'_>) -> ParseResult<Word> {
     let mut ahead = input.clone();
-    let assignment = if ahead
-        .next_if(|ch| ch.is_ascii_alphabetic() || *ch == '_')
-        .is_some()
-    {
-        loop {
-            skip_continuations(&mut ahead)?;
-            if ahead
-                .next_if(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-                .is_none()
-            {
-                break;
-            }
-        }
-        ahead.next_if_eq(&'=').is_some()
-    } else {
-        false
-    };
+    let assignment = continued_name(&mut ahead)?.is_some() && ahead.next_if_eq(&'=').is_some();
     let mut word = Word {
         assignment,
         bare: true,
@@ -1830,6 +1814,20 @@ fn substitution(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
         .collect();
     word.push(Part::Substitution(source), quoted);
     Ok(())
+}
+
+fn continued_name(input: &mut Source<'_>) -> ParseResult<Option<String>> {
+    let Some(first) = input.next_if(|ch| ch.is_ascii_alphabetic() || *ch == '_') else {
+        return Ok(None);
+    };
+    let mut name = String::from(first);
+    loop {
+        skip_continuations(input)?;
+        let Some(ch) = input.next_if(|ch| ch.is_ascii_alphanumeric() || *ch == '_') else {
+            return Ok(Some(name));
+        };
+        name.push(ch);
+    }
 }
 
 fn variable_name(input: &mut Source<'_>) -> Option<String> {

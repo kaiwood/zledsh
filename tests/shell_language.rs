@@ -1358,6 +1358,26 @@ wait
 }
 
 // POSIX.1-2024 2.2.1, 2.3.1, and 2.4: a continuation is not quoting.
+// POSIX.1-2024 2.2.1 and 2.10: names are classified after line joining.
+#[test]
+fn continued_function_and_for_names_are_recognized() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"ca\
+ll(\
+) { printf '<%s>\n' "$1"; }
+for it\
+em\
+ in first second; do ca\
+ll "$item"; done
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "<first>\n<second>\n",
+        "",
+    );
+}
+
 #[test]
 fn continued_assignment_and_io_number_keep_their_token_classes() {
     let home = tempfile::tempdir().unwrap();
