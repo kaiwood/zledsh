@@ -314,6 +314,49 @@ fn base_ulimit_queries_match_kernel_units_and_all_lists_the_resources() {
 }
 
 #[test]
+fn ulimit_option_matrix_distinguishes_portable_forms_and_local_choices() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+set -e
+ulimit -S -c 0
+ulimit -f 64
+ulimit -f -S -- 032
+printf 'soft:%s:%s\n' "$(ulimit -S -f)" "$(ulimit -f -S -S)"
+printf 'hard:%s:%s\n' "$(ulimit -H -f)" "$(ulimit -f -H -H)"
+# The synopsis does not require support for combined selectors. Check zledsh's policy.
+printf 'both:%s:%s\n' "$(ulimit -H -f -S)" "$(ulimit -S -f -H)"
+printf 'resource:%s:%s:%s\n' "$(ulimit -c -f)" "$(ulimit -f -c)" "$(ulimit -f -f)"
+ulimit -S -f -c 0
+printf 'unchanged-file:%s\n' "$(ulimit -f)"
+ulimit -H -S -f -- 16
+printf 'both-set:%s:%s\n' "$(ulimit -S -f)" "$(ulimit -H -f)"
+"#,
+        "soft:32:32\nhard:64:64\nboth:32:32\nresource:32:0:32\nunchanged-file:32\nboth-set:16:16\n",
+    );
+
+    for (arguments, diagnostic) in [
+        ("-fH", "unsupported option: -fH"),
+        ("-a -f", "expected one resource limit or -a"),
+        ("-a -- 16", "expected one resource limit or -a"),
+        ("-f 16 -S", "expected one resource limit or -a"),
+        ("-f -- -1", "invalid limit"),
+    ] {
+        let out = shell(home.path())
+            .args(["-c", &format!("ulimit {arguments}")])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{arguments}: {out:?}");
+        assert!(out.stdout.is_empty(), "{arguments}: {out:?}");
+        assert_eq!(
+            out.stderr,
+            format!("zledsh: ulimit: {diagnostic}\n").as_bytes()
+        );
+    }
+}
+
+#[test]
 fn ulimit_rejects_a_raise_above_the_hard_limit_without_changing_it() {
     let home = tempfile::tempdir().unwrap();
     let output = shell(home.path())
