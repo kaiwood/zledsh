@@ -1247,7 +1247,7 @@ impl<'a> Invocation<'a> {
         }
         let text_args = if matches!(
             name,
-            "exec" | "export" | "cd" | "set" | "printf" | "readonly" | "read"
+            "exec" | "export" | "cd" | "set" | "printf" | "readonly" | "read" | ":"
         ) {
             Vec::new()
         } else {

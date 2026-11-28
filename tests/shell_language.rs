@@ -354,6 +354,70 @@ fn loop_control_defaults_to_the_innermost_loop() {
 }
 
 #[test]
+fn compound_commands_report_selected_body_status_or_zero() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"for item in; do exit 98; done; printf 'empty-for:%s\n' "$?"
+for item in first last; do printf '%s:' "$item"; (exit 7); done
+printf 'for:%s\n' "$?"
+while false; do exit 98; done; printf 'empty-while:%s\n' "$?"
+until true; do exit 98; done; printf 'empty-until:%s\n' "$?"
+flag=before
+while [ "$flag" = before ]; do flag=after; (exit 8); done
+printf 'while:%s\n' "$?"
+until [ "$flag" = done ]; do flag=done; (exit 9); done
+printf 'until:%s\n' "$?"
+if false; then exit 98; elif true; then (exit 10); else exit 98; fi
+printf 'if:%s\n' "$?"
+if false; then exit 98; fi; printf 'empty-if:%s\n' "$?"
+case missing in found) exit 98;; esac; printf 'no-match:%s\n' "$?"
+case found in found) (exit 11); esac; printf 'case:%s\n' "$?"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "empty-for:0\nfirst:last:for:7\nempty-while:0\nempty-until:0\nwhile:8\nuntil:9\nif:10\nempty-if:0\nno-match:0\ncase:11\n",
+        "",
+    );
+}
+
+#[test]
+fn eval_joins_operands_and_returns_the_evaluated_status() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"false; eval; printf '%s\n' "$?"
+false; eval '' ''; printf '%s\n' "$?"
+eval 'value=stored;' 'printf "<%s>\n"' '"$value";' '(exit 17)'
+printf '%s:%s\n' "$?" "$value"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "0\n0\n<stored>\n17:stored\n",
+        "",
+    );
+}
+
+#[test]
+fn colon_expands_native_arguments_applies_redirects_and_returns_zero() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"false
+: "${value:=assigned}" "$1" > created
+printf '%s:%s\n' "$?" "$value"
+"#;
+    assert_output(
+        shell(home.path())
+            .args(["-c", source, "fixture"])
+            .arg(std::ffi::OsStr::from_bytes(b"\xff"))
+            .output()
+            .unwrap(),
+        0,
+        "0:assigned\n",
+        "",
+    );
+    assert_eq!(fs::read(home.path().join("created")).unwrap(), b"");
+}
+
+#[test]
 fn loops_keep_state_and_control_nested_iterations() {
     let home = tempfile::tempdir().unwrap();
     let source = r#"for item; do

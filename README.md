@@ -89,6 +89,8 @@ When `exit` or `return` ends a trap action without an explicit status, it uses t
 
 `break n` and `continue n` target the outermost enclosing loop if `n` exceeds the nesting depth.
 
+The `:` builtin expands its arguments and applies redirections, then ignores the arguments (including non-UTF-8 values) and returns zero.
+
 Use `unset -f name` to remove a function, or `unset -v name` to remove a variable. With neither option, `unset` acts only on variables.
 
 Use `readonly name=value` to protect a shell variable from reassignment or `unset`. `export name` can still export the existing value. `readonly -p` lists protected variables as reusable commands, including non-UTF-8 values.
