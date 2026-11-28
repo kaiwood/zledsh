@@ -1406,7 +1406,7 @@ impl<'a> Invocation<'a> {
                     self.commit_exec_redirects(redirects, &descriptors);
                     self.status = 0;
                 } else {
-                    self.status = self.replace_shell(args, &descriptors);
+                    self.status = self.replace_shell(args, &descriptors, standard_path);
                     self.commit_exec_redirects(redirects, &descriptors);
                     self.special_builtin_error(true);
                 }
@@ -2547,10 +2547,20 @@ impl<'a> Invocation<'a> {
         }
     }
 
-    fn replace_shell(&self, argv: &[OsString], descriptors: &Descriptors) -> u8 {
+    fn replace_shell(
+        &self,
+        argv: &[OsString],
+        descriptors: &Descriptors,
+        standard_path: bool,
+    ) -> u8 {
         let (path, env) = self.execution_environment();
+        let path = if standard_path {
+            OsStr::new(DEFAULT_PATH)
+        } else {
+            &path
+        };
         let name = argv[0].to_string_lossy();
-        let error = match process::Exec::new(argv, &path, env)
+        let error = match process::Exec::new(argv, path, env)
             .and_then(|exec| stage(exec, &name, descriptors))
         {
             Ok(stage) => process::replace(&stage),

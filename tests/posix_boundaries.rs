@@ -813,3 +813,13 @@ fn pipeline_waits_for_an_earlier_stage_before_reporting_completion() {
         "left",
     );
 }
+
+#[test]
+fn standard_search_path_applies_to_exec_without_changing_the_environment() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        "export PATH=/missing; command -p exec printenv PATH; printf unexpected",
+        "/missing\n",
+    );
+}
