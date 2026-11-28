@@ -3956,8 +3956,13 @@ impl<'a> Invocation<'a> {
                         .unwrap_or_default();
                     let value = value.into_vec();
                     let pattern = self.expand_pattern(pattern, status)?;
-                    let trimmed =
-                        self.with_matching_locale(|| pattern.trim(&value, *prefix, *longest));
+                    let locale = self.matching_locale();
+                    let trimmed = match &locale {
+                        Some(locale) => {
+                            locale.with(|| pattern.trim(&value, *prefix, *longest, Some(locale)))
+                        }
+                        None => pattern.trim(&value, *prefix, *longest, None),
+                    };
                     field.push(bytes(trimmed.to_vec()));
                 }
                 Part::Length(name) => {

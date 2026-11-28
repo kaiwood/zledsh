@@ -726,3 +726,37 @@ fn named_control_escape_can_delimit_a_quoted_here_document() {
         "literal $HOME\\\n",
     );
 }
+
+#[test]
+fn trim_uses_native_multibyte_character_boundaries() {
+    let Some(locale) = available_locale(&["ja_JP.SJIS", "ja_JP.sjis", "ja_JP.Shift_JIS"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"value=$1; show "${value#?}" "${value%?}" "${value#??}" "${value%%?*}""#,
+        &[b"\x83\x5c\x83\x5c"],
+        locale,
+        b"argc=4\n<\x83\x5c>\n<\x83\x5c>\n<>\n<>\n",
+    );
+}
+
+#[test]
+fn czech_collating_elements_and_equivalence_classes_match_in_pattern_runs() {
+    let Some(locale) = available_locale(&["cs_CZ.UTF-8", "cs_CZ.utf8"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"
+for value in a á b; do case $value in [[=a=]]) printf 'equivalent:%s\n' "$value";; esac; done
+for value in ch c h; do case $value in [[.ch.]]) printf 'element:%s\n' "$value";; esac; done
+for value in ch7 chmiddle7 ch chmiddlex c7; do
+    case $value in [[.ch.]]*[[:digit:]]) printf 'run:%s\n' "$value";; esac
+done
+value=chmiddle7
+show "${value#[[.ch.]]}" "${value##[[.ch.]]*}" "${value%[[:digit:]]}"
+"#,
+        &[],
+        locale,
+        "equivalent:a\nequivalent:á\nelement:ch\nrun:ch7\nrun:chmiddle7\nargc=3\n<middle7>\n<>\n<chmiddle>\n".as_bytes(),
+    );
+}

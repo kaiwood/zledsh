@@ -66,19 +66,21 @@ impl Locale {
     }
 
     pub(crate) fn character_lengths(&self, input: &[u8]) -> Vec<usize> {
+        self.with(|| Self::current_character_lengths(input))
+    }
+
+    pub(crate) fn current_character_lengths(input: &[u8]) -> Vec<usize> {
         let mut lengths = vec![0; input.len()];
-        let count = self.with(|| {
-            // The C helper consumes at least one byte per output and keeps its own
-            // conversion state. Both buffers are valid for input.len() elements.
-            unsafe {
-                zledsh_character_lengths(
-                    input.as_ptr().cast(),
-                    input.len(),
-                    lengths.as_mut_ptr(),
-                    std::ptr::null_mut(),
-                )
-            }
-        });
+        // The helper consumes at least one byte per output; both buffers
+        // have enough space for input.len() elements.
+        let count = unsafe {
+            zledsh_character_lengths(
+                input.as_ptr().cast(),
+                input.len(),
+                lengths.as_mut_ptr(),
+                std::ptr::null_mut(),
+            )
+        };
         lengths.truncate(count);
         lengths
     }

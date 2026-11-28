@@ -235,3 +235,51 @@ printf '<%s>\n' linked/**/**/deep.txt
         "<a>\n<a/b>\n<a/b/deep.txt>\n<a/next.txt>\n<linked>\n<top.txt>\n<a/>\n<a/b/>\n<linked/b/deep.txt>\n",
     );
 }
+
+#[test]
+fn pathname_expansion_skips_permission_denied_and_non_directory_branches() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("permission-denied fixture requires an unprivileged user");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    for name in ["branches/open", "branches/no-search", "no-read"] {
+        fs::create_dir_all(work.join(name)).unwrap();
+        fs::write(work.join(name).join("leaf"), "").unwrap();
+    }
+    fs::create_dir(work.join("branches/no-search/child")).unwrap();
+    fs::write(work.join("branches/no-search/child/leaf"), "").unwrap();
+    fs::write(work.join("branches/regular"), "").unwrap();
+    symlink("loop", work.join("branches/loop")).unwrap();
+    let no_read = work.join("no-read");
+    let no_search = work.join("branches/no-search");
+    fs::set_permissions(&no_read, fs::Permissions::from_mode(0o100)).unwrap();
+    fs::set_permissions(&no_search, fs::Permissions::from_mode(0o400)).unwrap();
+    let read_error = fs::read_dir(&no_read).and_then(|mut entries| entries.next().transpose());
+    let search_error = fs::symlink_metadata(no_search.join("leaf"));
+    let out = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .env_clear()
+        .env("HOME", work)
+        .env("LC_ALL", "C")
+        .current_dir(work)
+        .args([
+            "-c",
+            "printf '<%s>\\n' no-read/* branches/*/leaf branches/*/le* branches/*/child/le*",
+        ])
+        .output();
+    for path in [&no_read, &no_search] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    assert_eq!(read_error.unwrap_err().raw_os_error(), Some(libc::EACCES));
+    assert_eq!(search_error.unwrap_err().raw_os_error(), Some(libc::EACCES));
+    let out = out.unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"<no-read/*>\n<branches/open/leaf>\n<branches/no-search/leaf>\n<branches/open/leaf>\n<branches/*/child/le*>\n"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

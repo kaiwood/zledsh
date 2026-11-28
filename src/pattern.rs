@@ -47,14 +47,28 @@ impl TextPattern {
         ))
     }
 
-    pub(crate) fn trim<'a>(&self, value: &'a [u8], prefix: bool, longest: bool) -> &'a [u8] {
+    pub(crate) fn trim<'a>(
+        &self,
+        value: &'a [u8],
+        prefix: bool,
+        longest: bool,
+        locale: Option<&crate::locale::Locale>,
+    ) -> &'a [u8] {
         let mut result = value;
-        // Keep valid UTF-8 scalars together; each ill-formed byte remains a unit.
-        let boundaries =
-            std::iter::once(0).chain(crate::read_fields::units(value).scan(0, |offset, unit| {
-                *offset += unit.map_or(1, char::len_utf8);
-                Some(*offset)
-            }));
+        let widths = locale
+            .map(|locale| locale.character_lengths(value))
+            .filter(|widths| !widths.contains(&0))
+            .unwrap_or_else(|| {
+                // Malformed text has unspecified matching semantics. Preserve
+                // the existing UTF-8/byte fallback in that case.
+                crate::read_fields::units(value)
+                    .map(|unit| unit.map_or(1, char::len_utf8))
+                    .collect()
+            });
+        let boundaries = std::iter::once(0).chain(widths.into_iter().scan(0, |offset, width| {
+            *offset += width;
+            Some(*offset)
+        }));
         for boundary in boundaries {
             let (left, right) = value.split_at(boundary);
             let (candidate, retained) = if prefix { (left, right) } else { (right, left) };
@@ -69,6 +83,21 @@ impl TextPattern {
     }
 
     pub(crate) fn matches(&self, text: &[u8]) -> bool {
+        let pattern = self.0.as_bytes();
+        // Some libcs retry in byte mode after a valid multibyte non-match.
+        // Wildcard-only runs have no collation-dependent components, so
+        // enforce their character width before delegating other patterns.
+        if !text.is_ascii()
+            && pattern.contains(&b'?')
+            && pattern.iter().all(|byte| matches!(byte, b'?' | b'*'))
+        {
+            let widths = crate::locale::Locale::current_character_lengths(text);
+            if !widths.contains(&0) {
+                let required = pattern.iter().filter(|&&byte| byte == b'?').count();
+                return widths.len() == required
+                    || (pattern.contains(&b'*') && widths.len() >= required);
+            }
+        }
         let Ok(text) = CString::new(text) else {
             return false;
         };
