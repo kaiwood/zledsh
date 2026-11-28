@@ -54,6 +54,7 @@ pub(super) fn stage(
         exec,
         streams,
         worker_state: None,
+        label: name.to_owned(),
         missing: messages
             .render(&messages.execution(name, true))
             .into_bytes(),

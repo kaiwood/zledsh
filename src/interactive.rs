@@ -485,6 +485,7 @@ fn ask(
                         .collect(),
                     redirects: Vec::new(),
                     background: false,
+                    job_label: String::new(),
                     compound: None,
                 };
                 invocation.run_pipeline(&[command], input);

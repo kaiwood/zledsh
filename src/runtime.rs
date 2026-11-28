@@ -381,6 +381,9 @@ impl<'a> Invocation<'a> {
                 Ok(commands) => {
                     let current = self.updated_descriptors(descriptors, versions);
                     self.run_with_descriptors(&commands, input, &current);
+                    if self.script_depth == 0 {
+                        self.clear_suspension();
+                    }
                 }
                 Err(ParseError::Incomplete(_)) if more_input => continue,
                 Err(error) if recover_syntax => {
@@ -422,6 +425,14 @@ impl<'a> Invocation<'a> {
 
     pub fn run(&mut self, script: &[Statement], input: &mut impl BufRead) {
         self.run_with_descriptors(script, input, &self.persistent_fds.clone());
+        self.clear_suspension();
+    }
+
+    fn clear_suspension(&mut self) {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(jobs) = &mut self.foreground {
+            jobs.suspended_foreground = false;
+        }
     }
 
     fn run_with_descriptors(
@@ -502,8 +513,8 @@ impl<'a> Invocation<'a> {
                         self.status = u8::from(self.status == 0);
                     }
                 }
-                Statement::Async(inner) => {
-                    self.status = match self.start_async(inner, descriptors) {
+                Statement::Async(inner, label) => {
+                    self.status = match self.start_async(inner, label, descriptors) {
                         Ok(status) => status,
                         Err(error) => {
                             self.report(&descriptors[2], &format!("background list: {error}"));
@@ -1088,12 +1099,29 @@ impl<'a> Invocation<'a> {
         self.options.noexec && !self.options.interactive
     }
 
+    fn foreground_suspended(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.foreground
+                .as_ref()
+                .is_some_and(|jobs| jobs.suspended_foreground)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            false
+        }
+    }
+
     fn interrupted(&self) -> bool {
-        self.parse_only() || self.exited || self.returned || self.loop_control.is_some()
+        self.parse_only()
+            || self.exited
+            || self.returned
+            || self.loop_control.is_some()
+            || self.foreground_suspended()
     }
 
     fn next_iteration(&mut self) -> bool {
-        if self.parse_only() || self.exited || self.returned {
+        if self.parse_only() || self.exited || self.returned || self.foreground_suspended() {
             return false;
         }
         match self.loop_control.take() {
@@ -1333,6 +1361,12 @@ impl<'a> Invocation<'a> {
             self.status = substitution_status.unwrap_or(0);
             return;
         };
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if name != "exit" {
+            if let Some(jobs) = &mut self.foreground {
+                jobs.reset_exit_warning();
+            }
+        }
         let Some(name) = name.to_str() else {
             self.status = self.external(argv, descriptors, pipeline_stage, standard_path);
             return;
@@ -1569,6 +1603,30 @@ impl<'a> Invocation<'a> {
                 };
                 match code {
                     Ok(code) => {
+                        #[cfg(any(target_os = "macos", target_os = "linux"))]
+                        if self.options.interactive
+                            && !self.shell_worker
+                            && self.options.monitor.unwrap_or(false)
+                        {
+                            if let Some(jobs) = &mut self.foreground {
+                                match jobs.warn_before_exit() {
+                                    Ok(true) => {
+                                        self.report(
+                                            &descriptors[2],
+                                            "exit: there are stopped jobs",
+                                        );
+                                        self.status = 1;
+                                        return;
+                                    }
+                                    Ok(false) => {}
+                                    Err(error) => {
+                                        self.report(&descriptors[2], &format!("exit: {error}"));
+                                        self.status = 1;
+                                        return;
+                                    }
+                                }
+                            }
+                        }
                         self.exited = true;
                         self.status = code;
                     }
@@ -2764,10 +2822,27 @@ impl<'a> Invocation<'a> {
             child.worker_state = worker_state;
             stages.push(child);
         }
+        if let Some(label) = commands
+            .last()
+            .map(|command| &command.job_label)
+            .filter(|label| !label.is_empty())
+        {
+            for stage in &mut stages {
+                stage.label.clear();
+            }
+            if let Some(stage) = stages.first_mut() {
+                stage.label.clone_from(label);
+            }
+        }
         self.start_stages(stages, background)
     }
 
-    fn start_async(&mut self, statement: &Statement, original: &Descriptors) -> io::Result<u8> {
+    fn start_async(
+        &mut self,
+        statement: &Statement,
+        label: &str,
+        original: &Descriptors,
+    ) -> io::Result<u8> {
         if self.agent_command() {
             return Err(io::Error::other("agent cannot start background jobs"));
         }
@@ -2775,7 +2850,8 @@ impl<'a> Invocation<'a> {
         if !self.options.monitor.unwrap_or(false) {
             descriptors[0] = Descriptor::File(Rc::new(File::open("/dev/null")?));
         }
-        let worker = self.subshell_stage(std::slice::from_ref(statement), &descriptors)?;
+        let mut worker = self.subshell_stage(std::slice::from_ref(statement), &descriptors)?;
+        worker.label = label.to_owned();
         self.start_stages(vec![worker], true)
     }
 
@@ -2791,6 +2867,7 @@ impl<'a> Invocation<'a> {
                         stages,
                         self.options.pipefail,
                         self.options.interactive && !self.shell_worker,
+                        self.options.monitor.unwrap_or(false),
                     );
             }
             if self.options.monitor.unwrap_or(false) {
@@ -2907,6 +2984,11 @@ impl<'a> Invocation<'a> {
             self.report(&descriptors[2], &self.messages().execution(&name, missing));
             return if missing { 127 } else { 126 };
         }
+        child.label = argv
+            .iter()
+            .map(|arg| arg.as_ref().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
         self.start_stages(vec![child], false)
             .unwrap_or_else(|error| {
                 self.report(&descriptors[2], &format!("{name}: {error}"));

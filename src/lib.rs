@@ -131,6 +131,7 @@ fn run_pipeline_builtin(args: impl Iterator<Item = OsString>) -> ExitCode {
             .collect(),
         redirects: Vec::new(),
         background: false,
+        job_label: String::new(),
         compound: None,
     };
     let mut input = BufReader::with_capacity(1, process::Stdin);

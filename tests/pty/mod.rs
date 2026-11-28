@@ -17,6 +17,7 @@ pub struct Terminal {
     master: File,
     pending: Vec<u8>,
     home: Option<tempfile::TempDir>,
+    direct: bool,
 }
 
 fn cvt(result: libc::c_int) -> io::Result<libc::c_int> {
@@ -57,7 +58,19 @@ impl Terminal {
         for fd in [&master, &slave] {
             cvt(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) }).unwrap();
         }
-        let mut command = test_process("supervise");
+        let direct = env
+            .iter()
+            .any(|&(key, _)| key == "ZLEDSH_TEST_SESSION_LEADER");
+        let mut command = if direct {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+            command
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("TERM", "dumb");
+            command
+        } else {
+            test_process("supervise")
+        };
         command
             .env("HOME", home.path())
             .env("PROMPT", prompt)
@@ -87,7 +100,12 @@ impl Terminal {
             master,
             pending: Vec::new(),
             home: Some(home),
+            direct,
         }
+    }
+
+    pub fn foreground_group(&self) -> libc::pid_t {
+        cvt(unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) }).unwrap()
     }
 
     pub fn home(&self) -> &Path {
@@ -149,7 +167,9 @@ impl Terminal {
 
     pub fn finish(mut self) -> tempfile::TempDir {
         self.send("exit 0\n");
-        self.expect("tty restored\r\n");
+        if !self.direct {
+            self.expect("tty restored\r\n");
+        }
         assert!(until(|| self.child.try_wait().unwrap()).success());
         self.home.take().unwrap()
     }
@@ -225,15 +245,35 @@ fn terminal_child() {
     );
     let mut shell = Command::new(binary);
     shell.env_remove(TEST_BINARY);
-    // SAFETY: dup2 is async-signal-safe and fd9 is owned until the child exits.
+    let background = std::env::var_os("ZLEDSH_TEST_BACKGROUND_START").is_some();
+    // SAFETY: these operations are async-signal-safe; fd9 stays owned.
     unsafe {
         shell.pre_exec(move || {
+            if background {
+                cvt(libc::setpgid(0, 0))?;
+            }
             cvt(libc::dup2(fd9.as_raw_fd(), 9))?;
             cvt(libc::fcntl(9, libc::F_SETFD, 0))?;
             Ok(())
         });
     }
-    assert!(shell.status().unwrap().success());
+    if background {
+        let mut child = shell.spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        let mut stopped = 0;
+        assert_eq!(
+            unsafe { libc::waitpid(pid, &mut stopped, libc::WUNTRACED) },
+            pid
+        );
+        assert!(libc::WIFSTOPPED(stopped));
+        assert_eq!(libc::WSTOPSIG(stopped), libc::SIGTTIN);
+        println!("startup stopped with SIGTTIN");
+        cvt(unsafe { libc::tcsetpgrp(0, pid) }).unwrap();
+        cvt(unsafe { libc::kill(pid, libc::SIGCONT) }).unwrap();
+        assert!(child.wait().unwrap().success());
+    } else {
+        assert!(shell.status().unwrap().success());
+    }
     assert_eq!(
         modes(),
         before,

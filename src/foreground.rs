@@ -10,14 +10,33 @@ pub(crate) struct Foreground {
     next: usize,
     retained_statuses: usize,
     pub last_background: Option<libc::pid_t>,
+    warned_stopped_exit: bool,
+    pub suspended_foreground: bool,
 }
 
 impl Foreground {
     pub fn new() -> io::Result<Self> {
-        let shell_group = unsafe { libc::getpgrp() };
-        if cvt(unsafe { libc::tcgetpgrp(TTY) })? != shell_group {
-            return Err(io::Error::other("shell must be in the foreground"));
+        let pid = unsafe { libc::getpid() };
+        let mut shell_group = unsafe { libc::getpgrp() };
+        if unsafe { libc::getsid(0) } != pid {
+            while cvt(unsafe { libc::tcgetpgrp(TTY) })? != shell_group {
+                // A foreground handoff can race with this check; repeat the
+                // check after the invoking shell continues us.
+                let old = unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
+                if old == libc::SIG_ERR {
+                    return Err(io::Error::last_os_error());
+                }
+                let result = cvt(unsafe { libc::raise(libc::SIGTTIN) });
+                unsafe { libc::signal(libc::SIGTTIN, old) };
+                result?;
+                shell_group = unsafe { libc::getpgrp() };
+            }
+            if shell_group != pid {
+                cvt(unsafe { libc::setpgid(0, 0) })?;
+                shell_group = pid;
+            }
         }
+        give_terminal(shell_group)?;
         Ok(Self {
             shell_group: Some(shell_group),
             ..Self::noninteractive()
@@ -34,6 +53,8 @@ impl Foreground {
                 .filter(|&limit| limit > 0)
                 .unwrap_or(128),
             last_background: None,
+            warned_stopped_exit: false,
+            suspended_foreground: false,
         }
     }
 
@@ -53,8 +74,15 @@ impl Foreground {
                         job.done = Some(code);
                         job.stopped = false;
                     }
-                    Some(Outcome::Stopped(_)) => job.stopped = true,
-                    None => job.stopped = false,
+                    Some(Outcome::Stopped(_)) if !job.stopped => {
+                        job.stopped = true;
+                        job.stop_notice = true;
+                    }
+                    Some(Outcome::Stopped(_)) => {}
+                    None => {
+                        job.stopped = false;
+                        job.stop_notice = false;
+                    }
                 }
             }
         }
@@ -76,11 +104,13 @@ impl Foreground {
         stages: Vec<Stage>,
         pipefail: bool,
         interactive: bool,
+        monitor: bool,
     ) -> io::Result<u8> {
         self.refresh()?;
-        let (pipeline, gate) = Pipeline::start(stages, true, pipefail)?;
+        let label = job_label(&stages);
+        let (pipeline, gate) = Pipeline::start_background(stages, pipefail, monitor)?;
         let pid = pipeline.last_pid();
-        let id = self.add(pipeline, None);
+        let id = self.add(pipeline, None, label);
         self.jobs.last_mut().unwrap().asynchronous = true;
         self.last_background = Some(pid);
         if interactive {
@@ -90,7 +120,7 @@ impl Foreground {
         Ok(0)
     }
 
-    fn add(&mut self, pipeline: Pipeline, modes: Option<libc::termios>) -> usize {
+    fn add(&mut self, pipeline: Pipeline, modes: Option<libc::termios>, label: String) -> usize {
         let id = self.next;
         self.next += 1;
         self.jobs.push(Job {
@@ -99,6 +129,8 @@ impl Foreground {
             stopped: modes.is_some(),
             done: None,
             notified: false,
+            stop_notice: false,
+            label,
             asynchronous: false,
             modes,
         });
@@ -123,6 +155,8 @@ impl Foreground {
                     job.pipeline.last_pid()
                 );
                 job.notified = true;
+            } else if job.stopped && std::mem::take(&mut job.stop_notice) {
+                eprintln!("[{}] Stopped {}", job.id, job.label);
             }
         }
     }
@@ -134,6 +168,16 @@ impl Foreground {
             self.report_completions();
         }
         Ok(())
+    }
+
+    pub fn warn_before_exit(&mut self) -> io::Result<bool> {
+        self.refresh()?;
+        let stopped = self.jobs.iter().any(|job| job.stopped);
+        Ok(stopped && !std::mem::replace(&mut self.warned_stopped_exit, stopped))
+    }
+
+    pub fn reset_exit_warning(&mut self) {
+        self.warned_stopped_exit = false;
     }
 
     pub fn detach_background(&mut self) {
@@ -222,6 +266,29 @@ impl Foreground {
                 matching(true)
                     .chain(matching(false))
                     .nth(usize::from(selector == Some("%-")))
+            }
+            Some(value)
+                if value
+                    .strip_prefix('%')
+                    .is_some_and(|text| !text.bytes().all(|byte| byte.is_ascii_digit())) =>
+            {
+                let text = &value[1..];
+                let mut matches = self.jobs.iter().enumerate().filter(|(_, job)| {
+                    eligible(job)
+                        && if let Some(needle) = text.strip_prefix('?') {
+                            !needle.is_empty() && job.label.contains(needle)
+                        } else {
+                            job.label.starts_with(text)
+                        }
+                });
+                let first = matches.next().map(|(index, _)| index);
+                if matches.next().is_some() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "ambiguous job ID",
+                    ));
+                }
+                first
             }
             Some(value) => self.jobs.iter().rposition(|job| {
                 eligible(job)
@@ -400,13 +467,14 @@ impl Foreground {
         notify: bool,
     ) -> io::Result<u8> {
         let terminal = self.terminal()?;
+        let label = job_label(&stages);
         let (job, gate) = Pipeline::start(stages, true, pipefail)?;
         if let Err(error) = give_terminal(job.group.unwrap()) {
             drop(job);
             return Err(error);
         }
         drop(gate);
-        self.wait(job, terminal, cancel_on_stop, notify)
+        self.wait(job, terminal, cancel_on_stop, notify, label)
     }
 
     pub fn resume(&mut self, selector: Option<&str>, notify: bool) -> io::Result<u8> {
@@ -421,7 +489,7 @@ impl Foreground {
         if job.stopped {
             job.resume()?;
         }
-        self.wait(job.pipeline, terminal, false, notify)
+        self.wait(job.pipeline, terminal, false, notify, job.label)
     }
 
     fn wait(
@@ -430,17 +498,16 @@ impl Foreground {
         terminal: ShellTerminal,
         cancel_on_stop: bool,
         notify: bool,
+        label: String,
     ) -> io::Result<u8> {
-        let outcome = if notify {
-            loop {
+        let outcome = loop {
+            if notify {
                 self.notify(true)?;
-                if let Some(outcome) = job.poll()? {
-                    break outcome;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
             }
-        } else {
-            job.wait()?
+            if let Some(outcome) = job.poll_foreground()? {
+                break outcome;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         };
         match outcome {
             Outcome::Stopped(code) if cancel_on_stop => {
@@ -452,7 +519,8 @@ impl Foreground {
             Outcome::Stopped(code) => {
                 let modes = attributes()?;
                 terminal.restore()?;
-                self.add(job, Some(modes));
+                self.add(job, Some(modes), label);
+                self.suspended_foreground = true;
                 eprintln!("\nStopped");
                 Ok(code)
             }
@@ -505,6 +573,8 @@ struct Job {
     stopped: bool,
     done: Option<u8>,
     notified: bool,
+    stop_notice: bool,
+    label: String,
     asynchronous: bool,
 }
 
@@ -515,6 +585,15 @@ impl Job {
         self.stopped = false;
         Ok(())
     }
+}
+
+fn job_label(stages: &[Stage]) -> String {
+    stages
+        .iter()
+        .map(|stage| stage.label.as_str())
+        .filter(|label| !label.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 fn done_state(code: u8) -> String {
@@ -549,10 +628,15 @@ mod tests {
                 exec: Exec::new(&["/usr/bin/false"], std::ffi::OsStr::new(""), []).unwrap(),
                 streams: std::array::from_fn(|_| FdAction::Keep),
                 worker_state: None,
+                label: "false".into(),
                 missing: Vec::new(),
                 failed: Vec::new(),
             };
-            assert_eq!(jobs.run_background(vec![stage], false, false).unwrap(), 0);
+            assert_eq!(
+                jobs.run_background(vec![stage], false, false, false)
+                    .unwrap(),
+                0
+            );
             pids.push(jobs.last_background.unwrap().to_string());
             jobs.jobs.last_mut().unwrap().pipeline.wait().unwrap();
         }

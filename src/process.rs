@@ -235,6 +235,7 @@ pub(crate) struct Stage {
     pub exec: Exec,
     pub streams: [FdAction; crate::SHELL_FDS],
     pub worker_state: Option<OwnedFd>,
+    pub label: String,
     pub missing: Vec<u8>,
     pub failed: Vec<u8>,
 }
@@ -446,6 +447,7 @@ pub(crate) struct Pipeline {
     pub group: Option<libc::pid_t>,
     children: Vec<(libc::pid_t, Member)>,
     pipefail: bool,
+    foreground_stop: Option<u8>,
 }
 
 enum Member {
@@ -466,20 +468,42 @@ impl Pipeline {
             group: Some(pid),
             children: vec![(pid, Member::Running)],
             pipefail: false,
+            foreground_stop: None,
         }
     }
 
     pub fn start(
+        stages: Vec<Stage>,
+        foreground: bool,
+        pipefail: bool,
+    ) -> io::Result<(Self, OwnedFd)> {
+        Self::start_ordered(stages, foreground, pipefail, false)
+    }
+
+    pub fn start_background(
+        stages: Vec<Stage>,
+        pipefail: bool,
+        monitor: bool,
+    ) -> io::Result<(Self, OwnedFd)> {
+        Self::start_ordered(stages, true, pipefail, monitor)
+    }
+
+    fn start_ordered(
         mut stages: Vec<Stage>,
         foreground: bool,
         pipefail: bool,
+        last_leader: bool,
     ) -> io::Result<(Self, OwnedFd)> {
         let gate = pipe()?;
         let mut job = Self {
             group: None,
             children: Vec::new(),
             pipefail,
+            foreground_stop: None,
         };
+        if last_leader {
+            stages.reverse();
+        }
         for stage in &mut stages {
             let group = foreground.then(|| job.group.unwrap_or(0));
             let pid = match fork_stage(stage, &gate, group) {
@@ -500,6 +524,9 @@ impl Pipeline {
                 }
             }
         }
+        if last_leader {
+            job.children.reverse();
+        }
         Ok((job, gate.1))
     }
 
@@ -510,6 +537,7 @@ impl Pipeline {
     }
 
     pub fn resumed(&mut self) {
+        self.foreground_stop = None;
         for (_, member) in &mut self.children {
             if matches!(member, Member::Stopped(_)) {
                 *member = Member::Running;
@@ -519,13 +547,18 @@ impl Pipeline {
 
     pub fn wait(&mut self) -> io::Result<Outcome> {
         Ok(self
-            .collect(false)?
+            .collect(false, false)?
             .expect("blocking wait returns an outcome"))
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn poll(&mut self) -> io::Result<Option<Outcome>> {
-        self.collect(true)
+        self.collect(true, false)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn poll_foreground(&mut self) -> io::Result<Option<Outcome>> {
+        self.collect(true, true)
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -533,7 +566,7 @@ impl Pipeline {
         self.children.last().unwrap().0
     }
 
-    fn collect(&mut self, nonblocking: bool) -> io::Result<Option<Outcome>> {
+    fn collect(&mut self, nonblocking: bool, suspend_group: bool) -> io::Result<Option<Outcome>> {
         loop {
             let running = self
                 .children
@@ -582,11 +615,24 @@ impl Pipeline {
             if pid == 0 {
                 return Ok(stopped
                     .filter(|_| running.is_none())
-                    .map(|signal| Outcome::Stopped(128 + signal)));
+                    .map(|signal| Outcome::Stopped(128 + self.foreground_stop.unwrap_or(signal))));
             }
             if let Some((_, member)) = self.children.iter_mut().find(|(child, _)| *child == pid) {
                 if libc::WIFSTOPPED(status) {
-                    *member = Member::Stopped(libc::WSTOPSIG(status) as u8);
+                    let signal = libc::WSTOPSIG(status) as u8;
+                    *member = Member::Stopped(signal);
+                    if suspend_group && self.foreground_stop.is_none() {
+                        self.foreground_stop = Some(signal);
+                        if let Some(group) = self.group.filter(|_| running.is_some()) {
+                            // A process may stop itself without stopping its pipeline peers.
+                            if unsafe { libc::kill(-group, libc::SIGSTOP) } == -1 {
+                                let error = io::Error::last_os_error();
+                                if error.raw_os_error() != Some(libc::ESRCH) {
+                                    return Err(error);
+                                }
+                            }
+                        }
+                    }
                 } else if libc::WIFCONTINUED(status) {
                     *member = Member::Running;
                 } else {

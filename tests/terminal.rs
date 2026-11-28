@@ -210,12 +210,12 @@ fn idle_trap_runs_without_a_keypress_and_preserves_the_draft() {
 }
 
 #[test]
-fn jobs_p_reports_the_process_group_leader_not_the_last_pipeline_pid() {
+fn monitored_pipeline_uses_its_last_stage_as_the_job_leader() {
     let mut tty = Terminal::start("pgid> ", &[], |_| {});
     tty.expect("pgid> ");
     tty.send("/bin/sleep 30 | /bin/cat &\n");
     tty.expect("pgid> ");
-    tty.send("last=$!; jobs -p -- %1 > group; expected=$(ps -o pgid= -p \"$last\"); set -- $expected; read -r actual < group; if [ \"$actual\" = \"$1\" ] && [ \"$actual\" != \"$last\" ]; then printf 'group-leader-ok\\n'; fi\n");
+    tty.send("last=$!; jobs -p -- %1 > group; expected=$(ps -o pgid= -p \"$last\"); set -- $expected; read -r actual < group; if [ \"$actual\" = \"$1\" ] && [ \"$actual\" = \"$last\" ]; then printf 'group-leader-ok\\n'; fi\n");
     tty.expect("\r\ngroup-leader-ok\r\n");
     tty.expect("pgid> ");
     tty.send("kill %1; wait \"$last\"\n");
@@ -304,5 +304,143 @@ fn notify_reports_other_jobs_during_wait() {
     std::fs::write(tty.home().join("release"), b"").unwrap();
     tty.expect("\r\nreleased\r\n");
     tty.expect("wait-notify> ");
+    tty.finish();
+}
+
+#[test]
+fn background_shell_startup_stops_and_retries_after_terminal_handoff() {
+    let mut tty = Terminal::start("retry> ", &[("ZLEDSH_TEST_BACKGROUND_START", "1")], |_| {});
+    tty.expect("startup stopped with SIGTTIN\r\n");
+    tty.expect("retry> ");
+    tty.send("printf 'startup-ready\\n'\n");
+    tty.expect("\r\nstartup-ready\r\n");
+    tty.expect("retry> ");
+    tty.finish();
+}
+
+#[test]
+fn named_job_selectors_wait_for_independent_asynchronous_lists() {
+    let mut tty = Terminal::start("select-name> ", &[], |home| {
+        executable(
+            &home.join("alpha-task"),
+            "ps -o pgid= -p \"$$\" > group-\"$1\"\nn=0; while [ ! -f release ] && [ \"$n\" -lt 400 ]; do n=$((n+1)); /bin/sleep 0.05; done\nexit \"$1\"\n",
+        );
+    });
+    tty.expect("select-name> ");
+    tty.send(
+        "./alpha-task 7 && : & first=$!; printf 'middle\\n'; ./alpha-task 9 && : & second=$!\n",
+    );
+    tty.expect("[1] ");
+    tty.expect("\r\nmiddle\r\n");
+    tty.expect("[2] ");
+    tty.expect("select-name> ");
+    tty.send("jobs -p %./alpha-task; printf 'ambiguous:%s\\n' \"$?\"; jobs -p '%?9' > selected; printf '%s' \"$second\" > expected; printf '%s' \"$first\" > expected-first\n");
+    tty.expect("ambiguous job ID");
+    tty.expect("\r\nambiguous:1\r\n");
+    tty.expect("select-name> ");
+    let selected = std::fs::read_to_string(tty.home().join("selected")).unwrap();
+    let expected = std::fs::read_to_string(tty.home().join("expected")).unwrap();
+    assert_eq!(selected.trim(), expected);
+    let first = std::fs::read_to_string(tty.home().join("expected-first")).unwrap();
+    assert_ne!(first, expected);
+    for (file, group) in [("group-7", first.as_str()), ("group-9", expected.as_str())] {
+        let observed = pty::until(|| {
+            std::fs::read_to_string(tty.home().join(file))
+                .ok()
+                .filter(|text| !text.is_empty())
+        });
+        assert_eq!(observed.trim(), group, "{file}");
+    }
+    std::fs::write(tty.home().join("release"), b"").unwrap();
+    tty.send(
+        "wait '%?7'; printf 'first:%s\\n' \"$?\"; wait \"$second\"; printf 'second:%s\\n' \"$?\"\n",
+    );
+    tty.expect("\r\nfirst:7\r\nsecond:9\r\n");
+    tty.expect("select-name> ");
+    tty.finish();
+}
+
+#[test]
+fn stopped_background_job_notifies_and_first_exit_warns() {
+    let mut tty = Terminal::start("stopped-exit> ", &[], |home| {
+        executable(&home.join("pause-task"), "kill -s STOP \"$$\"\nexit 0\n");
+    });
+    tty.expect("stopped-exit> ");
+    tty.send("set -b; ./pause-task &\n");
+    tty.expect("[1] Stopped ./pause-task");
+    tty.send("exit 0\n");
+    tty.expect("exit: there are stopped jobs");
+    tty.expect("stopped-exit> ");
+    tty.finish();
+}
+
+#[test]
+fn session_leader_shell_initializes_foreground_terminal_group() {
+    let mut tty = Terminal::start("session> ", &[("ZLEDSH_TEST_SESSION_LEADER", "1")], |_| {});
+    tty.expect("session> ");
+    tty.send("printf '%s' \"$$\" > shell-id\n");
+    tty.expect("session> ");
+    assert_eq!(
+        tty.foreground_group().to_string(),
+        std::fs::read_to_string(tty.home().join("shell-id")).unwrap()
+    );
+    tty.finish();
+}
+
+#[test]
+fn stopping_one_foreground_pipeline_member_suspends_the_pipeline_and_skips_list_tail() {
+    let mut tty = Terminal::start("stop-one> ", &[], |home| {
+        executable(
+            &home.join("stop-one"),
+            "kill -s STOP \"$$\"\nprintf 'resumed\\n'\n",
+        );
+    });
+    tty.expect("stop-one> ");
+    tty.send("./stop-one | /bin/cat; printf wrong > tail\n");
+    tty.expect("Stopped\r\n");
+    tty.expect("stop-one> ");
+    assert!(!tty.home().join("tail").exists());
+    tty.send("fg %./stop-one\n");
+    tty.expect("\r\nresumed\r\n");
+    tty.expect("stop-one> ");
+    tty.finish();
+}
+
+#[test]
+fn terminal_read_stops_a_background_job_until_fg_restores_access() {
+    let mut tty = Terminal::start("ttin> ", &[("TERM", "dumb")], |home| {
+        executable(
+            &home.join("read-one"),
+            "read -r line && printf '%s\\n' \"$line\" > result\n",
+        );
+    });
+    tty.expect("ttin> ");
+    let shell_group = tty.foreground_group();
+    tty.send("set -b; ./read-one &\n");
+    tty.expect("[1] Stopped ./read-one");
+    tty.send("fg %./read-one\n");
+    tty.expect("fg %./read-one\r\n");
+    pty::until(|| (tty.foreground_group() != shell_group).then_some(()));
+    tty.send("read after fg\n");
+    let output = tty.expect("ttin> ");
+    assert_eq!(
+        std::fs::read(tty.home().join("result")).unwrap(),
+        b"read after fg\n",
+        "{output:?}"
+    );
+    tty.finish();
+}
+
+#[test]
+fn foregrounding_removes_the_old_job_number_and_waitable_pid() {
+    let mut tty = Terminal::start("fg-id> ", &[], |home| {
+        executable(&home.join("finish-task"), "kill -s STOP \"$$\"\nexit 17\n");
+    });
+    tty.expect("fg-id> ");
+    tty.send("set -b; ./finish-task & saved=$!\n");
+    tty.expect("[1] Stopped ./finish-task");
+    tty.send("fg %% ; printf 'fg:%s\\n' \"$?\"; wait \"$saved\"; printf 'wait:%s\\n' \"$?\"; jobs %1 >/dev/null 2>&1; printf 'jobs:%s\\n' \"$?\"\n");
+    tty.expect("\r\nfg:17\r\nwait:127\r\njobs:1\r\n");
+    tty.expect("fg-id> ");
     tty.finish();
 }

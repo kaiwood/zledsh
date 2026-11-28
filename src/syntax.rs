@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::HashMap, iter::Peekable, rc::Rc, str::Char
 pub(crate) struct Command {
     pub words: Vec<Word>,
     pub background: bool,
+    pub job_label: String,
     pub redirects: Vec<Redirect>,
     pub compound: Option<Box<Statement>>,
 }
@@ -382,7 +383,7 @@ pub(crate) enum Statement {
         body: Script,
     },
     Negated(Box<Statement>),
-    Async(Box<Statement>),
+    Async(Box<Statement>, String),
     AndOr {
         first: Box<Statement>,
         rest: Vec<(bool, Statement)>,
@@ -543,6 +544,7 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
         if stops.contains(&name.as_str()) {
             break;
         }
+        let start = input.clone();
         let mut statement = and_or(input, depth)?;
         skip_space(input)?;
         // A compound_list can end in a term without a trailing separator.
@@ -554,12 +556,20 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
             script.push(statement);
             break;
         }
+        let end = input.offset;
         let separator = input.next();
         match separator {
-            Some('&') => match &mut statement {
-                Statement::Pipeline(stages) => stages.last_mut().unwrap().background = true,
-                _ => statement = Statement::Async(Box::new(statement)),
-            },
+            Some('&') => {
+                let label = command_label(start, end);
+                match &mut statement {
+                    Statement::Pipeline(stages) => {
+                        let stage = stages.last_mut().unwrap();
+                        stage.background = true;
+                        stage.job_label = label;
+                    }
+                    _ => statement = Statement::Async(Box::new(statement), label),
+                }
+            }
             Some('\n') => input.read_here_documents()?,
             Some(';') | None => {}
             _ => return Err("expected a command separator".into()),
@@ -672,8 +682,24 @@ fn skip_newlines(input: &mut Source<'_>) -> ParseResult<()> {
     }
 }
 
+fn command_label(start: Source<'_>, end: usize) -> String {
+    let encoding = start.encoding.clone();
+    let mut width = end - start.offset;
+    let text: String = start
+        .take_while(|ch| {
+            let Some(left) = width.checked_sub(ch.len_utf8()) else {
+                return false;
+            };
+            width = left;
+            true
+        })
+        .collect();
+    String::from_utf8_lossy(&encoding.decode(text.trim_end())).into_owned()
+}
+
 fn statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     input.expand_aliases(true)?;
+    let start = input.clone();
     let negated = head(input)? == "!";
     if negated {
         take_head(input)?;
@@ -688,6 +714,7 @@ fn statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
                 break;
             }
         }
+        stages.last_mut().unwrap().job_label = command_label(start, input.offset);
         Statement::Pipeline(stages)
     } else {
         first
