@@ -408,6 +408,42 @@ show "${missing?${never=bad}}" "${#never}"
 }
 
 #[test]
+fn parameter_modifier_matrix_distinguishes_unset_empty_and_nonempty() {
+    assert_expansion(
+        r#"unset missing skipped
+empty=; value=actual
+show "${missing-fallback}" "${empty-fallback}" "${value-fallback}"
+show "${missing:-fallback}" "${empty:-fallback}" "${value:-fallback}"
+show "${missing+${skipped=bad}}" "${empty+alternate}" "${value+alternate}"
+show "${missing:+${skipped=bad}}" "${empty:+${skipped=bad}}" "${value:+alternate}"
+show "${empty=bad}" "${empty:=filled}" "${missing=filled}" "${value:=${skipped=bad}}"
+show "$empty" "$missing" "$value" "${skipped-unset}" ${value:+''}
+"#,
+        &[],
+        concat!(
+            "argc=3\n<fallback>\n<>\n<actual>\n",
+            "argc=3\n<fallback>\n<fallback>\n<actual>\n",
+            "argc=3\n<>\n<alternate>\n<alternate>\n",
+            "argc=3\n<>\n<>\n<alternate>\n",
+            "argc=4\n<>\n<filled>\n<filled>\n<actual>\n",
+            "argc=5\n<filled>\n<filled>\n<actual>\n<unset>\n<>\n",
+        ),
+    );
+}
+
+#[test]
+fn command_substitution_removes_only_trailing_newlines_and_keeps_data_literal() {
+    assert_expansion(
+        r#"value=parent
+show "$(value=child; printf 'first\n%s\n\n' '; printf not-syntax')" "$value"
+show $(printf '%s' 'left;right')
+"#,
+        &[],
+        "argc=2\n<first\n; printf not-syntax>\n<parent>\nargc=1\n<left;right>\n",
+    );
+}
+
+#[test]
 fn parameter_error_terminates_noninteractive_execution() {
     let dir = tempfile::tempdir().unwrap();
     for command in [
