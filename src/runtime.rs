@@ -825,11 +825,8 @@ impl<'a> Invocation<'a> {
     }
 
     fn trap(&mut self, args: &[String], output: &Descriptor) -> Result<(), TrapError> {
-        let (defaults, args) = match args {
-            [flag, rest @ ..] if flag == "-p" => (true, rest),
-            _ => (false, args),
-        };
-        let args = args.strip_prefix(&[String::from("--")]).unwrap_or(args);
+        let (flags, args) = builtin_short_options(args, b"p").map_err(TrapError::Utility)?;
+        let defaults = !flags.is_empty();
         if defaults || args.is_empty() {
             let conditions = args
                 .iter()
@@ -1794,19 +1791,29 @@ impl<'a> Invocation<'a> {
                     }
                 };
             }
-            "export" if argv[1..] == ["-p"] => {
-                self.status = match self.list_exports(&descriptors[1]) {
-                    Ok(()) => 0,
+            "export" => {
+                let operands = match listing_operands(&argv[1..]) {
+                    Ok(Some(operands)) => operands,
+                    Ok(None) => {
+                        self.status = match self.list_exports(&descriptors[1]) {
+                            Ok(()) => 0,
+                            Err(error) => {
+                                self.report(&descriptors[2], &format!("export: {error}"));
+                                self.special_builtin_error(direct_special);
+                                2
+                            }
+                        };
+                        return;
+                    }
                     Err(error) => {
                         self.report(&descriptors[2], &format!("export: {error}"));
                         self.special_builtin_error(direct_special);
-                        2
+                        self.status = 2;
+                        return;
                     }
                 };
-            }
-            "export" => {
                 self.status = 0;
-                for arg in &argv[1..] {
+                for arg in operands {
                     let bytes = arg.as_encoded_bytes();
                     let boundary = bytes
                         .iter()
@@ -1836,15 +1843,16 @@ impl<'a> Invocation<'a> {
             }
             "unset" => {
                 self.status = 0;
-                let (functions, operands) = match args {
-                    [flag, rest @ ..] if flag == "-f" => (true, rest),
-                    [flag, rest @ ..] if flag == "-v" => (false, rest),
-                    _ => (false, args),
+                let (flags, operands) = match builtin_short_options(args, b"fv") {
+                    Ok(options) => options,
+                    Err(error) => {
+                        self.report(&descriptors[2], &format!("unset: {error}"));
+                        self.special_builtin_error(direct_special);
+                        self.status = 2;
+                        return;
+                    }
                 };
-                let operands = match operands {
-                    [flag, rest @ ..] if flag == "--" => rest,
-                    _ => operands,
-                };
+                let functions = flags.last() == Some(&b'f');
                 for name in operands {
                     if functions {
                         if !valid_name(name) {
@@ -2630,10 +2638,30 @@ impl<'a> Invocation<'a> {
                     break;
                 }
                 Some(value) if value.len() > 1 && value.starts_with(['-', '+']) => {
-                    for letter in value[1..].chars() {
-                        options.set_short(letter, value.starts_with('-'))?;
+                    let enabled = value.starts_with('-');
+                    let mut group = value[1..].chars();
+                    while let Some(letter) = group.next() {
+                        if letter == 'o' {
+                            let attached = group.as_str();
+                            let option = if attached.is_empty() {
+                                rest.first()
+                                    .ok_or("expected an option name after o")?
+                                    .to_str()
+                                    .ok_or("expected UTF-8 option name")?
+                            } else {
+                                attached
+                            };
+                            options.set_named(option, enabled)?;
+                            remaining = if attached.is_empty() {
+                                &rest[1..]
+                            } else {
+                                rest
+                            };
+                            break;
+                        }
+                        options.set_short(letter, enabled)?;
+                        remaining = rest;
                     }
-                    remaining = rest;
                 }
                 None if flag.as_bytes().len() > 1 && flag.as_bytes().starts_with(b"-") => {
                     return Err("expected UTF-8 option flags".into());
@@ -3166,7 +3194,8 @@ impl<'a> Invocation<'a> {
     }
 
     fn mark_readonly(&mut self, args: &[OsString], output: &Descriptor) -> Result<(), String> {
-        if args.is_empty() || args == ["-p"] {
+        let operands = listing_operands(args)?;
+        if operands.is_none() || args.is_empty() {
             let mut names: Vec<_> = self.readonly.iter().collect();
             names.sort_unstable();
             for name in names {
@@ -3180,11 +3209,7 @@ impl<'a> Invocation<'a> {
             }
             return Ok(());
         }
-        let args = match args {
-            [flag, rest @ ..] if flag == "--" => rest,
-            _ => args,
-        };
-        for arg in args {
+        for arg in operands.unwrap_or_default() {
             let bytes = arg.as_bytes();
             let boundary = bytes
                 .iter()
@@ -4363,6 +4388,46 @@ fn is_special_builtin(name: &str) -> bool {
             | "trap"
             | "unset"
     )
+}
+
+// Only utilities that cite XBD 12.2 use this prefix parser. A bare
+// hyphen is an operand (notably the reset action of trap).
+fn builtin_short_options<'a, T: AsRef<OsStr>>(
+    mut args: &'a [T],
+    allowed: &[u8],
+) -> Result<(Vec<u8>, &'a [T]), String> {
+    let mut flags = Vec::new();
+    while let [arg, rest @ ..] = args {
+        let bytes = arg.as_ref().as_bytes();
+        if bytes == b"--" {
+            return Ok((flags, rest));
+        }
+        let Some(group) = bytes.strip_prefix(b"-").filter(|group| !group.is_empty()) else {
+            break;
+        };
+        for &flag in group {
+            if !allowed.contains(&flag) {
+                return Err(format!(
+                    "unsupported option: {}",
+                    arg.as_ref().to_string_lossy()
+                ));
+            }
+            flags.push(flag);
+        }
+        args = rest;
+    }
+    Ok((flags, args))
+}
+
+fn listing_operands(args: &[OsString]) -> Result<Option<&[OsString]>, String> {
+    let (flags, operands) = builtin_short_options(args, b"p")?;
+    if flags.is_empty() {
+        Ok(Some(operands))
+    } else if operands.is_empty() {
+        Ok(None)
+    } else {
+        Err("-p does not take operands".into())
+    }
 }
 
 fn assignment_parts(field: &[u8]) -> Result<(&str, &[u8]), String> {

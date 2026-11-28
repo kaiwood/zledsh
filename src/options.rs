@@ -11,6 +11,7 @@ pub(crate) struct ShellOptions {
     pub noexec: bool,
     pub nounset: bool,
     pub globstar: bool,
+    pub hashall: bool,
     pub noclobber: bool,
     pub promptsubst: bool,
     pub verbose: bool,
@@ -26,6 +27,7 @@ impl ShellOptions {
             "errexit" => self.errexit = enabled,
             "pipefail" => self.pipefail = enabled,
             "globstar" => self.globstar = enabled,
+            "hashall" => self.hashall = enabled,
             "ignoreeof" => self.ignoreeof = enabled,
             "noexec" => self.noexec = enabled,
             "nounset" => self.nounset = enabled,
@@ -44,6 +46,7 @@ impl ShellOptions {
             ("allexport", self.allexport),
             ("errexit", self.errexit),
             ("globstar", self.globstar),
+            ("hashall", self.hashall),
             ("ignoreeof", self.ignoreeof),
             ("monitor", self.monitor.unwrap_or(false)),
             ("notify", self.notify),
@@ -70,6 +73,7 @@ impl ShellOptions {
             'n' => self.noexec = enabled,
             'u' => self.nounset = enabled,
             'f' => self.noglob = enabled,
+            'h' => self.hashall = enabled,
             'C' => self.noclobber = enabled,
             _ => {
                 return Err(format!(
@@ -97,6 +101,9 @@ impl ShellOptions {
         }
         if self.noglob {
             letters.push('f');
+        }
+        if self.hashall {
+            letters.push('h');
         }
         if self.interactive {
             letters.push('i');

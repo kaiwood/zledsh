@@ -35,6 +35,8 @@ Save `pid=$!` after starting a background job, then use `wait "$pid"` to collect
 
 After alias expansion, unqualified command names resolve as special builtins, shell functions, intrinsic utilities, then the first executable match in `PATH`. All native non-special builtins are intrinsic here, including `printf`, `pwd`, `true`, `false`, and the shell's extensions. `zledsh` does not install directory-associated builtins or functions. Use `command name` to bypass a function, or an explicit pathname to bypass the shell's builtin and function lookup.
 
+Only special builtins that specify the Utility Syntax Guidelines interpret `--` as an option delimiter: `.`, `exec`, `export`, `readonly`, `set`, `trap`, and `unset`. For example, use `. -- -script` to source a file whose name begins with `-`. For `:` and `eval`, `--` is an ordinary operand. See [special builtin contracts](docs/special-builtins.md) for the per-utility rules.
+
 Define aliases with `alias ll='ls -l'`. A definition takes effect on the next complete command, not later on the same semicolon-separated line. Replacements can include shell syntax, such as `alias count='ls | wc -l'`. Quoting the name bypasses expansion. `unalias ll` removes it. `alias` and `unalias` accept multiple names; an unknown name does not prevent processing later names.
 
 Startup files support `if`, `elif`, `else`, and `fi`, including nested branches. For example, add rbenv shims to `PATH` only when rbenv is installed:
