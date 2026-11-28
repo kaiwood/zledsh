@@ -80,7 +80,27 @@ fn field_text(field: Field) -> Result<String, String> {
     String::from_utf8(field_bytes(field)).map_err(|_| "expected UTF-8 text".into())
 }
 
-fn split_field(field: Field, ifs: &str) -> Vec<Field> {
+fn ifs_delimiters<'a>(ifs: &'a [u8], locale: Option<&crate::locale::Locale>) -> Vec<&'a [u8]> {
+    if let Some(locale) = locale {
+        let mut offset = 0;
+        locale
+            .character_lengths(ifs)
+            .into_iter()
+            .filter_map(|length| {
+                let start = offset;
+                offset += length.max(1);
+                (length != 0).then(|| &ifs[start..offset])
+            })
+            .collect()
+    } else {
+        ifs.iter()
+            .filter(|byte| byte.is_ascii())
+            .map(std::slice::from_ref)
+            .collect()
+    }
+}
+
+fn split_field(field: Field, delimiters: &[&[u8]]) -> Vec<Field> {
     // POSIX.1-2024 2.6.5: IFS whitespace can precede a non-whitespace
     // delimiter as part of the same terminator. Only the latter forces a field.
     let mut output = Vec::new();
@@ -95,20 +115,12 @@ fn split_field(field: Field, ifs: &str) -> Vec<Field> {
             candidate.push(part);
             continue;
         }
-        let units = part.text.utf8_chunks().flat_map(|chunk| {
-            let valid = chunk.valid();
-            valid
-                .char_indices()
-                .map(move |(i, ch)| (Some(ch), &valid.as_bytes()[i..i + ch.len_utf8()]))
-                .chain(
-                    chunk
-                        .invalid()
-                        .iter()
-                        .map(|byte| (None, std::slice::from_ref(byte))),
-                )
-        });
-        for (ch, bytes) in units {
-            if !ch.is_some_and(|ch| ifs.contains(ch)) {
+        let mut remaining = part.text.as_slice();
+        while !remaining.is_empty() {
+            let delimiter = delimiters.iter().find(|bytes| remaining.starts_with(bytes));
+            let (bytes, tail) = remaining.split_at(delimiter.map_or(1, |bytes| bytes.len()));
+            remaining = tail;
+            if delimiter.is_none() {
                 if whitespace && !candidate.is_empty() {
                     output.push(std::mem::take(&mut candidate));
                 }
@@ -124,7 +136,7 @@ fn split_field(field: Field, ifs: &str) -> Vec<Field> {
                         origin: Origin::Expansion,
                     });
                 }
-            } else if ch.is_some_and(|ch| DEFAULT_IFS.contains(ch)) {
+            } else if matches!(bytes, b" " | b"\t" | b"\n") {
                 whitespace = true;
             } else {
                 output.push(std::mem::take(&mut candidate));
@@ -870,14 +882,18 @@ impl<'a> Invocation<'a> {
         Ok(None)
     }
 
+    fn locale_setting(&self, category: &str) -> String {
+        ["LC_ALL", category, "LANG"]
+            .iter()
+            .find_map(|name| self.variable(name).filter(|value| !value.is_empty()))
+            .unwrap_or_else(|| "C".into())
+    }
+
     fn matching_locale(&self) -> Option<crate::locale::Locale> {
-        let setting = |category| {
-            ["LC_ALL", category, "LANG"]
-                .iter()
-                .find_map(|name| self.variable(name).filter(|value| !value.is_empty()))
-                .unwrap_or_else(|| "C".into())
-        };
-        crate::locale::Locale::new(&setting("LC_CTYPE"), &setting("LC_COLLATE"))
+        crate::locale::Locale::new(
+            &self.locale_setting("LC_CTYPE"),
+            &self.locale_setting("LC_COLLATE"),
+        )
     }
 
     fn with_matching_locale<T>(&self, operation: impl FnOnce() -> T) -> T {
@@ -2711,9 +2727,19 @@ impl<'a> Invocation<'a> {
         status: &mut Option<u8>,
         output: &mut Vec<OsString>,
     ) -> Result<(), String> {
-        let ifs = self.variable("IFS");
-        for field in self.expand_parts(word, status, true, false)? {
-            for field in split_field(field, ifs.as_deref().unwrap_or(DEFAULT_IFS)) {
+        let fields = self.expand_parts(word, status, true, false)?;
+        let ifs = self.variable_os("IFS");
+        let ifs = ifs
+            .as_deref()
+            .map_or(DEFAULT_IFS.as_bytes(), OsStrExt::as_bytes);
+        let locale = if ifs.is_empty() || ifs == DEFAULT_IFS.as_bytes() {
+            None
+        } else {
+            crate::locale::Locale::new(&self.locale_setting("LC_CTYPE"), "C")
+        };
+        let delimiters = ifs_delimiters(ifs, locale.as_ref());
+        for field in fields {
+            for field in split_field(field, &delimiters) {
                 if self.options.noglob && !self.agent_command() {
                     output.push(OsString::from_vec(field_bytes(field)));
                     continue;

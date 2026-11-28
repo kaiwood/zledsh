@@ -36,6 +36,71 @@ fn field_splitting_preserves_non_delimiter_bytes() {
     );
 }
 
+// Match the same names used by locale(1) on macOS and Debian. An absent
+// optional locale is reported, never substituted with a different encoding.
+fn available_locale(candidates: &[&'static str]) -> Option<&'static str> {
+    for &name in candidates {
+        let name_bytes = std::ffi::CString::new(name).unwrap();
+        // The name is NUL-terminated; no existing locale handle is supplied.
+        let locale = unsafe {
+            libc::newlocale(
+                libc::LC_CTYPE_MASK,
+                name_bytes.as_ptr(),
+                std::ptr::null_mut(),
+            )
+        };
+        if !locale.is_null() {
+            unsafe { libc::freelocale(locale) };
+            return Some(name);
+        }
+    }
+    eprintln!("skipping locale-specific fixture: none of {candidates:?} available");
+    None
+}
+
+#[test]
+fn field_splitting_uses_native_latin1_ifs() {
+    let Some(locale) = available_locale(&["en_US.ISO8859-1", "en_US.iso88591"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        "IFS=$1; value=$2; show $value",
+        &[b"\xe9", b"left\xe9right"],
+        locale,
+        b"argc=2\n<left>\n<right>\n",
+    );
+}
+
+#[test]
+fn field_splitting_matches_utf8_ifs_only_within_each_expansion() {
+    let Some(locale) = available_locale(&["en_US.UTF-8", "C.UTF-8"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"IFS=$1; value=$2; left=$3; right=$4
+show $value "$value"
+show $left$right
+show ${left}"$right"
+"#,
+        &[b"\xc3\xa9", b"a\xff\xc3\xa9\xc3\xa9b\xc3\xa9", b"left\xc3", b"\xa9right"],
+        locale,
+        b"argc=4\n<a\xff>\n<>\n<b>\n<a\xff\xc3\xa9\xc3\xa9b\xc3\xa9>\nargc=1\n<left\xc3\xa9right>\nargc=1\n<left\xc3\xa9right>\n",
+    );
+}
+
+#[test]
+fn field_splitting_ignores_invalid_ifs_bytes_without_defaulting_to_whitespace() {
+    let Some(locale) = available_locale(&["en_US.UTF-8", "C.UTF-8"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        "IFS=$1; value=$2; show $value",
+        &[b"\xff:", b"a b\xff:c"],
+        locale,
+        b"argc=2\n<a b\xff>\n<c>\n",
+    );
+}
+
 // POSIX.1-2024 Shell Command Language 2.6.5.
 #[test]
 fn default_and_unset_ifs_split_only_unquoted_expansions() {
