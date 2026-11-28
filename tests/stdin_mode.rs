@@ -97,14 +97,16 @@ fn trailing_line_continuation_is_removed_at_end_of_input() {
         ("\\\n", &b""[..]),
     ] {
         std::fs::write(dir.path().join("script"), source).unwrap();
-        for args in [&["-c", source][..], &["script"], &["-s"]] {
+        for args in [&["-c", source][..], &["script"], &["-s"], &["-is"]] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
             command
                 .args(args)
                 .current_dir(dir.path())
                 .env_clear()
-                .env("HOME", dir.path());
-            let input = if args == ["-s"] {
+                .env("HOME", dir.path())
+                .env("PS1", "")
+                .env("PS2", "");
+            let input = if args == ["-s"] || args == ["-is"] {
                 source.as_bytes()
             } else {
                 b""
@@ -127,6 +129,12 @@ fn continued_and_or_operators_work_in_each_input_mode() {
         "true |\\\n| printf wrong\n",
         "false |\\\n\\\n| printf '%s\\n' or\n",
         "printf '%s\\n' pipe |\\\n/bin/cat\n",
+        r#"printf '%s
+' "$(printf '%s' "$\
+(\
+(2 + 3)\
+)")"
+"#,
         "exit 17\n",
     );
     std::fs::write(dir.path().join("script"), source).unwrap();
@@ -147,7 +155,7 @@ fn continued_and_or_operators_work_in_each_input_mode() {
             },
         );
         assert_eq!(output.status.code(), Some(17), "{args:?}: {output:?}");
-        assert_eq!(output.stdout, b"and\nor\npipe\n", "{args:?}");
+        assert_eq!(output.stdout, b"and\nor\npipe\n5\n", "{args:?}");
         assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
     }
 }

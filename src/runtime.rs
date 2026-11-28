@@ -342,6 +342,7 @@ impl<'a> Invocation<'a> {
             Some(&self.aliases),
             more_input,
             self.source_encoding.clone(),
+            self.character_locale().as_ref(),
         )
     }
 
@@ -3140,7 +3141,11 @@ impl<'a> Invocation<'a> {
             .encode(value.as_bytes())
             .expect("UTF-8 prompt text");
         self.expand(
-            &syntax::here_word(&source, self.source_encoding.clone())?,
+            &syntax::here_word(
+                &source,
+                self.source_encoding.clone(),
+                self.character_locale().as_ref(),
+            )?,
             &mut None,
         )
         .map(|fields| fields.join(" "))
@@ -3633,7 +3638,17 @@ impl<'a> Invocation<'a> {
                 }),
                 Part::Verbatim(text) => field.push(protected(text)),
                 Part::DollarQuoted(text) => field.push(Fragment {
-                    text: syntax::decode_dollar_quote(text, &self.source_encoding)?,
+                    text: syntax::decode_dollar_quote(
+                        text,
+                        &self.source_encoding,
+                        |control, output| {
+                            syntax::push_named_control(
+                                self.character_locale().as_ref(),
+                                control,
+                                output,
+                            )
+                        },
+                    )?,
                     origin: Origin::Quoted,
                 }),
                 Part::Tilde {
@@ -3889,7 +3904,11 @@ impl<'a> Invocation<'a> {
                     let text = if document.expand {
                         expanded = self
                             .expand_bytes(
-                                &syntax::here_word(&text, self.source_encoding.clone())?,
+                                &syntax::here_word(
+                                    &text,
+                                    self.source_encoding.clone(),
+                                    self.character_locale().as_ref(),
+                                )?,
                                 status,
                             )?
                             .join(&b' ');

@@ -2,6 +2,11 @@ use std::ffi::{CStr, CString};
 
 unsafe extern "C" {
     fn zledsh_utf8_codeset() -> libc::c_int;
+    fn zledsh_control_bytes(
+        control: libc::c_uint,
+        output: *mut libc::c_char,
+        capacity: usize,
+    ) -> usize;
 
     fn zledsh_character_lengths(
         input: *const libc::c_char,
@@ -76,6 +81,22 @@ impl Locale {
         });
         lengths.truncate(count);
         lengths
+    }
+
+    pub(crate) fn push_control(
+        &self,
+        control: u8,
+        output: &mut Vec<u8>,
+    ) -> Result<(), &'static str> {
+        let mut bytes = [0; 64];
+        let count = self.with(|| unsafe {
+            zledsh_control_bytes(control.into(), bytes.as_mut_ptr().cast(), bytes.len())
+        });
+        if count == 0 {
+            return Err("named dollar-single quote escape is not representable in LC_CTYPE");
+        }
+        output.extend_from_slice(&bytes[..count]);
+        Ok(())
     }
 
     pub(crate) fn collate(left: &CStr, right: &CStr) -> std::cmp::Ordering {

@@ -290,10 +290,21 @@ fn run_shell(
         source.clear();
     }
     if !source.is_empty() {
-        invocation.report_input_error(
-            &invocation.syntax_diagnostic("incomplete command at end of input"),
-        );
-        return Ok(invocation.finish(input, Ok(2)));
+        // EOF completes a logical line ending in a removed continuation.
+        match invocation.parse(&source, false) {
+            Ok(commands) => {
+                invocation.interactive_history = Some(history);
+                invocation.run(&commands, input);
+            }
+            Err(error) => {
+                let message = match error {
+                    ParseError::Incomplete(_) => "incomplete command at end of input",
+                    _ => error.message(),
+                };
+                invocation.report_input_error(&invocation.syntax_diagnostic(message));
+                invocation.status = 2;
+            }
+        }
     }
     Ok(invocation.finish(input, Ok(invocation.status)))
 }

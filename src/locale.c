@@ -1,4 +1,6 @@
+#include <limits.h>
 #include <stddef.h>
+#include <string.h>
 #include <langinfo.h>
 #include <strings.h>
 #include <wchar.h>
@@ -30,4 +32,14 @@ size_t zledsh_character_lengths(const char *input, size_t len, size_t *lengths,
 int zledsh_utf8_codeset(void) {
     const char *codeset = nl_langinfo(CODESET);
     return strcasecmp(codeset, "UTF-8") == 0 || strcasecmp(codeset, "UTF8") == 0;
+}
+
+size_t zledsh_control_bytes(unsigned int control, char *output, size_t capacity) {
+    mbstate_t state = {0};
+    char bytes[MB_LEN_MAX];
+    size_t count = wcrtomb(bytes, (wchar_t)control, &state);
+    if (count > capacity)
+        return 0;
+    memcpy(output, bytes, count);
+    return count;
 }

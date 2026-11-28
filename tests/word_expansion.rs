@@ -676,3 +676,53 @@ show pre${missing:-${absent:-"$@"}}post
         "argc=3\n<prefirst value>\n<>\n<last valuepost>\nargc=3\n<x y>\n<3>\n<{a,b}>\nargc=0\nargc=1\n<>\nargc=1\n<prepost>\n",
     );
 }
+
+#[test]
+fn nested_substitution_lookahead_joins_only_unquoted_continuations() {
+    assert_expansion(
+        r#"unset absent
+show "${absent:-$\
+(printf '%s' "$\
+(\
+(1 + 2)\
+)")}"
+show "$(printf '%s' 'one\
+two')"
+value=`printf '%s' 'one\
+two'`
+show "$value"
+show "`printf '%s' 'one\
+two'`"
+"#,
+        &[],
+        "argc=1\n<3>\nargc=1\n<one\\\ntwo>\nargc=1\n<one\\\ntwo>\nargc=1\n<onetwo>\n",
+    );
+}
+
+#[test]
+fn continued_extension_tokens_share_logical_lookahead() {
+    assert_expansion(
+        r#"((\
+ n = 7 ))
+[[ yes == yes &\
+& yes == yes ]] && show "$n"
+a\
+=(zero one)
+show "${a[\
+1\
+]\
+}"
+"#,
+        &[],
+        "argc=1\n<7>\nargc=1\n<one>\n",
+    );
+}
+
+#[test]
+fn named_control_escape_can_delimit_a_quoted_here_document() {
+    assert_expansion(
+        concat!("/bin/cat <<$'\\e\\cA'\n", "literal $HOME\\\n", "\x1b\x01\n"),
+        &[],
+        "literal $HOME\\\n",
+    );
+}

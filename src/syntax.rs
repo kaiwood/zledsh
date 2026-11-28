@@ -1,4 +1,4 @@
-use crate::locale::SourceEncoding;
+use crate::locale::{Locale, SourceEncoding};
 use std::{cell::RefCell, collections::HashMap, iter::Peekable, rc::Rc, str::Chars};
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -134,6 +134,7 @@ struct Source<'a> {
     physical_offset: usize,
     more_input: bool,
     encoding: SourceEncoding,
+    character_locale: Option<&'a Locale>,
     next_frame: usize,
     aliases: Option<&'a HashMap<String, String>>,
     replacements: Vec<Replacement<'a>>,
@@ -159,6 +160,7 @@ impl<'a> Source<'a> {
             physical_offset: 0,
             more_input: false,
             encoding: Default::default(),
+            character_locale: None,
             next_frame: 0,
             aliases: None,
             replacements: Vec::new(),
@@ -424,7 +426,7 @@ pub(crate) struct CaseClause {
 
 #[cfg(test)]
 pub(crate) fn parse(source: &str) -> ParseResult<Script> {
-    parse_with_aliases(source, None, false, Default::default())
+    parse_with_aliases(source, None, false, Default::default(), None)
 }
 
 pub(crate) fn parse_with_aliases(
@@ -432,6 +434,7 @@ pub(crate) fn parse_with_aliases(
     aliases: Option<&HashMap<String, String>>,
     more_input: bool,
     encoding: SourceEncoding,
+    character_locale: Option<&Locale>,
 ) -> ParseResult<Script> {
     if source.as_bytes().contains(&0) {
         return Err("shell source contains a NUL byte".into());
@@ -440,6 +443,7 @@ pub(crate) fn parse_with_aliases(
     input.aliases = aliases;
     input.more_input = more_input;
     input.encoding = encoding;
+    input.character_locale = character_locale;
     let script = list(&mut input, &[], 0)?;
     input.require_here_documents()?;
     Ok(script)
@@ -608,6 +612,20 @@ fn skip_continuations(input: &mut Source<'_>) -> ParseResult<()> {
     Ok(())
 }
 
+// Match adjacent logical characters transactionally. Raw reads still own
+// quoted text, escaped characters, comments and here-document data.
+fn logical_sequence(input: &mut Source<'_>, token: &str) -> ParseResult<bool> {
+    let mut ahead = input.clone();
+    for expected in token.chars() {
+        skip_continuations(&mut ahead)?;
+        if ahead.next_if_eq(&expected).is_none() {
+            return Ok(false);
+        }
+    }
+    *input = ahead;
+    Ok(true)
+}
+
 fn and_or(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     let first = statement(input, depth)?;
     let mut rest = Vec::new();
@@ -709,13 +727,11 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         let expression = condition_list(input, 0, false)?;
         expect_keyword(input, "]]", "expected ]] after conditional expression")?;
         Statement::Conditional(Box::new(expression))
-    } else if input.clone().take(2).eq(['(', '(']) {
-        input.next();
-        input.next();
+    } else if logical_sequence(input, "((")? {
         Statement::Arithmetic(arithmetic_word(input, 0)?)
     } else if let Some(compound) = standard_compound(input, &name, depth)? {
         compound
-    } else if let Some((name, local)) = array_header(input) {
+    } else if let Some((name, local)) = array_header(input)? {
         let mut words = Vec::new();
         loop {
             skip_newlines(input)?;
@@ -793,16 +809,6 @@ fn standard_compound(
     Ok(Some(command))
 }
 
-fn condition_operator(input: &mut Source<'_>, operator: &str) -> bool {
-    let mut ahead = input.clone();
-    if ahead.by_ref().take(operator.len()).eq(operator.chars()) {
-        *input = ahead;
-        true
-    } else {
-        false
-    }
-}
-
 fn condition_list(
     input: &mut Source<'_>,
     depth: usize,
@@ -816,7 +822,7 @@ fn condition_list(
             condition_list(input, depth, true)?
         });
         skip_newlines(input)?;
-        if !condition_operator(input, if conjunction { "&&" } else { "||" }) {
+        if !logical_sequence(input, if conjunction { "&&" } else { "||" })? {
             break;
         }
     }
@@ -930,19 +936,25 @@ fn compound_redirects(input: &mut Source<'_>, command: Statement) -> ParseResult
     }
 }
 
-fn array_header(input: &mut Source<'_>) -> Option<(String, bool)> {
+fn array_header(input: &mut Source<'_>) -> ParseResult<Option<(String, bool)>> {
     let mut ahead = input.clone();
-    let mut name = variable_name(&mut ahead)?;
+    let Some(mut name) = continued_name(&mut ahead)? else {
+        return Ok(None);
+    };
     let encoded = ahead.encoding.transports_bytes();
     let local = name == "local" && ahead.peek().is_some_and(|&ch| blank(ch, encoded));
     if local {
-        skip_space(&mut ahead).ok()?;
-        name = variable_name(&mut ahead)?;
+        skip_space(&mut ahead)?;
+        let Some(local_name) = continued_name(&mut ahead)? else {
+            return Ok(None);
+        };
+        name = local_name;
     }
-    ahead.next_if_eq(&'=')?;
-    ahead.next_if_eq(&'(')?;
+    if !logical_sequence(&mut ahead, "=(")? {
+        return Ok(None);
+    }
     *input = ahead;
-    Some((name, local))
+    Ok(Some((name, local)))
 }
 
 fn function_header(input: &mut Source<'_>) -> ParseResult<Option<String>> {
@@ -1327,7 +1339,9 @@ fn here_delimiter(input: &mut Source<'_>) -> ParseResult<(String, bool)> {
             '$' if input.next_if_eq(&'\'').is_some() => {
                 quoted = true;
                 let raw = dollar_quoted(input)?;
-                let bytes = decode_dollar_quote(&raw, &input.encoding)?;
+                let bytes = decode_dollar_quote(&raw, &input.encoding, |control, result| {
+                    push_named_control(input.character_locale, control, result)
+                })?;
                 let delimiter = input
                     .encoding
                     .encode(&bytes)
@@ -1469,9 +1483,24 @@ fn dollar_quoted(input: &mut Source<'_>) -> ParseResult<String> {
     Err(ParseError::Incomplete("unclosed dollar-single quote"))
 }
 
+pub(crate) fn push_named_control(
+    locale: Option<&Locale>,
+    control: u8,
+    result: &mut Vec<u8>,
+) -> Result<(), &'static str> {
+    if let Some(locale) = locale {
+        locale.push_control(control, result)
+    } else {
+        // The built-in fallback is the POSIX locale.
+        result.push(control);
+        Ok(())
+    }
+}
+
 pub(crate) fn decode_dollar_quote(
     text: &str,
     encoding: &SourceEncoding,
+    mut named_control: impl FnMut(u8, &mut Vec<u8>) -> Result<(), &'static str>,
 ) -> Result<Vec<u8>, &'static str> {
     let mut input = text.chars().peekable();
     let mut result = Vec::with_capacity(text.len());
@@ -1488,18 +1517,28 @@ pub(crate) fn decode_dollar_quote(
                 ch @ ('\\' | '\'' | '"') => ch as u8,
                 'a' => 7,
                 'b' => 8,
-                'e' => 27,
+                'e' => {
+                    named_control(27, &mut result)?;
+                    continue;
+                }
                 'f' => 12,
                 'n' => b'\n',
                 'r' => b'\r',
                 't' => b'\t',
                 'v' => 11,
-                'c' => match input.next().ok_or("missing control character")? {
-                    '?' => 127,
-                    '\\' if input.next_if_eq(&'\\').is_some() => 28,
-                    byte @ ('@'..='_' | 'a'..='z') => byte as u8 & 31,
-                    _ => return Err("invalid control character"),
-                },
+                'c' => {
+                    let control = match input.next().ok_or("missing control character")? {
+                        '?' => 127,
+                        '\\' if input.next_if_eq(&'\\').is_some() => 28,
+                        byte @ ('@'..='_' | 'a'..='z') => byte as u8 & 31,
+                        _ => return Err("invalid control character"),
+                    };
+                    if control == 0 {
+                        break;
+                    }
+                    named_control(control, &mut result)?;
+                    continue;
+                }
                 first @ ('x' | '0'..='7') => {
                     let radix = if first == 'x' { 16 } else { 8 };
                     let mut value = if radix == 8 {
@@ -1562,21 +1601,27 @@ fn double_quoted(input: &mut Source<'_>, word: &mut Word, depth: usize) -> Parse
 }
 
 pub(crate) fn parameter_text(value: &str) -> Result<Word, String> {
-    expansion_text(value, None, Default::default())
+    expansion_text(value, None, Default::default(), None)
 }
 
-pub(crate) fn here_word(value: &str, encoding: SourceEncoding) -> Result<Word, String> {
-    expansion_text(value, Some(0), encoding)
+pub(crate) fn here_word(
+    value: &str,
+    encoding: SourceEncoding,
+    character_locale: Option<&Locale>,
+) -> Result<Word, String> {
+    expansion_text(value, Some(0), encoding, character_locale)
 }
 
 fn expansion_text(
     value: &str,
     substitutions: Option<usize>,
     encoding: SourceEncoding,
+    character_locale: Option<&Locale>,
 ) -> Result<Word, String> {
     let mut word = Word::default();
     let mut input = Source::new(value, substitutions);
     input.encoding = encoding;
+    input.character_locale = character_locale;
     while let Some(ch) = input.next() {
         match ch {
             '$' => parameter_at(&mut input, &mut word, false, 0)
@@ -1609,11 +1654,7 @@ fn parameter_at(
     skip_continuations(input)?;
     let part = match input.peek() {
         Some('(') => {
-            let mut ahead = input.clone();
-            ahead.next();
-            skip_continuations(&mut ahead)?;
-            if ahead.next_if_eq(&'(').is_some() {
-                *input = ahead;
+            if logical_sequence(input, "((")? {
                 let expression = arithmetic_word(input, depth + 1)?;
                 word.push(Part::Arithmetic(expression), quoted);
                 return Ok(());
@@ -1680,25 +1721,26 @@ fn parameter_at(
             }
             let name = parameter_name(input)?.ok_or("unsupported braced parameter")?;
             if input.next_if_eq(&'[').is_some() {
+                skip_continuations(input)?;
                 let index = if input.next_if_eq(&'@').is_some() {
                     ArrayIndex::All
                 } else if input.peek().is_some_and(char::is_ascii_digit) {
-                    let digits: String =
-                        std::iter::from_fn(|| input.next_if(char::is_ascii_digit)).collect();
+                    let mut digits = String::new();
+                    while let Some(digit) = input.next_if(char::is_ascii_digit) {
+                        digits.push(digit);
+                        skip_continuations(input)?;
+                    }
                     ArrayIndex::Number(
                         digits
                             .parse()
                             .map_err(|_| ParseError::from("array index is too large"))?,
                     )
                 } else {
-                    ArrayIndex::Variable(variable_name(input).ok_or("expected an array index")?)
+                    ArrayIndex::Variable(continued_name(input)?.ok_or("expected an array index")?)
                 };
-                input
-                    .next_if_eq(&']')
-                    .ok_or("expected ] after array index")?;
-                input
-                    .next_if_eq(&'}')
-                    .ok_or("expected } after array index")?;
+                if !logical_sequence(input, "]}")? {
+                    return Err("expected ]} after array index".into());
+                }
                 word.push(Part::Array { name, index }, quoted);
                 return Ok(());
             }
@@ -1860,14 +1902,15 @@ fn backquoted(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseRes
             '`' => {
                 let mut nested = Source::new(&source, Some(depth + 1));
                 nested.encoding = input.encoding.clone();
+                nested.character_locale = input.character_locale;
                 list(&mut nested, &[], 0)?;
                 nested.require_here_documents()?;
                 word.push(Part::Substitution(source), quoted);
                 return Ok(());
             }
-            '\\' => match input
-                .next_if(|ch| matches!(ch, '$' | '`' | '\\' | '\n') || (quoted && *ch == '"'))
-            {
+            '\\' => match input.next_if(|ch| {
+                matches!(ch, '$' | '`' | '\\') || (quoted && matches!(ch, '"' | '\n'))
+            }) {
                 Some('\n') => {}
                 Some(ch) => source.push(ch),
                 None => source.push('\\'),
@@ -1952,15 +1995,6 @@ fn continued_name(input: &mut Source<'_>) -> ParseResult<Option<String>> {
     }
 }
 
-fn variable_name(input: &mut Source<'_>) -> Option<String> {
-    let first = input.next_if(|ch| ch.is_ascii_alphabetic() || *ch == '_')?;
-    let mut name = String::from(first);
-    while let Some(ch) = input.next_if(|ch| ch.is_ascii_alphanumeric() || *ch == '_') {
-        name.push(ch);
-    }
-    Some(name)
-}
-
 fn escaped_character(input: &mut Source<'_>, word: &mut Word, ch: char) {
     literal(word, ch, true);
     if input.encoding.transports_bytes() {
@@ -1977,5 +2011,26 @@ fn literal(word: &mut Word, ch: char, quoted: bool) {
             quoted: previous,
         }) if *previous == quoted => text.push(ch),
         _ => word.push(Part::Literal(String::from(ch)), quoted),
+    }
+}
+
+#[cfg(test)]
+mod dollar_quote_tests {
+    use super::*;
+
+    #[test]
+    fn only_named_controls_use_locale_conversion() {
+        let encoding = SourceEncoding::default();
+        let reject = |_, _: &mut Vec<u8>| Err("unrepresentable control");
+        for source in [r"\e", r"\cA", r"\c\\"] {
+            assert_eq!(
+                decode_dollar_quote(source, &encoding, reject),
+                Err("unrepresentable control")
+            );
+        }
+        assert_eq!(
+            decode_dollar_quote(r"\x1b\001\377", &encoding, reject).unwrap(),
+            b"\x1b\x01\xff"
+        );
     }
 }
