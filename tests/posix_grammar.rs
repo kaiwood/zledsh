@@ -187,3 +187,70 @@ fn opening_parentheses_delimit_reserved_words_without_blanks() {
         ),
     ]);
 }
+
+// POSIX.1-2024 §2.3 rules 2 and 3: extend an operator only when the
+// next logical character can form part of it.
+#[test]
+fn operator_lookahead_uses_logical_adjacency() {
+    check(&[
+        (
+            "continued force redirect, then a separate pipeline",
+            "set -C; printf a >|out; printf b >\\\n|out|/bin/cat; /bin/cat out",
+            "b",
+        ),
+        (
+            "continued read-write and input duplication",
+            "/bin/cat 3<\\\n>input <\\\n&3",
+            "data\n",
+        ),
+        (
+            "continued plain here operator",
+            "/bin/cat <\\\n<END\ndata\nEND\n",
+            "data\n",
+        ),
+        (
+            "single operators delimit their neighbors",
+            "(printf a);\\\n(printf b)|\\\n/bin/cat; true &\\\nwait",
+            "ab",
+        ),
+        (
+            "single case-pattern separator, then continued terminators",
+            "case a in (b|\\\na) printf a;\\\n& (c) printf b;\\\n; esac",
+            "ab",
+        ),
+        (
+            "quoted second character terminates the operator",
+            "printf a >'|out'; /bin/cat './|out'",
+            "a",
+        ),
+    ]);
+}
+
+#[test]
+fn operators_do_not_join_across_blanks_or_accept_invalid_neighbors() {
+    for source in [
+        "printf wrong & \\\n& true",
+        "printf wrong | \\\n| true",
+        "printf wrong > \\\n|out",
+        "printf wrong ;\\\n& true",
+        "case a in (b|\\\n|a) printf wrong;; esac",
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "C")
+            .current_dir(home.path())
+            .args(["-c", source])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{source:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{source:?}: {output:?}");
+        assert!(
+            output.stderr.starts_with(b"zledsh:"),
+            "{source:?}: {output:?}"
+        );
+        assert!(!home.path().join("out").exists(), "{source:?}");
+    }
+}
