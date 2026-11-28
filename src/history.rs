@@ -17,6 +17,14 @@ pub struct History {
     path: Option<PathBuf>,
 }
 
+pub(crate) enum Fc {
+    List(String),
+    Replay {
+        source: String,
+        editor: Option<Option<String>>,
+    },
+}
+
 impl History {
     pub fn new(shell: &Invocation<'_>) -> Self {
         let limit = shell
@@ -24,9 +32,10 @@ impl History {
             .and_then(|size| size.parse().ok())
             .unwrap_or(512);
         let path = shell
-            .variable("HISTFILE")
+            .variable_os("HISTFILE")
             .filter(|path| !path.is_empty())
-            .and_then(|path| std::path::absolute(path).ok());
+            .and_then(|path| std::path::absolute(path).ok())
+            .filter(|_| crate::interactive::matching_identity());
         let mut history = Self {
             entries: Vec::new(),
             next: 1,
@@ -42,11 +51,12 @@ impl History {
         self.entries.iter().map(|(_, command)| command.as_str())
     }
 
-    pub(crate) fn list(&mut self, args: &[String]) -> Result<String, String> {
+    pub(crate) fn fc(&mut self, args: &[String]) -> Result<Fc, String> {
         if self.paused {
             return Err("history is paused".into());
         }
-        let (mut list, mut numbers, mut reverse) = (false, true, false);
+        let (mut list, mut numbers, mut reverse, mut replay) = (false, true, false, false);
+        let mut editor = None;
         let mut args = args.iter().peekable();
         while let Some(flag) = args.next_if(|arg| {
             arg.starts_with('-') && arg.len() > 1 && !arg.as_bytes()[1].is_ascii_digit()
@@ -54,24 +64,46 @@ impl History {
             if flag == "--" {
                 break;
             }
-            for option in flag[1..].chars() {
+            let mut options = flag[1..].chars();
+            while let Some(option) = options.next() {
                 match option {
                     'l' => list = true,
                     'n' => numbers = false,
                     'r' => reverse = true,
-                    _ => return Err("expected fc -l [-nr] [first [last]]".into()),
+                    's' => replay = true,
+                    'e' => {
+                        editor = Some(if options.as_str().is_empty() {
+                            args.next().ok_or("-e requires an editor")?.clone()
+                        } else {
+                            options.as_str().to_owned()
+                        });
+                        break;
+                    }
+                    _ => return Err(format!("unsupported option: -{option}")),
                 }
             }
         }
+        if (list && (replay || editor.is_some()))
+            || (replay && (editor.is_some() || reverse))
+            || (!list && !numbers)
+        {
+            return Err("incompatible fc options".into());
+        }
+        let replacement = if replay {
+            args.next_if(|arg| arg.contains('='))
+                .and_then(|arg| arg.split_once('='))
+        } else {
+            None
+        };
         let (first, last) = (args.next(), args.next());
-        if !list || args.next().is_some() {
-            return Err("expected fc -l [-nr] [first [last]]".into());
+        if (replay && last.is_some()) || args.next().is_some() {
+            return Err("too many history selectors".into());
         }
         self.refresh();
         let len = self.entries.len();
         if len == 0 {
-            return if first.is_none() {
-                Ok(String::new())
+            return if list && first.is_none() {
+                Ok(Fc::List(String::new()))
             } else {
                 Err("no history entries".into())
             };
@@ -98,8 +130,17 @@ impl History {
                 .rposition(|(_, command)| command.starts_with(selector))
                 .ok_or_else(|| "no matching history entry".into())
         };
-        let first = first.map_or(Ok(len.saturating_sub(16)), |value| select(value))?;
-        let last = last.map_or(Ok(len - 1), |value| select(value))?;
+        let first = first.map_or(
+            Ok(if list {
+                len.saturating_sub(16)
+            } else {
+                len - 1
+            }),
+            |value| select(value),
+        )?;
+        let last = last.map_or(Ok(if list { len - 1 } else { first }), |value| {
+            select(value)
+        })?;
         reverse ^= first > last;
         let entries = &self.entries[first.min(last)..=first.max(last)];
         let mut output = String::new();
@@ -109,6 +150,11 @@ impl History {
             } else {
                 index
             }];
+            if !list {
+                output.push_str(command);
+                output.push('\n');
+                continue;
+            }
             if numbers {
                 output.push_str(&number.to_string());
             }
@@ -118,7 +164,17 @@ impl History {
                 output.push('\n');
             }
         }
-        Ok(output)
+        if list {
+            Ok(Fc::List(output))
+        } else {
+            if let Some((old, new)) = replacement {
+                output = output.replacen(old, new, 1);
+            }
+            Ok(Fc::Replay {
+                source: output,
+                editor: (!replay).then_some(editor),
+            })
+        }
     }
 
     pub fn control(&mut self, source: &str) -> bool {
@@ -153,7 +209,8 @@ impl History {
         if let Some(entries) = self.disk(|path| {
             let mut entries = read_entries(path)?;
             entries.push((next.max(next_number(&entries)), text.clone()));
-            trim(&mut entries, limit);
+            // Keep the last serial number even when no entries are visible.
+            trim(&mut entries, limit.max(1));
             persist(path, &entries)?;
             Ok(entries)
         }) {
@@ -233,6 +290,7 @@ fn validate(file: &File) -> io::Result<()> {
 fn read_entries(path: &Path) -> io::Result<Vec<Entry>> {
     let file = match OpenOptions::new()
         .read(true)
+        .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
     {

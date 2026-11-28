@@ -482,3 +482,56 @@ printf 'reset\n'
     );
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+#[test]
+fn relative_env_path_is_resolved_from_the_invocation_directory() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("relative"), "startup=relative\n").unwrap();
+    let out = shell(home.path())
+        .env("ENV", "./relative")
+        .args(["-ic", "printf '%s' \"$startup\""])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"relative");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn mail_checks_never_print_to_stdout_and_precede_only_primary_prompts() {
+    let home = tempfile::tempdir().unwrap();
+    let commands = home.path().join("commands");
+    fs::write(
+        &commands,
+        r#"
+: > ignored
+if true; then
+    : > 'mail%box'
+    : > plain
+fi
+/bin/rm 'mail%box'
+: > 'mail%box'
+unset MAILPATH
+: > absent
+/bin/rm ignored
+: > ignored
+exit
+"#
+        .trim_start(),
+    )
+    .unwrap();
+    let out = shell(home.path())
+        .env("PS1", "<P1>")
+        .env("PS2", "<P2>")
+        .env("MAILCHECK", "0")
+        .env("MAIL", "ignored")
+        .env("MAILPATH", r"mail\%box%Notice $LABEL:plain")
+        .env("LABEL", "alpha")
+        .arg("-is")
+        .stdin(File::open(commands).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(out.stderr, b"<P1><P1><P2><P2><P2>Notice alpha\nYou have mail in plain\n<P1><P1>Notice alpha\n<P1><P1><P1><P1>You have mail in ignored\n<P1>");
+}

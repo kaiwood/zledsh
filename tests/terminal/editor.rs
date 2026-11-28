@@ -887,3 +887,121 @@ fn ignoreeof_prevents_control_d_from_leaving_the_shell() {
         tty.expect("tty restored\r\n");
     }
 }
+
+#[test]
+fn fc_selects_editors_and_replays_without_recording_the_invocation() {
+    let mut tty = Terminal::start("edit-fc> ", &[("HISTFILE", "history.jsonl")], |home| {
+        for (name, result) in [
+            ("ed", "default"),
+            ("chosen", "configured"),
+            ("override", "explicit"),
+        ] {
+            executable(
+                &home.join(name),
+                &format!("printf '%s\\n' 'printf %s {result}' > \"$1\"\n"),
+            );
+        }
+        executable(
+            &home.join("fail-editor"),
+            "printf 'printf wrong' > \"$1\"; exit 7\n",
+        );
+        fs::write(home.join(".zledshrc"), "PATH=$HOME:$PATH\n").unwrap();
+    });
+    tty.expect("edit-fc> ");
+    for (source, expected) in [
+        ("printf seed", "seed"),
+        ("unset FCEDIT; fc -1 > replay; /bin/cat replay", "default"),
+        ("FCEDIT=; fc -1 > replay; /bin/cat replay", "default"),
+        (
+            "editor_name=chosen; FCEDIT='$editor_name'; fc -1 > replay; /bin/cat replay",
+            "configured",
+        ),
+        ("fc -eoverride -1 > replay; /bin/cat replay", "explicit"),
+        (
+            "fc -e fail-editor -1; printf 'status:%s' \"$?\"",
+            "status:7",
+        ),
+    ] {
+        tty.send(&format!("{source}\n"));
+        tty.expect(&format!("\r\n{expected}"));
+        tty.expect("edit-fc> ");
+    }
+    let log = fs::read_to_string(tty.home().join("history.jsonl")).unwrap();
+    let entries: Vec<(usize, String)> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        entries
+            .into_iter()
+            .map(|(_, command)| command)
+            .collect::<Vec<_>>(),
+        [
+            "printf seed",
+            "printf %s default",
+            "printf %s default",
+            "printf %s configured",
+            "printf %s explicit"
+        ]
+    );
+    tty.finish();
+}
+
+#[test]
+fn history_is_shared_without_reusing_numbers_and_keeps_its_initialized_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let shared = tempfile::tempdir().unwrap();
+    let path = shared.path().join("shared.jsonl");
+    let setting = [("HISTFILE", path.to_str().unwrap())];
+    let mut first = Terminal::start("first-history> ", &setting, |_| {});
+    let mut second = Terminal::start("second-history> ", &setting, |_| {});
+    first.expect("first-history> ");
+    second.expect("second-history> ");
+    first.send("HISTFILE=other; printf first\n");
+    second.send("printf second\n");
+    first.expect("first-history> ");
+    second.expect("second-history> ");
+    let text = fs::read_to_string(&path).unwrap();
+    let entries: Vec<(usize, String)> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!([entries[0].0, entries[1].0], [1, 2]);
+    assert!(entries.iter().any(|(_, source)| source == "printf second"));
+    assert!(
+        entries
+            .iter()
+            .any(|(_, source)| source == "HISTFILE=other; printf first")
+    );
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!first.home().join("other").exists());
+    first.finish();
+    second.finish();
+}
+
+#[test]
+fn unsafe_history_file_falls_back_to_memory_without_reading_or_overwriting_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut tty = Terminal::start("unsafe-history> ", &[("HISTFILE", "unsafe")], |home| {
+        fs::write(home.join("unsafe"), "[21,\"private-seed\"]\n").unwrap();
+        fs::set_permissions(home.join("unsafe"), fs::Permissions::from_mode(0o644)).unwrap();
+    });
+    tty.expect("unsafe-history> ");
+    tty.send("printf public\n");
+    tty.expect("unsafe-history> ");
+    tty.send("fc -l > listing\n");
+    tty.expect("unsafe-history> ");
+    assert_eq!(
+        fs::read_to_string(tty.home().join("listing")).unwrap(),
+        "1\tprintf public\n"
+    );
+    assert_eq!(
+        fs::read_to_string(tty.home().join("unsafe")).unwrap(),
+        "[21,\"private-seed\"]\n"
+    );
+    tty.finish();
+}

@@ -20,6 +20,8 @@ mod history;
 mod interactive;
 mod kill;
 mod locale;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod mail;
 mod options;
 mod pathname;
 mod pattern;

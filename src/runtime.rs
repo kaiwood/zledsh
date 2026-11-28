@@ -157,6 +157,8 @@ pub(crate) struct Invocation<'a> {
     pub interactive_history: Option<crate::history::History>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub listed_history: bool,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub replayed_history: bool,
     name: &'a str,
     arg0: Vec<u8>,
     args: Vec<Vec<u8>>,
@@ -300,6 +302,8 @@ impl<'a> Invocation<'a> {
             interactive_history: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             listed_history: false,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            replayed_history: false,
             name,
             arg0: name.as_bytes().to_vec(),
             args: args.to_vec(),
@@ -1719,23 +1723,10 @@ impl<'a> Invocation<'a> {
             }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             "fc" => {
-                self.status = match self
-                    .interactive_history
-                    .as_mut()
-                    .ok_or_else(|| "requires interactive shell history".to_owned())
-                    .and_then(|history| history.list(args))
-                    .and_then(|listing| {
-                        self.listed_history = true;
-                        descriptors[1]
-                            .write(&listing)
-                            .map_err(|error| error.to_string())
-                    }) {
-                    Ok(()) => 0,
-                    Err(error) => {
-                        self.report(&descriptors[2], &format!("fc: {error}"));
-                        1
-                    }
-                };
+                if let Err(error) = self.fc(args, input, &descriptors) {
+                    self.report(&descriptors[2], &format!("fc: {error}"));
+                    self.status = 1;
+                }
             }
             "type" => {
                 let names = match args {
@@ -2071,6 +2062,79 @@ impl<'a> Invocation<'a> {
             }
             _ => self.status = self.external(argv, descriptors, pipeline_stage, standard_path),
         }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn fc(
+        &mut self,
+        args: &[String],
+        input: &mut dyn BufRead,
+        descriptors: &Descriptors,
+    ) -> Result<(), String> {
+        if !self.options.interactive || self.shell_worker || self.agent_command() {
+            return Err("requires interactive shell history".into());
+        }
+        if self.interactive_history.is_none() {
+            self.interactive_history = Some(crate::history::History::new(self));
+        }
+        match self.interactive_history.as_mut().unwrap().fc(args)? {
+            crate::history::Fc::List(listing) => {
+                self.listed_history = true;
+                descriptors[1]
+                    .write(&listing)
+                    .map_err(|error| error.to_string())?;
+                self.status = 0;
+            }
+            crate::history::Fc::Replay { mut source, editor } => {
+                self.listed_history = true;
+                self.replayed_history = true;
+                if let Some(editor) = editor {
+                    let editor = match editor {
+                        Some(editor) => editor,
+                        None => {
+                            let template = self.variable("FCEDIT").unwrap_or_default();
+                            let value = self.parameter_text(&template)?;
+                            if value.is_empty() { "ed".into() } else { value }
+                        }
+                    };
+                    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+                    let path = directory.path().join("commands");
+                    std::fs::write(&path, &source).map_err(|error| error.to_string())?;
+                    self.status = self.external(
+                        &[editor.into(), path.clone().into_os_string()],
+                        descriptors.clone(),
+                        false,
+                        false,
+                    );
+                    if self.status != 0 {
+                        return Ok(());
+                    }
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let mut file = std::fs::OpenOptions::new()
+                        .read(true)
+                        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                        .open(path)
+                        .map_err(|error| error.to_string())?;
+                    if !file
+                        .metadata()
+                        .map_err(|error| error.to_string())?
+                        .is_file()
+                    {
+                        return Err("editor output is not a regular file".into());
+                    }
+                    source.clear();
+                    std::io::Read::read_to_string(&mut file, &mut source)
+                        .map_err(|error| error.to_string())?;
+                }
+                let encoded = self
+                    .source_encoding
+                    .encode(source.as_bytes())
+                    .map_err(|error| error.to_string())?;
+                self.interactive_history.as_mut().unwrap().record(&source);
+                self.run_nested("fc", &encoded, input, descriptors);
+            }
+        }
+        Ok(())
     }
 
     fn call_function(
@@ -3325,7 +3389,7 @@ impl<'a> Invocation<'a> {
         Ok(())
     }
 
-    fn variable_os(&self, name: &str) -> Option<OsString> {
+    pub(crate) fn variable_os(&self, name: &str) -> Option<OsString> {
         self.variables
             .get(name)
             .cloned()

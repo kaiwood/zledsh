@@ -113,13 +113,22 @@ fn run_shell(
         session
     };
     let mut source = String::new();
-    let mut history = History::new(invocation);
+    let mut history = invocation
+        .interactive_history
+        .take()
+        .unwrap_or_else(|| History::new(invocation));
+    let mut mail = crate::mail::Mail::default();
     let mut pending_draft = String::new();
     let mut last_command = None;
     let mut conversation = chatgpt::Conversation::default();
     while !invocation.exited {
         if let Some(foreground) = &mut invocation.foreground {
             foreground.notify(true)?;
+        }
+        if source.is_empty() && matching_identity() {
+            for notice in mail.check(invocation, std::time::Instant::now()) {
+                eprintln!("{notice}");
+            }
         }
         let mut prompt = crate::prompt::render(invocation, !source.is_empty(), history.next);
         if history.paused {
@@ -269,6 +278,7 @@ fn run_shell(
             capture.begin(input_pending)?;
         }
         invocation.listed_history = false;
+        invocation.replayed_history = false;
         match parsed {
             Ok(commands) => {
                 invocation.interactive_history = Some(history);
@@ -289,8 +299,10 @@ fn run_shell(
         };
         let source_bytes = invocation.source_encoding.decode(&source);
         let history_source = String::from_utf8_lossy(&source_bytes);
-        history.record(&history_source);
-        if record_context {
+        if !invocation.replayed_history {
+            history.record(&history_source);
+        }
+        if record_context && !invocation.replayed_history {
             last_command = Some(LastCommand {
                 source: history_source.trim_end_matches('\n').to_owned(),
                 output,
@@ -515,7 +527,7 @@ fn show_answer(answer: &str) {
     }
 }
 
-fn matching_identity() -> bool {
+pub(crate) fn matching_identity() -> bool {
     unsafe { libc::getuid() == libc::geteuid() && libc::getgid() == libc::getegid() }
 }
 
