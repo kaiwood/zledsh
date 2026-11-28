@@ -24,12 +24,16 @@ pub(crate) fn run(
     input: &mut impl BufRead,
     connect_chatgpt: bool,
 ) -> io::Result<u8> {
-    if matching_identity() && invocation.variable("TERM").as_deref() != Some("dumb") {
+    if matching_identity() && supports_editor(invocation) {
         return transcript::run(|transcript| {
             run_shell(invocation, input, connect_chatgpt, transcript, None, true)
         });
     }
     run_shell(invocation, input, connect_chatgpt, None, None, true)
+}
+
+fn supports_editor(invocation: &Invocation<'_>) -> bool {
+    invocation.source_encoding.uses_utf8() && invocation.variable("TERM").as_deref() != Some("dumb")
 }
 
 pub(crate) fn run_without_terminal(
@@ -70,7 +74,7 @@ fn run_shell(
     if invocation.exited {
         return Ok(invocation.finish(input, Ok(invocation.status)));
     }
-    let mut editor = if terminal && invocation.variable("TERM").as_deref() != Some("dumb") {
+    let mut editor = if terminal && supports_editor(invocation) {
         Some(EditorTerminal::new()?)
     } else {
         None
@@ -138,7 +142,7 @@ fn run_shell(
                         .get_ref()
                         .is_some_and(|cause| cause.is::<CommandReadError>()) =>
                 {
-                    let status = invocation.command_read_failed(&error.to_string());
+                    let status = invocation.command_read_failed(&invocation.messages().io(&error));
                     return Ok(invocation.finish(input, Ok(status)));
                 }
                 Err(error) => return Err(error),
@@ -167,7 +171,7 @@ fn run_shell(
             let count = match invocation.read_stdin_line(input, &mut source) {
                 Ok(count) => count,
                 Err(error) => {
-                    let status = invocation.command_read_failed(&error.to_string());
+                    let status = invocation.command_read_failed(&invocation.messages().io(&error));
                     return Ok(invocation.finish(input, Ok(status)));
                 }
             };
@@ -265,7 +269,7 @@ fn run_shell(
                     .expect("interactive history");
             }
             Err(error) => {
-                eprintln!("zledsh: {}", error.message());
+                invocation.report_input_error(&invocation.syntax_diagnostic(error.message()));
                 invocation.status = 2;
             }
         }
@@ -286,7 +290,9 @@ fn run_shell(
         source.clear();
     }
     if !source.is_empty() {
-        eprintln!("zledsh: incomplete command at end of input");
+        invocation.report_input_error(
+            &invocation.syntax_diagnostic("incomplete command at end of input"),
+        );
         return Ok(invocation.finish(input, Ok(2)));
     }
     Ok(invocation.finish(input, Ok(invocation.status)))
@@ -317,7 +323,12 @@ impl AgentShell<'_, '_> {
             }
             chatgpt::Action::Run(command) | chatgpt::Action::Display(command) => command,
         };
-        let pipeline = match self.invocation.parse(&command, false) {
+        let source = self
+            .invocation
+            .source_encoding
+            .encode(command.as_bytes())
+            .expect("UTF-8 assistant input");
+        let pipeline = match self.invocation.parse(&source, false) {
             Ok(script) => match <[syntax::Statement; 1]>::try_from(script) {
                 Ok([syntax::Statement::Pipeline(pipeline)]) => pipeline,
                 _ => return Ok(json!({"error": "expected one zledsh command or pipeline"})),

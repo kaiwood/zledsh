@@ -661,11 +661,125 @@ fn lc_messages_localizes_parameter_diagnostics_without_translating_user_text() {
     assert_eq!(
         out.stderr,
         concat!(
-            "zledsh: missing: paramètre non défini\n",
+            "zledsh: erreur : missing: paramètre non défini\n",
             "zledsh: missing: parameter is unset or null\n",
-            "zledsh: fixed: variable en lecture seule\n",
-            "zledsh: missing: parameter is unset\n",
+            "zledsh: erreur : fixed: variable en lecture seule\n",
+            "zledsh: erreur : missing: parameter is unset\n",
         )
         .as_bytes()
     );
+}
+
+#[test]
+fn multibyte_source_trail_bytes_never_become_shell_syntax() {
+    let Some(locale) = shift_jis_locale() else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    // The second byte of ソ is an ASCII backslash. Do not let it escape
+    // the quote or newline, including inside a dollar-single-quoted word.
+    fs::write(home.path().join("script"), b"word=\x83\x5c\nprintf '%s:%s\\n' \"$word\" \"${#word}\"\nLC_CTYPE=C\nprintf '%s:%s\\n' $'\x83\x5c' \"$(printf '%s' '\x83\x5c')\"\n/bin/cat <<$'\\203\\134'\nbody:\x83\x5c\n\x83\x5c\n").unwrap();
+    let out = shell(home.path())
+        .env("LC_CTYPE", locale)
+        .arg("script")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{locale}: {out:?}");
+    assert_eq!(
+        out.stdout,
+        b"\x83\x5c:1\n\x83\x5c:\x83\x5c\nbody:\x83\x5c\n"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+fn shift_jis_locale() -> Option<&'static str> {
+    let locale = ["ja_JP.SJIS", "ja_JP.sjis", "ja_JP.Shift_JIS"]
+        .into_iter()
+        .find(|name| {
+            let name = std::ffi::CString::new(*name).unwrap();
+            let handle = unsafe {
+                libc::newlocale(libc::LC_CTYPE_MASK, name.as_ptr(), std::ptr::null_mut())
+            };
+            if handle.is_null() {
+                return false;
+            }
+            unsafe { libc::freelocale(handle) };
+            true
+        });
+    if locale.is_none() {
+        eprintln!("no Shift-JIS LC_CTYPE fixture installed");
+    }
+    locale
+}
+
+#[test]
+fn lc_messages_localizes_syntax_redirection_and_execution_diagnostics() {
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .env("LC_MESSAGES", "fr_FR.UTF-8")
+        .args([
+            "-ic",
+            ")\n: < ./absent\n./absent\nLC_ALL=C\n./absent\nprintf reached\n",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"reached");
+    assert_eq!(
+        out.stderr,
+        concat!(
+            "zledsh: erreur : commande manquante dans le pipeline ou séparateur inattendu\n",
+            "zledsh: erreur : ./absent: fichier ou répertoire introuvable\n",
+            "zledsh: erreur : ./absent: commande introuvable\n",
+            "zledsh: ./absent: command not found\n",
+        )
+        .as_bytes()
+    );
+}
+
+#[test]
+fn lexical_blank_class_stays_fixed_after_lc_ctype_changes() {
+    let Some(locale) = installed_utf8_locale() else {
+        return;
+    };
+    // Darwin and glibc can classify U+3000 differently. Use the host's
+    // actual blank class as the oracle, not Unicode White_Space.
+    unsafe extern "C" {
+        fn iswblank(ch: u32) -> libc::c_int;
+    }
+    let name = std::ffi::CString::new(locale).unwrap();
+    let handle =
+        unsafe { libc::newlocale(libc::LC_CTYPE_MASK, name.as_ptr(), std::ptr::null_mut()) };
+    assert!(!handle.is_null());
+    let blank = unsafe {
+        let old = libc::uselocale(handle);
+        assert!(!old.is_null());
+        let blank = iswblank(0x3000) != 0;
+        libc::uselocale(old);
+        libc::freelocale(handle);
+        blank
+    };
+    let home = tempfile::tempdir().unwrap();
+    let source = concat!(
+        "printf '%s:%s\\n' a\u{3000}b\n",
+        "LC_CTYPE=C\n",
+        "( printf '%s:%s\\n' a\u{3000}b )\n",
+        "printf '<%s>\\n' 'a\u{3000}b' a\\\u{3000}b\n",
+    );
+    let out = shell(home.path())
+        .env("LC_CTYPE", locale)
+        .args(["-c", source])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{locale}: {out:?}");
+    let expected = if blank {
+        "a:b\na:b\n"
+    } else {
+        "a\u{3000}b:\na\u{3000}b:\n"
+    };
+    assert_eq!(
+        out.stdout,
+        format!("{expected}<a\u{3000}b>\n<a\u{3000}b>\n").as_bytes()
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
 }

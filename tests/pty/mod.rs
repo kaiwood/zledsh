@@ -95,7 +95,11 @@ impl Terminal {
     }
 
     pub fn send(&mut self, input: &str) {
-        self.master.write_all(input.as_bytes()).unwrap();
+        self.send_bytes(input.as_bytes());
+    }
+
+    pub fn send_bytes(&mut self, input: &[u8]) {
+        self.master.write_all(input).unwrap();
     }
 
     pub fn expect(&mut self, expected: &str) -> String {

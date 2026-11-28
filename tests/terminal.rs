@@ -246,3 +246,33 @@ fn bg_resumes_multiple_suspended_jobs_and_continues_after_a_missing_job() {
     }
     tty.finish();
 }
+
+#[test]
+fn native_locale_accepts_canonical_terminal_input() {
+    let locale = ["ja_JP.SJIS", "ja_JP.sjis", "ja_JP.Shift_JIS"]
+        .into_iter()
+        .find(|name| {
+            let name = std::ffi::CString::new(*name).unwrap();
+            let handle = unsafe {
+                libc::newlocale(libc::LC_CTYPE_MASK, name.as_ptr(), std::ptr::null_mut())
+            };
+            if handle.is_null() {
+                return false;
+            }
+            unsafe { libc::freelocale(handle) };
+            true
+        });
+    let Some(locale) = locale else {
+        eprintln!("no Shift-JIS PTY fixture installed");
+        return;
+    };
+    let mut tty = Terminal::start("native> ", &[("LC_ALL", locale)], |_| {});
+    tty.expect("native> ");
+    tty.send_bytes(b"printf '%s' '\x83\x5c' > result\n");
+    tty.expect("native> ");
+    assert_eq!(
+        std::fs::read(tty.home().join("result")).unwrap(),
+        b"\x83\x5c"
+    );
+    tty.finish();
+}

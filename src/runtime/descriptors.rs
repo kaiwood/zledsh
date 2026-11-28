@@ -40,6 +40,7 @@ pub(super) fn stage(
     exec: process::Exec,
     name: &str,
     descriptors: &Descriptors,
+    messages: crate::diagnostics::Messages,
 ) -> io::Result<process::Stage> {
     let mut streams = std::array::from_fn(|_| process::FdAction::Keep);
     for (fd, descriptor) in descriptors.iter().enumerate() {
@@ -53,8 +54,12 @@ pub(super) fn stage(
         exec,
         streams,
         worker_state: None,
-        missing: format!("zledsh: {name}: command not found\n").into_bytes(),
-        failed: format!("zledsh: {name}: cannot execute\n").into_bytes(),
+        missing: messages
+            .render(&messages.execution(name, true))
+            .into_bytes(),
+        failed: messages
+            .render(&messages.execution(name, false))
+            .into_bytes(),
     })
 }
 

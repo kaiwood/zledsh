@@ -71,7 +71,7 @@ pub fn launch() -> ExitCode {
     match result {
         Ok(status) => status.into(),
         Err(error) => {
-            eprintln!("zledsh: {error}");
+            eprint!("{}", diagnostics::Messages::startup().render(&error));
             2.into()
         }
     }
@@ -291,7 +291,11 @@ fn run_command(
             let script = match File::open(option) {
                 Ok(script) => script,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    eprintln!("zledsh: {path}: {error}");
+                    let messages = diagnostics::Messages::startup();
+                    eprint!(
+                        "{}",
+                        messages.render(&format!("{path}: {}", messages.io(&error)))
+                    );
                     return Ok(127);
                 }
                 Err(error) => return Err(format!("{path}: {error}")),
@@ -349,7 +353,8 @@ fn run_input(
                 if let Some((path, _)) = &script {
                     label = format!("{path}: ");
                 }
-                return Ok(invocation.command_read_failed(&format!("{label}{error}")));
+                return Ok(invocation
+                    .command_read_failed(&format!("{label}{}", invocation.messages().io(&error))));
             }
         };
         invocation.verbose_input(&source[start..]);
@@ -360,10 +365,10 @@ fn run_input(
             Ok(commands) => invocation.run(&commands, input),
             Err(syntax::ParseError::Incomplete(_)) if count != 0 => continue,
             Err(error) if interactive => {
-                eprintln!("zledsh: {}", error.message());
+                invocation.report_input_error(&invocation.syntax_diagnostic(error.message()));
                 invocation.status = 2;
             }
-            Err(error) => return Err(error.message().to_owned()),
+            Err(error) => return Err(invocation.syntax_diagnostic(error.message()).into_owned()),
         }
         source.clear();
     }

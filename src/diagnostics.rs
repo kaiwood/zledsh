@@ -108,3 +108,76 @@ impl ParameterMessage {
         }
     }
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct Messages {
+    french: bool,
+}
+
+impl Messages {
+    pub(crate) fn new(locale: &str) -> Self {
+        Self {
+            french: locale.split(['_', '.', '@', '-']).next() == Some("fr"),
+        }
+    }
+
+    pub(crate) fn startup() -> Self {
+        let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok().filter(|name| !name.is_empty()));
+        Self::new(locale.as_deref().unwrap_or("C"))
+    }
+
+    pub(crate) fn render(self, detail: &str) -> String {
+        if self.french {
+            format!("zledsh: erreur : {detail}\n")
+        } else {
+            format!("zledsh: {detail}\n")
+        }
+    }
+
+    pub(crate) fn syntax(self, detail: &str) -> std::borrow::Cow<'_, str> {
+        if !self.french {
+            return detail.into();
+        }
+        match detail {
+            "missing pipeline command or unexpected separator" => {
+                "commande manquante dans le pipeline ou séparateur inattendu".into()
+            }
+            "missing pipeline command" => "commande manquante dans le pipeline".into(),
+            "expected a command separator" => "séparateur de commandes attendu".into(),
+            "expected a word" => "mot attendu".into(),
+            "unclosed single quote" => "apostrophe non fermée".into(),
+            "unclosed double quote" => "guillemet non fermé".into(),
+            "incomplete command at end of input" => "commande incomplète en fin d’entrée".into(),
+            "missing redirection target" => "cible de redirection manquante".into(),
+            _ => format!("syntaxe du shell : {detail}").into(),
+        }
+    }
+
+    pub(crate) fn execution(self, name: &str, missing: bool) -> String {
+        let message = match (self.french, missing) {
+            (true, true) => "commande introuvable",
+            (true, false) => "exécution impossible",
+            (false, true) => "command not found",
+            (false, false) => "cannot execute",
+        };
+        format!("{name}: {message}")
+    }
+
+    pub(crate) fn io(self, error: &std::io::Error) -> String {
+        if self.french {
+            let detail = match error.raw_os_error() {
+                Some(libc::ENOENT) => "fichier ou répertoire introuvable",
+                Some(libc::EACCES | libc::EPERM) => "permission refusée",
+                Some(libc::EEXIST) => "le fichier existe déjà",
+                Some(libc::ENOTDIR) => "n’est pas un répertoire",
+                Some(libc::EISDIR) => "est un répertoire",
+                Some(libc::EBADF) => "descripteur de fichier incorrect",
+                _ => return error.to_string(),
+            };
+            return detail.into();
+        }
+        error.to_string()
+    }
+}

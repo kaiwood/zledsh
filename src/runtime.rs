@@ -9,7 +9,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::process::Stdio;
 use std::rc::Rc;
 
-use crate::diagnostics::ParameterMessage;
+use crate::diagnostics::{Messages, ParameterMessage};
 use crate::{options::ShellOptions, process};
 
 use crate::syntax::{
@@ -341,7 +341,7 @@ impl<'a> Invocation<'a> {
             source,
             Some(&self.aliases),
             more_input,
-            self.source_encoding,
+            self.source_encoding.clone(),
         )
     }
 
@@ -383,10 +383,10 @@ impl<'a> Invocation<'a> {
                 }
                 Err(ParseError::Incomplete(_)) if more_input => continue,
                 Err(error) if recover_syntax => {
-                    self.report_input_error(error.message());
+                    self.report_input_error(&self.syntax_diagnostic(error.message()));
                     self.status = 2;
                 }
-                Err(error) => return Err(error.message().to_owned()),
+                Err(error) => return Err(self.syntax_diagnostic(error.message()).into_owned()),
             }
             if self.exited || self.returned || self.loop_control.is_some() {
                 return Ok(());
@@ -451,7 +451,7 @@ impl<'a> Invocation<'a> {
                     self.status = match self.evaluate_condition(condition) {
                         Ok(matched) => u8::from(!matched),
                         Err(error) => {
-                            report(&descriptors[2], &format!("[[: {error}"));
+                            self.report(&descriptors[2], &format!("[[: {error}"));
                             2
                         }
                     };
@@ -461,7 +461,7 @@ impl<'a> Invocation<'a> {
                     self.status = match self.evaluate_arithmetic(expression, &mut None) {
                         Ok(value) => u8::from(value == 0),
                         Err(error) => {
-                            report(&descriptors[2], &format!("arithmetic command: {error}"));
+                            self.report(&descriptors[2], &format!("arithmetic command: {error}"));
                             if self.exited { 2 } else { 1 }
                         }
                     };
@@ -471,7 +471,7 @@ impl<'a> Invocation<'a> {
                 Statement::Redirected { command, redirects } => {
                     let mut local = descriptors.clone();
                     if let Err(error) = self.redirect(redirects, &mut local, &mut None) {
-                        report(&local[2], &error);
+                        self.report(&local[2], &error);
                         self.status = if self.exited { 2 } else { 1 };
                         self.check_errexit();
                     } else {
@@ -489,7 +489,7 @@ impl<'a> Invocation<'a> {
                     {
                         Ok(status) => status,
                         Err(error) => {
-                            report(&descriptors[2], &format!("subshell: {error}"));
+                            self.report(&descriptors[2], &format!("subshell: {error}"));
                             2
                         }
                     };
@@ -505,7 +505,7 @@ impl<'a> Invocation<'a> {
                     self.status = match self.start_async(inner, descriptors) {
                         Ok(status) => status,
                         Err(error) => {
-                            report(&descriptors[2], &format!("background list: {error}"));
+                            self.report(&descriptors[2], &format!("background list: {error}"));
                             1
                         }
                     };
@@ -532,7 +532,7 @@ impl<'a> Invocation<'a> {
                     self.status = match self.assign_array(name, words, *local) {
                         Ok(status) => status,
                         Err(error) => {
-                            report(&descriptors[2], &error);
+                            self.report(&descriptors[2], &error);
                             2
                         }
                     };
@@ -547,7 +547,7 @@ impl<'a> Invocation<'a> {
                         Some(words) => match self.expand_words(words, &mut None) {
                             Ok(items) => items.into_iter().map(OsString::into_vec).collect(),
                             Err(error) => {
-                                report(&descriptors[2], &error);
+                                self.report(&descriptors[2], &error);
                                 self.status = 2;
                                 self.check_errexit();
                                 continue;
@@ -559,7 +559,7 @@ impl<'a> Invocation<'a> {
                     self.loop_depth += 1;
                     for item in items {
                         if let Err(error) = self.assign_bytes(name, item) {
-                            report(&descriptors[2], &error);
+                            self.report(&descriptors[2], &error);
                             self.status = 2;
                             self.check_errexit();
                             break;
@@ -627,7 +627,7 @@ impl<'a> Invocation<'a> {
                     }
                     Ok(_) => self.status = 0,
                     Err(error) => {
-                        report(&descriptors[2], &error);
+                        self.report(&descriptors[2], &error);
                         self.status = 2;
                         self.check_errexit();
                     }
@@ -713,7 +713,7 @@ impl<'a> Invocation<'a> {
             .encode(action.as_bytes())
             .expect("UTF-8 trap argument");
         if let Err(error) = self.run_source_with_descriptors(&encoded, input, descriptors, false) {
-            report(&descriptors[2], &format!("trap: {error}"));
+            self.report(&descriptors[2], &format!("trap: {error}"));
         }
         self.trap_entry = None;
         if !self.exited && !self.returned {
@@ -725,7 +725,7 @@ impl<'a> Invocation<'a> {
         self.status = match result {
             Ok(status) => status,
             Err(error) => {
-                report(&self.persistent_fds[2], &error);
+                self.report(&self.persistent_fds[2], &error);
                 2
             }
         };
@@ -757,7 +757,7 @@ impl<'a> Invocation<'a> {
                         crate::kill::send(pid, signal).map_err(|error| error.to_string())
                     });
                     if let Err(error) = result {
-                        report(&descriptors[2], &format!("kill: {target}: {error}"));
+                        self.report(&descriptors[2], &format!("kill: {target}: {error}"));
                         self.status = 1;
                     }
                 }
@@ -766,7 +766,7 @@ impl<'a> Invocation<'a> {
             Err(error) => Err(error),
         };
         self.status = if let Err(error) = usage {
-            report(&descriptors[2], &format!("kill: {error}"));
+            self.report(&descriptors[2], &format!("kill: {error}"));
             1
         } else {
             0
@@ -870,8 +870,20 @@ impl<'a> Invocation<'a> {
         });
     }
 
+    fn report(&self, output: &Descriptor, message: &str) {
+        let _ = output.write(&self.messages().render(message));
+    }
+
+    pub(crate) fn messages(&self) -> Messages {
+        Messages::new(&self.locale_setting("LC_MESSAGES"))
+    }
+
+    pub(crate) fn syntax_diagnostic<'b>(&self, detail: &'b str) -> std::borrow::Cow<'b, str> {
+        self.messages().syntax(detail)
+    }
+
     pub fn report_input_error(&self, message: &str) {
-        report(&self.persistent_fds[2], message);
+        self.report(&self.persistent_fds[2], message);
     }
 
     pub fn command_read_failed(&mut self, message: &str) -> u8 {
@@ -1117,7 +1129,7 @@ impl<'a> Invocation<'a> {
             self.status = match self.pipeline(pipeline, background, original) {
                 Ok(status) => status,
                 Err(error) => {
-                    report(&original[2], &format!("pipeline: {error}"));
+                    self.report(&original[2], &format!("pipeline: {error}"));
                     1
                 }
             };
@@ -1141,7 +1153,7 @@ impl<'a> Invocation<'a> {
             .count();
         let (prefix, words) = command.words.split_at(prefix_len);
         if !prefix.is_empty() && !words.is_empty() && self.agent_command() {
-            report(
+            self.report(
                 &original[2],
                 "command assignment prefixes must be submitted by the user",
             );
@@ -1151,7 +1163,7 @@ impl<'a> Invocation<'a> {
         let argv = match self.expand_command_words(words, &mut substitution_status) {
             Ok(argv) => argv,
             Err(error) => {
-                report(&original[2], &error);
+                self.report(&original[2], &error);
                 self.status = 2;
                 return;
             }
@@ -1172,7 +1184,7 @@ impl<'a> Invocation<'a> {
             Ok::<(), String>(())
         });
         if let Err(error) = result {
-            report(&descriptors[2], &error);
+            self.report(&descriptors[2], &error);
             self.status = if self.exited { 2 } else { 1 };
             self.special_builtin_error(direct_special);
             if !self.exited && !self.agent_command() && direct_name(&argv) == Some("exec") {
@@ -1209,7 +1221,7 @@ impl<'a> Invocation<'a> {
         })();
         if let Err(error) = result {
             let error = self.parameter_error(error);
-            report(&descriptors[2], &error);
+            self.report(&descriptors[2], &error);
             self.status = 2;
         } else {
             self.trace_command(&assignments, &argv, &descriptors[2]);
@@ -1283,7 +1295,7 @@ impl<'a> Invocation<'a> {
             let (options, operands) = match command_options(rest) {
                 Ok(parsed) => parsed,
                 Err(error) => {
-                    report(&descriptors[2], &format!("command: {error}"));
+                    self.report(&descriptors[2], &format!("command: {error}"));
                     self.status = 2;
                     return;
                 }
@@ -1299,7 +1311,7 @@ impl<'a> Invocation<'a> {
                         &descriptors,
                     ),
                     Err(error) => {
-                        report(&descriptors[2], &error);
+                        self.report(&descriptors[2], &error);
                         2
                     }
                 };
@@ -1343,7 +1355,7 @@ impl<'a> Invocation<'a> {
                     | "trap"
             )
         {
-            report(
+            self.report(
                 &descriptors[2],
                 &format!("{name} must be submitted by the user"),
             );
@@ -1352,7 +1364,7 @@ impl<'a> Invocation<'a> {
         }
         if !bypass_functions && !is_special_builtin(name) && self.functions.contains_key(name) {
             if self.agent_command() {
-                report(
+                self.report(
                     &descriptors[2],
                     "shell functions must be submitted by the user",
                 );
@@ -1371,7 +1383,7 @@ impl<'a> Invocation<'a> {
             match text_operands(args) {
                 Ok(args) => args,
                 Err(error) => {
-                    report(&descriptors[2], &format!("{name}: {error}"));
+                    self.report(&descriptors[2], &format!("{name}: {error}"));
                     self.status = 2;
                     self.special_builtin_error(!bypass_functions && is_special_builtin(name));
                     return;
@@ -1405,7 +1417,7 @@ impl<'a> Invocation<'a> {
                     });
                     self.status = 0;
                 } else {
-                    report(
+                    self.report(
                         &descriptors[2],
                         &format!("{name}: expected a valid enclosing loop level"),
                     );
@@ -1420,7 +1432,7 @@ impl<'a> Invocation<'a> {
                 self.status = match self.set(&argv[1..], &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("set: {error}"));
+                        self.report(&descriptors[2], &format!("set: {error}"));
                         self.special_builtin_error(direct_special);
                         2
                     }
@@ -1436,7 +1448,7 @@ impl<'a> Invocation<'a> {
                     self.args.drain(..count);
                     self.status = 0;
                 } else {
-                    report(&descriptors[2], "shift: expected a valid argument count");
+                    self.report(&descriptors[2], "shift: expected a valid argument count");
                     self.status = 1;
                     self.special_builtin_error(direct_special);
                 }
@@ -1461,7 +1473,7 @@ impl<'a> Invocation<'a> {
                     self.status = code;
                     self.returned = true;
                 } else {
-                    report(
+                    self.report(
                         &descriptors[2],
                         "return: expected a function or sourced file and an optional numeric status",
                     );
@@ -1485,7 +1497,7 @@ impl<'a> Invocation<'a> {
                     _ => args,
                 };
                 let Some((path, args)) = args.split_first() else {
-                    report(&descriptors[2], &format!("{name}: expected a file"));
+                    self.report(&descriptors[2], &format!("{name}: expected a file"));
                     self.status = 2;
                     self.special_builtin_error(direct_special);
                     return;
@@ -1515,7 +1527,7 @@ impl<'a> Invocation<'a> {
                         }
                     }
                     Err(error) => {
-                        report(&descriptors[2], &format!("{name}: {path}: {error}"));
+                        self.report(&descriptors[2], &format!("{name}: {path}: {error}"));
                         self.status = 1;
                         self.special_builtin_error(direct_special);
                     }
@@ -1551,7 +1563,7 @@ impl<'a> Invocation<'a> {
                         self.status = code;
                     }
                     Err(error) => {
-                        report(&descriptors[2], &format!("exit: {error}"));
+                        self.report(&descriptors[2], &format!("exit: {error}"));
                         self.status = 2;
                         self.special_builtin_error(direct_special);
                     }
@@ -1561,7 +1573,7 @@ impl<'a> Invocation<'a> {
                 self.status = match self.directory_stack_command(name, args, &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("{name}: {error}"));
+                        self.report(&descriptors[2], &format!("{name}: {error}"));
                         1
                     }
                 };
@@ -1575,7 +1587,7 @@ impl<'a> Invocation<'a> {
                 self.status = match result {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("{name}: {error}"));
+                        self.report(&descriptors[2], &format!("{name}: {error}"));
                         1
                     }
                 };
@@ -1585,11 +1597,11 @@ impl<'a> Invocation<'a> {
                 self.status = match self.trap(args, &descriptors[1]) {
                     Ok(()) => 0,
                     Err(TrapError::InvalidCondition(warning)) => {
-                        report(&descriptors[2], &format!("trap: {warning}"));
+                        self.report(&descriptors[2], &format!("trap: {warning}"));
                         2
                     }
                     Err(TrapError::Utility(error)) => {
-                        report(&descriptors[2], &format!("trap: {error}"));
+                        self.report(&descriptors[2], &format!("trap: {error}"));
                         self.special_builtin_error(direct_special);
                         2
                     }
@@ -1610,7 +1622,7 @@ impl<'a> Invocation<'a> {
                     }) {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("fc: {error}"));
+                        self.report(&descriptors[2], &format!("fc: {error}"));
                         1
                     }
                 };
@@ -1621,7 +1633,7 @@ impl<'a> Invocation<'a> {
                     _ => args,
                 };
                 if names.is_empty() {
-                    report(&descriptors[2], "type: expected a command name");
+                    self.report(&descriptors[2], "type: expected a command name");
                     self.status = 1;
                 } else {
                     self.status = self.describe_commands("type", names, true, false, &descriptors);
@@ -1631,7 +1643,7 @@ impl<'a> Invocation<'a> {
                 self.status = match self.hash_commands(args, &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("hash: {error}"));
+                        self.report(&descriptors[2], &format!("hash: {error}"));
                         1
                     }
                 };
@@ -1648,7 +1660,7 @@ impl<'a> Invocation<'a> {
                 }) {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("ulimit: {error}"));
+                        self.report(&descriptors[2], &format!("ulimit: {error}"));
                         1
                     }
                 };
@@ -1662,7 +1674,7 @@ impl<'a> Invocation<'a> {
                 self.status = match result {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("times: {error}"));
+                        self.report(&descriptors[2], &format!("times: {error}"));
                         self.special_builtin_error(direct_special);
                         1
                     }
@@ -1672,7 +1684,7 @@ impl<'a> Invocation<'a> {
                 self.status = match umask(args, &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("umask: {error}"));
+                        self.report(&descriptors[2], &format!("umask: {error}"));
                         1
                     }
                 };
@@ -1681,7 +1693,7 @@ impl<'a> Invocation<'a> {
                 self.status = match self.getopts(args, &descriptors[2]) {
                     Ok(status) => status,
                     Err(error) => {
-                        report(&descriptors[2], &format!("{}: getopts: {error}", self.name));
+                        self.report(&descriptors[2], &format!("{}: getopts: {error}", self.name));
                         2
                     }
                 };
@@ -1690,7 +1702,7 @@ impl<'a> Invocation<'a> {
                 self.status = match self.mark_readonly(&argv[1..], &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("readonly: {error}"));
+                        self.report(&descriptors[2], &format!("readonly: {error}"));
                         self.special_builtin_error(direct_special);
                         2
                     }
@@ -1700,7 +1712,7 @@ impl<'a> Invocation<'a> {
                 self.status = match self.list_exports(&descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("export: {error}"));
+                        self.report(&descriptors[2], &format!("export: {error}"));
                         self.special_builtin_error(direct_special);
                         2
                     }
@@ -1716,7 +1728,7 @@ impl<'a> Invocation<'a> {
                         .unwrap_or(bytes.len());
                     let name = std::str::from_utf8(&bytes[..boundary]).unwrap_or_default();
                     if !valid_name(name) {
-                        report(
+                        self.report(
                             &descriptors[2],
                             "export: expected a variable name or assignment",
                         );
@@ -1725,7 +1737,7 @@ impl<'a> Invocation<'a> {
                     }
                     if let Some(value) = bytes.get(boundary + 1..) {
                         if let Err(error) = self.assign_bytes(name, value.to_vec()) {
-                            report(&descriptors[2], &format!("export: {error}"));
+                            self.report(&descriptors[2], &format!("export: {error}"));
                             self.status = 2;
                             break;
                         }
@@ -1750,7 +1762,7 @@ impl<'a> Invocation<'a> {
                 for name in operands {
                     if functions {
                         if !valid_name(name) {
-                            report(&descriptors[2], "unset: expected a function name");
+                            self.report(&descriptors[2], "unset: expected a function name");
                             self.status = 2;
                             break;
                         }
@@ -1762,7 +1774,7 @@ impl<'a> Invocation<'a> {
                     {
                         if let Ok(index) = index.parse::<usize>() {
                             if let Err(error) = self.ensure_writable(array) {
-                                report(&descriptors[2], &format!("unset: {error}"));
+                                self.report(&descriptors[2], &format!("unset: {error}"));
                                 self.status = 2;
                                 break;
                             }
@@ -1773,12 +1785,12 @@ impl<'a> Invocation<'a> {
                         }
                     }
                     if !valid_name(name) {
-                        report(&descriptors[2], "unset: expected a variable name");
+                        self.report(&descriptors[2], "unset: expected a variable name");
                         self.status = 2;
                         break;
                     }
                     if let Err(error) = self.ensure_writable(name) {
-                        report(&descriptors[2], &format!("unset: {error}"));
+                        self.report(&descriptors[2], &format!("unset: {error}"));
                         self.status = 2;
                         break;
                     }
@@ -1808,7 +1820,7 @@ impl<'a> Invocation<'a> {
                         0
                     }
                     _ => {
-                        report(
+                        self.report(
                             &descriptors[2],
                             "complete: expected -F function command ...",
                         );
@@ -1835,14 +1847,14 @@ impl<'a> Invocation<'a> {
                         u8::from(result.is_err() || !matched)
                     }
                     _ => {
-                        report(&descriptors[2], "compgen: expected -W wordlist -- prefix");
+                        self.report(&descriptors[2], "compgen: expected -W wordlist -- prefix");
                         2
                     }
                 };
             }
             "alias" | "unalias" => {
                 if let Err(error) = self.update_aliases(name, args, &descriptors[1]) {
-                    report(&descriptors[2], &format!("{name}: {error}"));
+                    self.report(&descriptors[2], &format!("{name}: {error}"));
                     self.status = 1;
                 } else {
                     self.status = 0;
@@ -1854,7 +1866,7 @@ impl<'a> Invocation<'a> {
                 }) {
                     Ok(complete) => u8::from(!complete),
                     Err(error) => {
-                        report(&descriptors[2], &format!("read: {error}"));
+                        self.report(&descriptors[2], &format!("read: {error}"));
                         2
                     }
                 };
@@ -1870,7 +1882,7 @@ impl<'a> Invocation<'a> {
                 {
                     Ok(()) => 0,
                     Err(error) => {
-                        report(&descriptors[2], &format!("{name}: {error}"));
+                        self.report(&descriptors[2], &format!("{name}: {error}"));
                         1
                     }
                 };
@@ -1878,13 +1890,14 @@ impl<'a> Invocation<'a> {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             "fg" | "bg" | "jobs" | "wait" => {
                 if pipeline_stage {
-                    report(
+                    self.report(
                         &descriptors[2],
                         &format!("{name}: not available in a pipeline stage"),
                     );
                     self.status = 1;
                     return;
                 }
+                let messages = self.messages();
                 let jobs = self
                     .foreground
                     .get_or_insert_with(crate::foreground::Foreground::noninteractive);
@@ -1892,7 +1905,8 @@ impl<'a> Invocation<'a> {
                     self.status = 0;
                     for selector in args {
                         if let Err(error) = jobs.background(Some(selector)) {
-                            report(&descriptors[2], &format!("bg: {selector}: {error}"));
+                            let _ = descriptors[2]
+                                .write(&messages.render(&format!("bg: {selector}: {error}")));
                             self.status = 1;
                         }
                     }
@@ -1913,7 +1927,7 @@ impl<'a> Invocation<'a> {
                     }
                 };
                 self.status = result.unwrap_or_else(|error| {
-                    report(&descriptors[2], &format!("{name}: {error}"));
+                    self.report(&descriptors[2], &format!("{name}: {error}"));
                     1
                 });
             }
@@ -1929,7 +1943,7 @@ impl<'a> Invocation<'a> {
         descriptors: &Descriptors,
     ) {
         if self.script_depth >= 32 {
-            report(&descriptors[2], &format!("{name}: nesting too deep"));
+            self.report(&descriptors[2], &format!("{name}: nesting too deep"));
             self.status = 2;
             return;
         }
@@ -2023,17 +2037,17 @@ impl<'a> Invocation<'a> {
 
     fn set_locals(&mut self, args: &[String], output: &Descriptor) -> u8 {
         if self.locals.is_empty() {
-            report(output, "local: only available in a function");
+            self.report(output, "local: only available in a function");
             return 2;
         }
         for arg in args {
             let (name, value) = arg.split_once('=').unwrap_or((arg, ""));
             if !valid_name(name) {
-                report(output, "local: expected a variable name or assignment");
+                self.report(output, "local: expected a variable name or assignment");
                 return 2;
             }
             if let Err(error) = self.ensure_writable(name) {
-                report(output, &format!("local: {error}"));
+                self.report(output, &format!("local: {error}"));
                 return 2;
             }
             self.save_local(name).expect("local frame checked above");
@@ -2053,7 +2067,7 @@ impl<'a> Invocation<'a> {
         descriptors: &Descriptors,
     ) -> bool {
         if self.script_depth >= 32 {
-            report(&descriptors[2], &format!("{name}: nesting too deep"));
+            self.report(&descriptors[2], &format!("{name}: nesting too deep"));
             self.status = 2;
             return false;
         }
@@ -2062,7 +2076,7 @@ impl<'a> Invocation<'a> {
         let result = self.run_source_with_descriptors(source, input, descriptors, false);
         self.script_depth -= 1;
         if let Err(error) = result {
-            report(&descriptors[2], &format!("{name}: {error}"));
+            self.report(&descriptors[2], &format!("{name}: {error}"));
             self.status = 2;
             return false;
         }
@@ -2452,13 +2466,13 @@ impl<'a> Invocation<'a> {
                 }
             } else {
                 if utility == "type" {
-                    report(&descriptors[2], &format!("type: {name}: not found"));
+                    self.report(&descriptors[2], &format!("type: {name}: not found"));
                 }
                 status = 1;
                 continue;
             };
             if let Err(error) = descriptors[1].write(&format!("{description}\n")) {
-                report(&descriptors[2], &format!("{utility}: {error}"));
+                self.report(&descriptors[2], &format!("{utility}: {error}"));
                 return 1;
             }
         }
@@ -2654,14 +2668,14 @@ impl<'a> Invocation<'a> {
                 .and_then(|argv| text_operands(&argv))
             {
                 Err(error) => {
-                    report(&descriptors[2], &error);
+                    self.report(&descriptors[2], &error);
                     vec!["exit".into(), "2".into()]
                 }
                 Ok(argv) => {
                     if let Err(error) =
                         self.redirect(&command.redirects, &mut descriptors, &mut status)
                     {
-                        report(&descriptors[2], &error);
+                        self.report(&descriptors[2], &error);
                         vec!["exit".into(), "1".into()]
                     } else if argv.is_empty() {
                         vec!["exit".into(), status.unwrap_or(0).to_string()]
@@ -2732,7 +2746,7 @@ impl<'a> Invocation<'a> {
             } else {
                 (process::Exec::new(&argv, path, env.clone())?, None)
             };
-            let mut child = stage(exec, &name, &descriptors)?;
+            let mut child = stage(exec, &name, &descriptors, self.messages())?;
             child.worker_state = worker_state;
             stages.push(child);
         }
@@ -2807,16 +2821,19 @@ impl<'a> Invocation<'a> {
         let name = argv[0].to_string_lossy();
         let error = match process::Exec::new(argv, path, env)
             .and_then(|exec| exec.prefer(self.remembered_path(&argv[0], standard_path)))
-            .and_then(|exec| stage(exec, &name, descriptors))
+            .and_then(|exec| stage(exec, &name, descriptors, self.messages()))
         {
             Ok(mut stage) => process::replace(&mut stage),
             Err(error) => error,
         };
         if error.raw_os_error() == Some(libc::ENOENT) {
-            report(&descriptors[2], &format!("exec: {name}: command not found"));
+            self.report(
+                &descriptors[2],
+                &format!("exec: {}", self.messages().execution(&name, true)),
+            );
             127
         } else {
-            report(&descriptors[2], &format!("exec: {name}: {error}"));
+            self.report(&descriptors[2], &format!("exec: {name}: {error}"));
             126
         }
     }
@@ -2840,7 +2857,7 @@ impl<'a> Invocation<'a> {
         {
             Ok(exec) => exec,
             Err(error) => {
-                report(&descriptors[2], &format!("{name}: {error}"));
+                self.report(&descriptors[2], &format!("{name}: {error}"));
                 return 126;
             }
         };
@@ -2848,15 +2865,15 @@ impl<'a> Invocation<'a> {
             match File::open("/dev/null") {
                 Ok(file) => descriptors[0] = Descriptor::File(Rc::new(file)),
                 Err(error) => {
-                    report(&descriptors[2], &format!("{name}: {error}"));
+                    self.report(&descriptors[2], &format!("{name}: {error}"));
                     return 1;
                 }
             }
         }
-        let mut child = match stage(exec, &name, &descriptors) {
+        let mut child = match stage(exec, &name, &descriptors, self.messages()) {
             Ok(child) => child,
             Err(error) => {
-                report(&descriptors[2], &format!("{name}: {error}"));
+                self.report(&descriptors[2], &format!("{name}: {error}"));
                 return 1;
             }
         };
@@ -2864,17 +2881,13 @@ impl<'a> Invocation<'a> {
             // The stage PID is already registered with the parent job. Keep it
             // when launching an external command instead of waiting on a child.
             let error = process::replace(&mut child);
-            let (message, status) = if error.raw_os_error() == Some(libc::ENOENT) {
-                ("command not found", 127)
-            } else {
-                ("cannot execute", 126)
-            };
-            report(&descriptors[2], &format!("{name}: {message}"));
-            return status;
+            let missing = error.raw_os_error() == Some(libc::ENOENT);
+            self.report(&descriptors[2], &self.messages().execution(&name, missing));
+            return if missing { 127 } else { 126 };
         }
         self.start_stages(vec![child], false)
             .unwrap_or_else(|error| {
-                report(&descriptors[2], &format!("{name}: {error}"));
+                self.report(&descriptors[2], &format!("{name}: {error}"));
                 126
             })
     }
@@ -3020,7 +3033,7 @@ impl<'a> Invocation<'a> {
         }
         self.assign_value(name, step.option.to_string())?;
         if let Some(diagnostic) = step.diagnostic {
-            report(stderr, &format!("{}: getopts: {diagnostic}", self.name));
+            self.report(stderr, &format!("{}: getopts: {diagnostic}", self.name));
         }
         Ok(step.status)
     }
@@ -3127,7 +3140,7 @@ impl<'a> Invocation<'a> {
             .encode(value.as_bytes())
             .expect("UTF-8 prompt text");
         self.expand(
-            &syntax::here_word(&source, self.source_encoding)?,
+            &syntax::here_word(&source, self.source_encoding.clone())?,
             &mut None,
         )
         .map(|fields| fields.join(" "))
@@ -3332,7 +3345,7 @@ impl<'a> Invocation<'a> {
 
     fn worker_context(&self) -> WorkerContext {
         WorkerContext {
-            source_encoding: self.source_encoding,
+            source_encoding: self.source_encoding.clone(),
             arg0: self.arg0.clone(),
             hashed_paths: self.hashed_paths.clone(),
             shell_pid: self.shell_pid,
@@ -3422,7 +3435,7 @@ impl<'a> Invocation<'a> {
         ];
         let (path, env) = self.execution_environment();
         let exec = process::Exec::new(&args, &path, env)?;
-        let mut child = stage(exec, "subshell", descriptors)?;
+        let mut child = stage(exec, "subshell", descriptors, self.messages())?;
         child.worker_state = Some(state_fd);
         Ok(child)
     }
@@ -3620,7 +3633,7 @@ impl<'a> Invocation<'a> {
                 }),
                 Part::Verbatim(text) => field.push(protected(text)),
                 Part::DollarQuoted(text) => field.push(Fragment {
-                    text: syntax::decode_dollar_quote(&self.source_encoding.decode(text))?,
+                    text: syntax::decode_dollar_quote(text, &self.source_encoding)?,
                     origin: Origin::Quoted,
                 }),
                 Part::Tilde {
@@ -3875,7 +3888,10 @@ impl<'a> Invocation<'a> {
                     let expanded;
                     let text = if document.expand {
                         expanded = self
-                            .expand_bytes(&syntax::here_word(&text, self.source_encoding)?, status)?
+                            .expand_bytes(
+                                &syntax::here_word(&text, self.source_encoding.clone())?,
+                                status,
+                            )?
                             .join(&b' ');
                         expanded.as_slice()
                     } else {
@@ -3949,7 +3965,7 @@ impl<'a> Invocation<'a> {
                         RedirectKind::Write if self.options.noclobber => open_noclobber(target),
                         _ => File::create(target),
                     }
-                    .map_err(|error| format!("{label}: {error}"))?;
+                    .map_err(|error| format!("{label}: {}", self.messages().io(&error)))?;
                     Descriptor::File(Rc::new(file))
                 }
             };
@@ -4210,10 +4226,6 @@ fn valid_name(name: &str) -> bool {
         .next()
         .is_some_and(|ch| ch == b'_' || ch.is_ascii_alphabetic())
         && chars.all(|ch| ch == b'_' || ch.is_ascii_alphanumeric())
-}
-
-fn report(output: &Descriptor, message: &str) {
-    let _ = output.write(&format!("zledsh: {message}\n"));
 }
 
 fn print(args: &[String]) -> Result<String, String> {
