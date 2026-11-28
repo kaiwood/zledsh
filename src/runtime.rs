@@ -1472,6 +1472,21 @@ impl<'a> Invocation<'a> {
                     }
                 };
             }
+            "times" => {
+                let result = if args.is_empty() {
+                    times(&descriptors[1])
+                } else {
+                    Err(io::Error::other("expected no operands"))
+                };
+                self.status = match result {
+                    Ok(()) => 0,
+                    Err(error) => {
+                        report(&descriptors[2], &format!("times: {error}"));
+                        self.special_builtin_error(direct_special);
+                        1
+                    }
+                };
+            }
             "umask" => {
                 self.status = match umask(args, &descriptors[1]) {
                     Ok(()) => 0,
@@ -3546,6 +3561,33 @@ fn directory_options<T: AsRef<OsStr>>(
     Ok((physical, require_pwd, args))
 }
 
+fn times(output: &Descriptor) -> io::Result<()> {
+    let mut usage = std::mem::MaybeUninit::<libc::tms>::uninit();
+    // SAFETY: times writes to a valid tms buffer on success.
+    if unsafe { libc::times(usage.as_mut_ptr()) } == (0 as libc::clock_t).wrapping_sub(1) {
+        return Err(io::Error::last_os_error());
+    }
+    let usage = unsafe { usage.assume_init() };
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if ticks <= 0 {
+        return Err(io::Error::other("cannot determine clock ticks per second"));
+    }
+    let ticks = i128::from(ticks);
+    let format_time = |value: libc::clock_t| {
+        let value = i128::from(value);
+        let seconds = value / ticks;
+        let hundredths = (value % ticks) * 100 / ticks;
+        format!("{}m{}.{hundredths:02}s", seconds / 60, seconds % 60)
+    };
+    output.write(&format!(
+        "{} {}\n{} {}\n",
+        format_time(usage.tms_utime),
+        format_time(usage.tms_stime),
+        format_time(usage.tms_cutime),
+        format_time(usage.tms_cstime)
+    ))
+}
+
 fn umask(args: &[String], output: &Descriptor) -> Result<(), String> {
     let (symbolic, args) = match args {
         [flag, rest @ ..] if flag == "-S" => (true, rest),
@@ -3607,6 +3649,7 @@ pub(crate) const BUILTINS: &[&str] = &[
     "shift",
     "getopts",
     "umask",
+    "times",
     "trap",
     "return",
     "complete",
@@ -3634,6 +3677,7 @@ fn is_special_builtin(name: &str) -> bool {
             | "return"
             | "set"
             | "shift"
+            | "times"
             | "trap"
             | "unset"
     )

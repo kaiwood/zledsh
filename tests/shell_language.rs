@@ -1076,6 +1076,33 @@ printf 'status=%s\n' "$?"
 }
 
 #[test]
+fn times_reports_shell_and_child_cpu_times() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args(["-c", "/usr/bin/true; times"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.ends_with('\n'));
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text:?}");
+    for line in lines {
+        let fields: Vec<_> = line.split(' ').collect();
+        assert_eq!(fields.len(), 2, "{line:?}");
+        for field in fields {
+            let (minutes, seconds) = field.strip_suffix('s').unwrap().split_once('m').unwrap();
+            assert!(minutes.parse::<u64>().is_ok(), "{field:?}");
+            assert!(
+                (0.0..60.0).contains(&seconds.parse::<f64>().unwrap()),
+                "{field:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn umask_applies_to_builtins_and_children_without_leaking_from_subshells() {
     use std::os::unix::fs::PermissionsExt;
 
