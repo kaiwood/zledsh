@@ -81,7 +81,7 @@ Verbose input and traces can reveal secrets in terminal scrollback and explicit 
 
 Use `readonly name=value` to protect a shell variable from reassignment or `unset`. `export name` can still export the existing value. `readonly -p` lists the protected variables.
 
-Use `export -p` to list exported shell variables as reusable `export` commands. Listing requires UTF-8 values; exporting a non-UTF-8 value to a child process does not.
+Use `export -p` to list exported shell variables as reusable `export` commands. The listing preserves non-UTF-8 values and distinguishes unset names from empty values.
 
 Prefix a command with an assignment to override a variable for that command, for example `LC_ALL=C sort names.txt`. The value is temporary for ordinary commands and functions. A direct special builtin such as `:` or `export` keeps the assignment in the current shell.
 

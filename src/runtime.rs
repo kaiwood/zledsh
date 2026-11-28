@@ -2130,11 +2130,8 @@ impl<'a> Invocation<'a> {
             listing.push_str("export ");
             listing.push_str(&name);
             if let Some(value) = self.variable_os(&name) {
-                let value = value
-                    .to_str()
-                    .ok_or_else(|| format!("-p requires UTF-8 values ({name})"))?;
                 listing.push('=');
-                listing.push_str(&quote_value(value));
+                listing.push_str(&quote_scalar(value.as_bytes()));
             }
             listing.push('\n');
         }

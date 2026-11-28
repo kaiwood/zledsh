@@ -613,18 +613,28 @@ EXPORT_UNSET=assigned
 }
 
 #[test]
-fn export_p_diagnoses_values_it_cannot_round_trip_as_text() {
+fn export_p_round_trips_native_bytes_to_child_environment() {
     use std::os::unix::ffi::OsStrExt;
     let dir = tempfile::tempdir().unwrap();
+    let value = b"a\xff7\n";
     assert_output(
         shell(dir.path())
-            .env("NATIVE", std::ffi::OsStr::from_bytes(b"a\xff"))
-            .args(["-c", "export -p; printf wrong"])
+            .env("NATIVE", std::ffi::OsStr::from_bytes(value))
+            .args(["-c", "export -p > saved"])
             .output()
             .unwrap(),
-        2,
+        0,
         "",
-        "zledsh: export: -p requires UTF-8 values (NATIVE)\n",
+        "",
+    );
+    assert_output_bytes(
+        shell(dir.path())
+            .args(["-c", ". ./saved; /usr/bin/printenv NATIVE"])
+            .output()
+            .unwrap(),
+        0,
+        b"a\xff7\n\n",
+        "",
     );
 }
 
