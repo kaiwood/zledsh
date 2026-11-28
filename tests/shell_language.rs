@@ -2468,3 +2468,28 @@ fn a_substitution_requires_a_closing_token_in_its_original_input() {
         "zledsh: command substitution cannot end inside an alias replacement\n",
     );
 }
+
+// POSIX.1-2024 §§2.9.1.2 and 2.15: command suppresses special-builtin
+// assignment persistence, but not the assignment's utility environment.
+#[test]
+fn command_suppresses_special_builtin_prefix_assignment_persistence() {
+    let home = tempfile::tempdir().unwrap();
+    assert_output(
+        shell(home.path())
+            .args([
+                "-c",
+                r#"
+export scope=outer
+scope=direct eval 'printf "direct:%s\n" "$scope"; /usr/bin/printenv scope'
+scope=temporary command eval 'printf "command:%s\n" "$scope"; /usr/bin/printenv scope'
+printf 'after:%s\n' "$scope"
+/usr/bin/printenv scope
+"#,
+            ])
+            .output()
+            .unwrap(),
+        0,
+        "direct:direct\ndirect\ncommand:temporary\ntemporary\nafter:direct\ndirect\n",
+        "",
+    );
+}
