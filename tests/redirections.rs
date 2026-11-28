@@ -731,3 +731,39 @@ printf 'fd4\n' >&4
     );
     assert!(!dir.path().join("skipped").exists());
 }
+
+#[test]
+fn noclobber_allows_only_one_writer_to_create_a_path() {
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let writer = |text| {
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .args(["-Cc", "printf '%s' \"$1\" > lock", "writer", text])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first = writer("first");
+    let second = writer("second");
+    let mut winner = None;
+    for (text, child) in [("first", first), ("second", second)] {
+        let output = child.wait_with_output().unwrap();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        if output.status.success() {
+            assert!(output.stderr.is_empty(), "{output:?}");
+            assert!(winner.replace(text).is_none(), "both writers succeeded");
+        } else {
+            assert!(output.stderr.starts_with(b"zledsh: lock:"), "{output:?}");
+        }
+    }
+    let content = fs::read(dir.path().join("lock")).unwrap();
+    assert_eq!(
+        content,
+        winner.expect("one writer should succeed").as_bytes()
+    );
+}

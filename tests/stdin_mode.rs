@@ -555,3 +555,19 @@ printf '%s:<%s>\n' "$?" "$first""#,
     assert_eq!(output.stdout, b"2:<untouched>\n0:<still unread>\n");
     assert!(output.stderr.starts_with(b"zledsh: read:"), "{output:?}");
 }
+
+#[test]
+fn forced_interactive_shell_ignores_noexec() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PS1", "ready> ")
+            .args(["-ins"]),
+        b"printf 'before\\n'\nset -n\nprintf 'after\\n'\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"before\nafter\n");
+    assert_eq!(output.stderr, b"ready> ready> ready> ready> ");
+}
