@@ -330,17 +330,28 @@ impl Foreground {
         })
     }
 
-    pub fn background(&mut self, selector: Option<&str>) -> io::Result<u8> {
+    pub fn background(&mut self, selector: Option<&str>) -> io::Result<Option<String>> {
         self.refresh()?;
-        let index = self.select(selector, false)?;
+        let index = match selector {
+            Some(selector) => self.select(Some(selector), false)?,
+            None => self
+                .jobs
+                .iter()
+                .enumerate()
+                .filter(|(_, job)| job.stopped && job.done.is_none())
+                .max_by_key(|(_, job)| job.activity)
+                .map(|(index, _)| index)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no suspended job"))?,
+        };
         let job = &mut self.jobs[index];
-        if job.stopped {
-            job.resume()?;
-            self.activity += 1;
-            job.activity = self.activity;
-            self.last_background = Some(job.pipeline.last_pid());
+        if !job.stopped {
+            return Ok(None);
         }
-        Ok(0)
+        job.resume()?;
+        self.activity += 1;
+        job.activity = self.activity;
+        self.last_background = Some(job.pipeline.last_pid());
+        Ok(Some(format!("[{}] {}\n", job.id, job.label)))
     }
 
     pub fn wait_background(&mut self, selectors: &[String], notify: bool) -> io::Result<u8> {

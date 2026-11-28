@@ -240,10 +240,25 @@ fn bg_resumes_multiple_suspended_jobs_and_continues_after_a_missing_job() {
         tty.expect(" Stopped (");
         tty.expect("multi-bg> ");
     }
-    tty.send("bg -- %1 %99 %2; printf 'bg:%s\\n' \"$?\"; wait %1; printf 'first:%s\\n' \"$?\"; wait %2; printf 'second:%s\\n' \"$?\"\n");
-    tty.expect("zledsh: bg: %99: no matching job\r\n");
+    tty.send("bg %./stop > ambiguous-out 2> ambiguous-err; printf 'ambiguous:%s\\n' \"$?\"\n");
+    tty.expect("\r\nambiguous:1\r\n");
+    tty.expect("multi-bg> ");
+    assert!(!tty.home().join("first").exists());
+    assert!(!tty.home().join("second").exists());
+    tty.send("bg -- %1 %99 %2 > announced 2> errors; printf 'bg:%s\\n' \"$?\"; wait %1; printf 'first:%s\\n' \"$?\"; wait %2; printf 'second:%s\\n' \"$?\"\n");
     tty.expect("bg:1\r\nfirst:7\r\nsecond:9\r\n");
     tty.expect("multi-bg> ");
+    let read = |name| std::fs::read_to_string(tty.home().join(name)).unwrap();
+    assert_eq!(read("ambiguous-out"), "");
+    assert_eq!(
+        read("ambiguous-err"),
+        "zledsh: bg: %./stop: ambiguous job ID\n"
+    );
+    assert_eq!(
+        read("announced"),
+        "[1] ./stop first 7\n[2] ./stop second 9\n"
+    );
+    assert_eq!(read("errors"), "zledsh: bg: %99: no matching job\n");
     for file in ["first", "second"] {
         assert_eq!(std::fs::read(tty.home().join(file)).unwrap(), b"resumed");
     }
@@ -686,5 +701,40 @@ fn notify_does_not_report_completion_asynchronously_without_monitor() {
     tty.send("wait \"$pid\"; printf 'wait:%s\\n' \"$?\"\n");
     tty.expect("\r\nwait:0\r\n");
     tty.expect("unmonitored> ");
+    tty.finish();
+}
+
+#[test]
+fn bg_defaults_to_the_latest_suspended_job_and_requires_monitoring() {
+    let mut tty = Terminal::start("default-bg> ", &[], |home| {
+        executable(&home.join("pause"), "kill -s STOP \"$$\"\nexit \"$1\"\n");
+    });
+    tty.expect("default-bg> ");
+    for status in [7, 9] {
+        tty.send(&format!("./pause {status}\n"));
+        tty.expect(" Stopped (");
+        tty.expect("default-bg> ");
+    }
+    tty.send("set +m; bg %2 > disabled-out 2> disabled-err; printf 'disabled:%s\\n' \"$?\"; jobs %2 > still-stopped; set -m\n");
+    tty.expect("\r\ndisabled:1\r\n");
+    tty.expect("default-bg> ");
+    tty.send("bg > newest; wait %2; printf 'newest:%s\\n' \"$?\"; bg > oldest; wait %1; printf 'oldest:%s\\n' \"$?\"\n");
+    tty.expect("\r\nnewest:9\r\noldest:7\r\n");
+    tty.expect("default-bg> ");
+    tty.send("/bin/sleep 30 & pid=$!; bg %3 > running; printf 'running:%s\\n' \"$?\"; bg > empty-out 2> empty-err; printf 'empty:%s\\n' \"$?\"; kill \"$pid\"; wait \"$pid\"\n");
+    tty.expect("running:0\r\nempty:1\r\n");
+    tty.expect("default-bg> ");
+    let read = |name| std::fs::read_to_string(tty.home().join(name)).unwrap();
+    assert_eq!(read("disabled-out"), "");
+    assert_eq!(
+        read("disabled-err"),
+        "zledsh: bg: job control is disabled\n"
+    );
+    assert!(read("still-stopped").contains("Stopped"));
+    assert_eq!(read("newest"), "[2] ./pause 9\n");
+    assert_eq!(read("oldest"), "[1] ./pause 7\n");
+    assert_eq!(read("running"), "");
+    assert_eq!(read("empty-out"), "");
+    assert_eq!(read("empty-err"), "zledsh: bg: no suspended job\n");
     tty.finish();
 }

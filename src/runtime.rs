@@ -2051,16 +2051,31 @@ impl<'a> Invocation<'a> {
                     self.status = 1;
                     return;
                 }
+                if name == "bg" && !self.options.monitor.unwrap_or(false) {
+                    self.report(&descriptors[2], "bg: job control is disabled");
+                    self.status = 1;
+                    return;
+                }
                 let messages = self.messages();
                 let jobs = self
                     .foreground
                     .get_or_insert_with(crate::foreground::Foreground::noninteractive);
-                if name == "bg" && !args.is_empty() {
+                if name == "bg" {
                     self.status = 0;
-                    for selector in args {
-                        if let Err(error) = jobs.background(Some(selector)) {
-                            let _ = descriptors[2]
-                                .write(&messages.render(&format!("bg: {selector}: {error}")));
+                    let selectors = args
+                        .iter()
+                        .map(|arg| Some(arg.as_str()))
+                        .chain(args.is_empty().then_some(None));
+                    for selector in selectors {
+                        let result = jobs.background(selector).and_then(|announcement| {
+                            announcement.map_or(Ok(()), |text| descriptors[1].write(&text))
+                        });
+                        if let Err(error) = result {
+                            let detail = match selector {
+                                Some(selector) => format!("bg: {selector}: {error}"),
+                                None => format!("bg: {error}"),
+                            };
+                            let _ = descriptors[2].write(&messages.render(&detail));
                             self.status = 1;
                         }
                     }
@@ -2075,7 +2090,6 @@ impl<'a> Invocation<'a> {
                             selector,
                             self.options.notify && self.options.monitor.unwrap_or(false),
                         ),
-                        "bg" => jobs.background(selector),
                         "wait" => jobs.wait_background(
                             args,
                             self.options.interactive
