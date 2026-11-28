@@ -156,6 +156,7 @@ pub(crate) struct Invocation<'a> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub listed_history: bool,
     name: &'a str,
+    arg0: Vec<u8>,
     args: Vec<Vec<u8>>,
     getopts_offset: usize,
     persistent_fds: Descriptors,
@@ -220,6 +221,7 @@ enum LoopControl {
 // State inherited by both native workers and checked assistant builtin stages.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct WorkerContext {
+    arg0: Vec<u8>,
     hashed_paths: BTreeMap<String, Vec<u8>>,
     shell_pid: u32,
     args: Vec<Vec<u8>>,
@@ -266,6 +268,11 @@ enum WorkerTask {
 }
 
 impl<'a> Invocation<'a> {
+    pub fn with_arg0(mut self, arg0: &OsStr) -> Self {
+        self.arg0 = arg0.as_bytes().to_vec();
+        self
+    }
+
     pub fn new(name: &'a str, args: &[Vec<u8>]) -> Self {
         let inherited_pwd = std::env::var_os("PWD");
         let pwd = crate::directory::logical(inherited_pwd.as_deref().map(std::path::Path::new));
@@ -288,6 +295,7 @@ impl<'a> Invocation<'a> {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             listed_history: false,
             name,
+            arg0: name.as_bytes().to_vec(),
             args: args.to_vec(),
             getopts_offset: 0,
             persistent_fds: inherited_descriptors(),
@@ -3236,6 +3244,7 @@ impl<'a> Invocation<'a> {
 
     fn worker_context(&self) -> WorkerContext {
         WorkerContext {
+            arg0: self.arg0.clone(),
             hashed_paths: self.hashed_paths.clone(),
             shell_pid: self.shell_pid,
             options: self.options,
@@ -3253,6 +3262,7 @@ impl<'a> Invocation<'a> {
 
     fn from_worker_context(name: &'a str, context: WorkerContext) -> Self {
         let mut shell = Self::new(name, &context.args);
+        shell.arg0 = context.arg0;
         shell.hashed_paths = context.hashed_paths;
         shell.shell_pid = context.shell_pid;
         shell.options = context.options;
@@ -3449,7 +3459,7 @@ impl<'a> Invocation<'a> {
             self.last_background_pid().map(|pid| pid.to_string().into())
         } else if let Ok(index) = name.parse::<usize>() {
             if index == 0 {
-                Some(self.name.into())
+                Some(OsString::from_vec(self.arg0.clone()))
             } else {
                 self.args.get(index - 1).cloned().map(OsString::from_vec)
             }
@@ -3545,7 +3555,7 @@ impl<'a> Invocation<'a> {
                         });
                     }
                 }
-                Part::Name => field.push(fragment(self.name.into())),
+                Part::Name => field.push(bytes(self.arg0.clone())),
                 Part::Status => field.push(fragment(self.status.to_string())),
                 Part::LastBackground => {
                     let pid = self.require_parameter("!", self.last_background_pid())?;

@@ -217,8 +217,8 @@ fn run_command(
         } else {
             Vec::new()
         };
-        let mut invocation =
-            runtime::Invocation::new(name.to_str().ok_or("command name must be UTF-8")?, &args);
+        let display_name = name.to_string_lossy();
+        let mut invocation = runtime::Invocation::new(&display_name, &args).with_arg0(&name);
         invocation.options = options;
         process::enable_blocking_stdin().map_err(|error| error.to_string())?;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -267,9 +267,9 @@ fn run_command(
         Some("-c") => {
             let source = option.to_str().ok_or("-c command must be UTF-8")?;
             let name = args.next().unwrap_or(name);
-            let name = name.to_str().ok_or("command name must be UTF-8")?;
+            let display_name = name.to_string_lossy();
             let args = positional_args(args);
-            let mut invocation = runtime::Invocation::new(name, &args);
+            let mut invocation = runtime::Invocation::new(&display_name, &args).with_arg0(&name);
             invocation.options = options;
             load_forced_startup(options.interactive, &mut invocation, &mut input);
             let result = if invocation.exited {
@@ -282,9 +282,9 @@ fn run_command(
             Ok(invocation.finish(&mut input, result))
         }
         _ if end_options || !option.as_encoded_bytes().starts_with(b"-") => {
-            let path = option.to_str().ok_or("script name must be UTF-8")?;
+            let path = option.to_string_lossy();
             let args = positional_args(args);
-            let script = match File::open(path) {
+            let script = match File::open(option) {
                 Ok(script) => script,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     eprintln!("zledsh: {path}: {error}");
@@ -292,13 +292,13 @@ fn run_command(
                 }
                 Err(error) => return Err(format!("{path}: {error}")),
             };
-            let mut invocation = runtime::Invocation::new(path, &args);
+            let mut invocation = runtime::Invocation::new(&path, &args).with_arg0(option);
             invocation.options = options;
             load_forced_startup(options.interactive, &mut invocation, &mut input);
             let result = run_input(
                 &mut invocation,
                 &mut input,
-                Some((path, BufReader::new(script))),
+                Some((&path, BufReader::new(script))),
                 options.interactive,
             )
             .map_err(|error| format!("{path}: {error}"));

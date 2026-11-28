@@ -495,3 +495,42 @@ exit 17
         assert_eq!(fs::read(home.join("record")).unwrap(), b"native\xff");
     }
 }
+
+#[test]
+fn invocation_name_preserves_native_bytes_in_workers() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = shell(dir.path())
+        .args(["-c", r#"printf '<%s>|%s' "$0" "$(printf '%s' "${0}")""#])
+        .arg(std::ffi::OsStr::from_bytes(b"name\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"<name\xff>|name\xff");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_script_paths_work_with_named_input_and_enoexec() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"./script\xff");
+    let path = dir.path().join(name);
+    fs::write(&path, br#"printf '%s|%s' "$0" "${0}""#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    for output in [
+        shell(dir.path()).arg(name).output().unwrap(),
+        shell(dir.path())
+            .args(["-c", r#""$1""#, "fixture"])
+            .arg(name)
+            .output()
+            .unwrap(),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, b"./script\xff|./script\xff");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
