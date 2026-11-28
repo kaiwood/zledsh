@@ -673,6 +673,60 @@ fn errexit_checks_the_final_and_or_command_and_can_be_disabled() {
 }
 
 #[test]
+fn option_listing_reports_state_and_replays_without_resetting_arguments() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"set -- original
+set -Cfu -o pipefail
+set -o > states
+set +o > saved
+set +Cfu +o pipefail
+. ./saved
+printf '%s:%s:%s\n' "$-" "$#" "$1"
+false | true
+printf '%s\n' "$?"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "Cfu:1:original\n1\n",
+        "",
+    );
+    let states = fs::read_to_string(home.path().join("states")).unwrap();
+    for state in [
+        "noclobber on",
+        "noglob on",
+        "nounset on",
+        "pipefail on",
+        "errexit off",
+    ] {
+        assert!(
+            states.lines().any(|line| line == state),
+            "{state}: {states}"
+        );
+    }
+}
+
+#[test]
+fn shift_uses_default_zero_and_explicit_counts_without_changing_zero() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"set -- first second third fourth
+shift 0; printf '%s:%s\n' "$#" "$1"
+shift; printf '%s:%s\n' "$#" "$1"
+shift 2; printf '%s:%s:%s\n' "$0" "$#" "$1"
+shift; printf '%s:%s\n' "$0" "$#"
+"#;
+    assert_output(
+        shell(home.path())
+            .args(["-c", source, "fixture"])
+            .output()
+            .unwrap(),
+        0,
+        "4:first\n3:second\nfixture:1:fourth\nfixture:0\n",
+        "",
+    );
+}
+
+#[test]
 fn set_listing_preserves_empty_values_and_trailing_whitespace() {
     let dir = tempfile::tempdir().unwrap();
     assert_output(
