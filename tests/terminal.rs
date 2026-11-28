@@ -588,11 +588,18 @@ fn stopping_the_shell_during_a_builtin_does_not_create_a_job_for_the_shell() {
 fn job_markers_follow_stop_resume_and_signal_termination() {
     let mut tty = Terminal::start("markers> ", &[("TERM", "dumb")], |_| {});
     tty.expect("markers> ");
-    tty.send("/bin/sleep 30 & first=$!; /bin/sleep 31 & second=$!; jobs > running\n");
+    tty.send("/bin/sleep 30 & first=$!; /bin/sleep 31 & second=$!; jobs > running; jobs -- %2 > selected; jobs -l %1 > long; printf '%s' \"$first\" > first-pid\n");
     tty.expect("markers> ");
     assert_eq!(
         std::fs::read_to_string(tty.home().join("running")).unwrap(),
         "[1] - Running /bin/sleep 30\n[2] + Running /bin/sleep 31\n"
+    );
+    let read = |name| std::fs::read_to_string(tty.home().join(name)).unwrap();
+    let first = read("first-pid");
+    assert_eq!(read("selected"), "[2] + Running /bin/sleep 31\n");
+    assert_eq!(
+        read("long"),
+        format!("[1] - {first} Running /bin/sleep 30\n")
     );
     tty.send("set -b; kill -STOP %1\n");
     tty.expect("[1] + Stopped (SIGSTOP)");
@@ -611,9 +618,13 @@ fn job_markers_follow_stop_resume_and_signal_termination() {
     );
     tty.send("kill -TERM %2\n");
     tty.expect("[2]   Terminated (SIGTERM) /bin/sleep 31");
-    tty.send("jobs %2; wait \"$second\"; printf 'removed:%s\\n' \"$?\"; kill -KILL %1; wait \"$first\"\n");
+    tty.send("jobs %2 > terminated; wait \"$second\"; printf 'removed:%s\\n' \"$?\"; kill -KILL %1; wait \"$first\"\n");
     tty.expect("\r\nremoved:127\r\n");
     tty.expect("markers> ");
+    assert_eq!(
+        std::fs::read_to_string(tty.home().join("terminated")).unwrap(),
+        "[2]   Terminated (SIGTERM) /bin/sleep 31\n"
+    );
     tty.finish();
 }
 

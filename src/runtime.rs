@@ -2043,7 +2043,7 @@ impl<'a> Invocation<'a> {
                     [flag, rest @ ..] if flag == "--" && matches!(name, "fg" | "bg") => rest,
                     _ => args,
                 };
-                if pipeline_stage {
+                if pipeline_stage && name != "jobs" {
                     self.report(
                         &descriptors[2],
                         &format!("{name}: not available in a pipeline stage"),

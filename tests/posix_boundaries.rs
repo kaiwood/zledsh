@@ -1782,3 +1782,26 @@ set > vars
         assert!(!vars.lines().any(|line| line.starts_with(key)), "{vars}");
     }
 }
+
+#[test]
+fn jobs_lists_local_jobs_without_monitoring_but_does_not_inherit_them() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+set -e
+set +m
+/bin/sleep 30 & pid=$!
+jobs > local
+jobs -p %1 > selected
+[ "$(/bin/cat selected)" = "$pid" ]
+(jobs > subshell)
+jobs | /bin/cat > pipeline
+[ ! -s subshell ] && [ ! -s pipeline ] || exit 91
+kill "$pid"
+wait "$pid" || :
+/bin/cat local
+"#,
+        "[1] + Running /bin/sleep 30\n",
+    );
+}

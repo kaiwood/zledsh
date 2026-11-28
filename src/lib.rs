@@ -122,7 +122,7 @@ fn run_pipeline_builtin(args: impl Iterator<Item = OsString>) -> ExitCode {
     if !runtime::is_builtin(name) {
         return 2.into();
     }
-    if matches!(name.as_str(), "fg" | "bg" | "jobs" | "wait") {
+    if matches!(name.as_str(), "fg" | "bg" | "wait") {
         eprintln!("zledsh: {name}: not available in a pipeline stage");
         return 1.into();
     }

@@ -232,11 +232,7 @@ impl Foreground {
         for &index in &indices {
             let job = &self.jobs[index];
             if pids_only {
-                let pid = job
-                    .pipeline
-                    .group
-                    .unwrap_or_else(|| job.pipeline.last_pid());
-                writeln!(output, "{pid}").unwrap();
+                writeln!(output, "{}", job.listing_pid()).unwrap();
                 continue;
             }
             writeln!(
@@ -649,6 +645,13 @@ struct Job {
 }
 
 impl Job {
+    fn listing_pid(&self) -> libc::pid_t {
+        match (self.monitored, self.pipeline.group) {
+            (true, Some(group)) => group,
+            _ => self.pipeline.last_pid(),
+        }
+    }
+
     fn status_line(&self, marker: char, long: bool) -> String {
         let state = match self.done {
             Some((_, Some(signal))) => format!("Terminated ({})", signal_name(signal)),
@@ -657,12 +660,7 @@ impl Job {
             None => "Running".into(),
         };
         let pid = if long {
-            format!(
-                "{} ",
-                self.pipeline
-                    .group
-                    .unwrap_or_else(|| self.pipeline.last_pid())
-            )
+            format!("{} ", self.listing_pid())
         } else {
             String::new()
         };
@@ -730,21 +728,63 @@ mod tests {
     fn signal_target_uses_the_job_control_kind_not_just_the_private_group() {
         let mut jobs = Foreground::noninteractive();
         for (id, monitor) in [("%1", false), ("%2", true)] {
+            let stages = (0..2)
+                .map(|_| Stage {
+                    exec: Exec::new(&["/bin/sleep", "15"], std::ffi::OsStr::new(""), []).unwrap(),
+                    streams: std::array::from_fn(|_| FdAction::Keep),
+                    worker_state: None,
+                    label: "sleep".into(),
+                    missing: Vec::new(),
+                    failed: Vec::new(),
+                })
+                .collect();
+            jobs.run_background(stages, false, false, monitor).unwrap();
+            let pid = jobs.last_background.unwrap();
+            let group = jobs.jobs.last().unwrap().pipeline.group.unwrap();
+            assert_eq!(group == pid, monitor);
+            assert_eq!(
+                jobs.listing(&["-p".into(), id.into()]).unwrap(),
+                format!("{pid}\n")
+            );
+            assert!(
+                jobs.listing(&["-l".into(), id.into()])
+                    .unwrap()
+                    .contains(&format!(" {pid} Running "))
+            );
+            assert_eq!(
+                jobs.signal_target(id).unwrap(),
+                if monitor { -group } else { pid }
+            );
+        }
+    }
+
+    #[test]
+    fn jobs_status_listing_consumes_completed_jobs_but_pid_listing_does_not() {
+        let mut jobs = Foreground::noninteractive();
+        for (program, state) in [("/usr/bin/true", "Done"), ("/usr/bin/false", "Done(1)")] {
             let stage = Stage {
-                exec: Exec::new(&["/bin/sleep", "15"], std::ffi::OsStr::new(""), []).unwrap(),
+                exec: Exec::new(&[program], std::ffi::OsStr::new(""), []).unwrap(),
                 streams: std::array::from_fn(|_| FdAction::Keep),
                 worker_state: None,
-                label: "sleep".into(),
+                label: program.into(),
                 missing: Vec::new(),
                 failed: Vec::new(),
             };
-            jobs.run_background(vec![stage], false, false, monitor)
+            jobs.run_background(vec![stage], false, false, false)
                 .unwrap();
             let pid = jobs.last_background.unwrap();
-            assert_eq!(jobs.jobs.last().unwrap().pipeline.group, Some(pid));
+            let job = jobs.jobs.last_mut().unwrap();
+            let id = job.id;
+            job.pipeline.wait().unwrap();
+            assert_eq!(jobs.listing(&["-p".into()]).unwrap(), format!("{pid}\n"));
             assert_eq!(
-                jobs.signal_target(id).unwrap(),
-                if monitor { -pid } else { pid }
+                jobs.listing(&[]).unwrap(),
+                format!("[{id}]   {state} {program}\n")
+            );
+            assert!(jobs.listing(&[]).unwrap().is_empty());
+            assert_eq!(
+                jobs.wait_background(&[pid.to_string()], false).unwrap(),
+                127
             );
         }
     }
