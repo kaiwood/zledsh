@@ -130,6 +130,22 @@ show $patterns "$patterns" item"*".txt
     );
 }
 
+// POSIX.1-2024 §2.6: initial expansions run left to right before splitting
+// and globbing, and quote removal must not activate a protected wildcard.
+#[test]
+fn mixed_word_expands_left_to_right_before_splitting_and_globbing() {
+    assert_paths(
+        &["7 space.txt", "8 space.txt"],
+        r#"
+IFS=' :'
+unset pattern
+printf '<%s>\n' $((n=7))${pattern:=$(printf ':%s*.txt' "$n")} "*"
+printf 'pattern=<%s>\n' "$pattern"
+"#,
+        "<7>\n<7 space.txt>\n<*>\npattern=<:7*.txt>\n",
+    );
+}
+
 #[test]
 fn backslashes_from_unquoted_expansions_can_escape_pattern_characters() {
     assert_paths(
