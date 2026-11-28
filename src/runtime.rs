@@ -3191,13 +3191,22 @@ impl<'a> Invocation<'a> {
                 }
                 Part::Positional { star } if *star && (part.quoted || !field_splitting) => {
                     // POSIX.1-2024 2.5.2: only join $* in a non-splitting context.
-                    let ifs = self.variable("IFS");
-                    let separator = ifs.as_deref().unwrap_or(DEFAULT_IFS);
-                    let first = separator
-                        .chars()
-                        .next()
-                        .map_or("", |ch| &separator[..ch.len_utf8()]);
-                    field.push(bytes(self.args.join(first.as_bytes())));
+                    let ifs = self.variable_os("IFS");
+                    let separator = ifs
+                        .as_deref()
+                        .map_or(DEFAULT_IFS.as_bytes(), OsStrExt::as_bytes);
+                    let width = if separator.is_empty() {
+                        0
+                    } else {
+                        self.character_locale().map_or(1, |locale| {
+                            locale
+                                .character_lengths(separator)
+                                .first()
+                                .copied()
+                                .unwrap_or(0)
+                        })
+                    };
+                    field.push(bytes(self.args.join(&separator[..width])));
                 }
                 Part::Positional { .. } => {
                     let Some((first, rest)) = self.args.split_first() else {

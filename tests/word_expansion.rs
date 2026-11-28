@@ -83,6 +83,20 @@ fn available_locale(candidates: &[&'static str]) -> Option<&'static str> {
     None
 }
 
+// POSIX.1-2024 2.5.2: quoted $* uses the first IFS character.
+#[test]
+fn quoted_star_uses_the_first_native_ifs_character() {
+    let Some(locale) = available_locale(&["en_US.ISO8859-1", "en_US.iso88591"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"IFS=$1; shift; show "$*"; joined=$*; show "$joined""#,
+        &[b"\xe9:", b"left\xff", b"right"],
+        locale,
+        b"argc=1\n<left\xff\xe9right>\nargc=1\n<left\xff\xe9right>\n",
+    );
+}
+
 // POSIX.1-2024 2.6.2: length is in characters, not UTF-8 units.
 #[test]
 fn parameter_length_uses_the_selected_character_locale() {
