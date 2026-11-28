@@ -83,6 +83,24 @@ fn available_locale(candidates: &[&'static str]) -> Option<&'static str> {
     None
 }
 
+// POSIX.1-2024 set: names follow the active collation sequence.
+#[test]
+fn set_listing_orders_names_by_lc_collate() {
+    let Some(locale) = available_locale(&["en_US.UTF-8", "en_US.utf8"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"LC_ALL=; LC_COLLATE=$1; unset LANG
+I8Z=z I8a=a I8B=b I8c=c
+set | /usr/bin/grep '^I8'
+LC_ALL=C; set | /usr/bin/grep '^I8'
+"#,
+        &[locale.as_bytes()],
+        "C",
+        b"I8a='a'\nI8B='b'\nI8c='c'\nI8Z='z'\nI8B='b'\nI8Z='z'\nI8a='a'\nI8c='c'\n",
+    );
+}
+
 // POSIX.1-2024 2.5.2: quoted $* uses the first IFS character.
 #[test]
 fn quoted_star_uses_the_first_native_ifs_character() {

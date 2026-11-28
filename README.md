@@ -83,7 +83,7 @@ Use `readonly name=value` to protect a shell variable from reassignment or `unse
 
 Use `export -p` to list exported shell variables as reusable `export` commands. The listing preserves non-UTF-8 values and distinguishes unset names from empty values.
 
-Bare `set` writes scalar assignments that can be replayed in a fresh `zledsh`. It preserves non-UTF-8 values and currently sorts variable names bytewise. Treat all three listings like their underlying variables: they can contain secrets.
+Bare `set` writes scalar assignments that can be replayed in a fresh `zledsh`. It preserves non-UTF-8 values and sorts variable names using `LC_COLLATE`. Treat all three listings like their underlying variables: they can contain secrets.
 
 Prefix a command with an assignment to override a variable for that command, for example `LC_ALL=C sort names.txt`. The value is temporary for ordinary commands and functions. A direct special builtin such as `:` or `export` keeps the assignment in the current shell.
 

@@ -2082,7 +2082,20 @@ impl<'a> Invocation<'a> {
                 .filter(|(name, _)| valid_name(name) && !self.unset.contains(name))
                 .collect();
             variables.extend(self.variables.clone());
-            for (name, value) in variables {
+            let mut entries: Vec<_> = variables
+                .into_iter()
+                .map(|(name, value)| {
+                    let key =
+                        CString::new(name.as_bytes()).expect("variable names do not contain NUL");
+                    (name, value, key)
+                })
+                .collect();
+            self.with_matching_locale(|| {
+                entries.sort_unstable_by(|(left, _, lkey), (right, _, rkey)| {
+                    crate::locale::Locale::collate(lkey, rkey).then_with(|| left.cmp(right))
+                });
+            });
+            for (name, value, _) in entries {
                 let quoted = quote_scalar(&value);
                 output
                     .write(&format!("{name}={quoted}\n"))
