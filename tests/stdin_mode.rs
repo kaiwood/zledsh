@@ -451,6 +451,37 @@ fn forced_interactive_command_string_loads_startup_without_prompts() {
     assert!(output.stderr.is_empty());
 }
 
+// POSIX.1-2024 §2.5.3 (HOME), §2.6.1 (tilde), and cd with no operand.
+#[test]
+fn startup_uses_launch_home_but_cd_tilde_and_prompt_use_live_home() {
+    let temp = tempfile::tempdir().unwrap();
+    let launch = temp.path().canonicalize().unwrap();
+    let live = launch.join("live home");
+    std::fs::create_dir(&live).unwrap();
+    std::fs::create_dir(launch.join(".kward")).unwrap();
+    std::fs::write(launch.join(".kward/zledshrc"), "HOME=$PWD/'live home'\n").unwrap();
+    std::fs::write(launch.join(".zledshrc"), "printf 'launch rc\\n'\n").unwrap();
+    std::fs::write(live.join(".zledshrc"), "printf 'wrong rc\\n'\n").unwrap();
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .current_dir(&launch)
+            .env("HOME", &launch)
+            .env("PROMPT", "%~> ")
+            .args(["-i", "-s"]),
+        b"printf '%s\\n' ~; cd\npwd; exit\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        format!("launch rc\n{0}\n{0}\n", live.display()).as_bytes()
+    );
+    assert_eq!(
+        output.stderr,
+        format!("{}> ~> ", launch.display()).as_bytes()
+    );
+}
+
 #[test]
 fn read_assigns_fields_and_preserves_the_unsplit_remainder() {
     let home = tempfile::tempdir().unwrap();

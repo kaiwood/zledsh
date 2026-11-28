@@ -146,7 +146,7 @@ For a single word or value, use a here-string: `cat <<< "$value"`. It supplies t
 
 Use `<<'EOF'` to keep the body literal, or `<<-EOF` to strip leading tabs, not spaces. Unquoted bodies support the shell's parameter and `$(…)` expansions. At the prompt, Ctrl+C cancels an unfinished here-document without running its command.
 
-Unquoted `~` uses `HOME`; `~login` looks up the account’s initial directory. In assignments, both forms work just after `=` or an unquoted `:`, as in `PATH=~/bin:~root/bin`. Unknown logins and quoted tildes stay literal. A backslash-newline continuation does not break a tilde prefix.
+Unquoted `~` and `cd` with no operand use the current `HOME`, not the login database, and accept native pathname bytes. Interactive startup uses the launch environment’s `HOME` to find rc files; the `%~` prompt abbreviation uses the current `HOME` as text. An explicit `~login` looks up that account’s initial directory. In assignments, both tilde forms work just after `=` or an unquoted `:`, as in `PATH=~/bin:~root/bin`. Unknown logins and quoted tildes stay literal. A backslash-newline continuation does not break a tilde prefix.
 
 Use `${#value}` to get a value’s character count. `${value:=default}` sets and substitutes the default if `value` is unset or empty; `${value:?message}` reports an error instead and exits a non-interactive shell. Without the colon, these operators test only for an unset parameter. Quote text inside an operator word when it should stay together, as in `${value:-"two words"}`.
 
