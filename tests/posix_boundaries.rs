@@ -1647,3 +1647,54 @@ wait "$second"; kill -l "$?"
         "TERM\nTERM\n",
     );
 }
+
+#[test]
+fn wait_retains_background_job_ids_and_consumes_both_handles() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+set +m
+(exit 11) &
+(exit 23) & second=$!
+wait %1; printf 'unsaved:%s\n' "$?"
+wait %2; printf 'number:%s\n' "$?"
+wait "$second"; printf 'consumed-pid:%s\n' "$?"
+(exit 31) & third=$!
+wait "$third"; printf 'pid:%s\n' "$?"
+wait %3; printf 'consumed-job:%s\n' "$?"
+(exit 41) & fourth=$!
+(exit 51) & fifth=$!
+wait; printf 'all:%s\n' "$?"
+wait "$fourth"; printf 'cleared-pid:%s\n' "$?"
+wait %5; printf 'cleared-job:%s\n' "$?"
+"#,
+        "unsaved:11\nnumber:23\nconsumed-pid:127\npid:31\nconsumed-job:127\nall:0\ncleared-pid:127\ncleared-job:127\n",
+    );
+}
+
+#[test]
+fn wait_named_jobs_are_local_to_the_owning_shell_environment() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+set +m
+alpha_task() { return 17; }
+beta_task() { return 29; }
+alpha_task shared & first=$!
+beta_task shared & second=$!
+(wait %alpha_task); printf 'subshell:%s\n' "$?"
+printf 'substitution:%s\n' "$(wait '%?beta'; printf '%s' "$?")"
+(wait %1; printf 'async:%s\n' "$?") & observer=$!
+wait "$observer" || exit 90
+if wait '%?shared' 2>/dev/null; then exit 91; fi
+wait %missing; printf 'missing:%s\n' "$?"
+command wait %alpha; printf 'prefix:%s\n' "$?"
+wait '%?beta'; printf 'substring:%s\n' "$?"
+wait "$first"; printf 'consumed-first:%s\n' "$?"
+wait "$second"; printf 'consumed-second:%s\n' "$?"
+"#,
+        "subshell:127\nsubstitution:127\nasync:127\nmissing:127\nprefix:17\nsubstring:29\nconsumed-first:127\nconsumed-second:127\n",
+    );
+}

@@ -719,12 +719,17 @@ mod tests {
         // Exercise the production eviction path without spawning CHILD_MAX processes.
         jobs.retained_statuses = 2;
         let mut pids = Vec::new();
-        for _ in 0..3 {
+        for argv in [
+            &["/bin/sleep", "30"][..],
+            &["/usr/bin/false"],
+            &["/usr/bin/false"],
+            &["/usr/bin/false"],
+        ] {
             let stage = Stage {
-                exec: Exec::new(&["/usr/bin/false"], std::ffi::OsStr::new(""), []).unwrap(),
+                exec: Exec::new(argv, std::ffi::OsStr::new(""), []).unwrap(),
                 streams: std::array::from_fn(|_| FdAction::Keep),
                 worker_state: None,
-                label: "false".into(),
+                label: argv[0].into(),
                 missing: Vec::new(),
                 failed: Vec::new(),
             };
@@ -734,13 +739,27 @@ mod tests {
                 0
             );
             pids.push(jobs.last_background.unwrap().to_string());
-            jobs.jobs.last_mut().unwrap().pipeline.wait().unwrap();
+            if pids.len() > 1 {
+                jobs.jobs.last_mut().unwrap().pipeline.wait().unwrap();
+            }
         }
-        assert_eq!(jobs.wait_background(&pids[..1], false).unwrap(), 127);
-        assert_eq!(jobs.last_background.unwrap().to_string(), pids[2]);
-        assert_eq!(jobs.wait_background(&pids[1..2], false).unwrap(), 1);
-        assert_eq!(jobs.wait_background(&pids[2..], false).unwrap(), 1);
-        assert_eq!(jobs.wait_background(&pids[2..], false).unwrap(), 127);
-        assert_eq!(jobs.last_background.unwrap().to_string(), pids[2]);
+        assert_eq!(jobs.wait_background(&pids[1..2], false).unwrap(), 127);
+        assert_eq!(jobs.last_background.unwrap().to_string(), pids[3]);
+        assert_eq!(jobs.wait_background(&pids[2..3], false).unwrap(), 1);
+        assert_eq!(jobs.wait_background(&pids[3..], false).unwrap(), 1);
+        assert_eq!(jobs.wait_background(&pids[3..], false).unwrap(), 127);
+        // The cap is on saved statuses, not live jobs. The oldest child is
+        // still known, even after a newer completed child was evicted.
+        let live = jobs.signal_target("%1").unwrap();
+        assert_eq!(live.to_string(), pids[0]);
+        for selector in ["%+", "%%"] {
+            assert_eq!(jobs.signal_target(selector).unwrap(), live);
+        }
+        assert_eq!(unsafe { libc::kill(live, libc::SIGTERM) }, 0);
+        assert_eq!(
+            jobs.wait_background(&pids[..1], false).unwrap(),
+            128 + libc::SIGTERM as u8
+        );
+        assert_eq!(jobs.last_background.unwrap().to_string(), pids[3]);
     }
 }

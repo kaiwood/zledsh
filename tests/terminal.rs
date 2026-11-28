@@ -220,7 +220,7 @@ fn monitored_pipeline_uses_its_last_stage_as_the_job_leader() {
     tty.expect("pgid> ");
     // Disabling job control does not change the kind of an existing job.
     // Both sleepers must be signaled for the pipeline to finish.
-    tty.send("set +m; kill -s TERM %1; wait \"$last\"; kill -l \"$?\"\n");
+    tty.send("set +m; kill -s TERM %1; wait %1; kill -l \"$?\"\n");
     tty.expect("\r\nTERM\r\n");
     tty.expect("pgid> ");
     tty.finish();
