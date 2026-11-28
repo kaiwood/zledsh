@@ -1152,40 +1152,28 @@ impl<'a> Invocation<'a> {
                 break;
             }
             bypass_functions = true;
-            let mut rest = rest;
-            if let [flag, remaining @ ..] = rest {
-                if flag == "-p" {
-                    standard_path = true;
-                    rest = remaining;
-                }
-            }
-            match rest {
-                [flag, names @ ..] if flag == "-v" || flag == "-V" => {
-                    self.status = match text_operands(names) {
-                        Ok(names) => self.describe_commands(
-                            &names,
-                            flag == "-V",
-                            standard_path,
-                            &descriptors,
-                        ),
-                        Err(error) => {
-                            report(&descriptors[2], &error);
-                            2
-                        }
-                    };
-                    return;
-                }
-                [flag, ..] if flag.as_encoded_bytes().starts_with(b"-") && flag != "--" => {
-                    report(
-                        &descriptors[2],
-                        "command: expected -p, -v, -V, or a command name",
-                    );
+            let (options, operands) = match command_options(rest) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    report(&descriptors[2], &format!("command: {error}"));
                     self.status = 2;
                     return;
                 }
-                [flag, rest @ ..] if flag == "--" => argv = rest,
-                _ => argv = rest,
+            };
+            standard_path |= options.standard_path;
+            if let Some(verbose) = options.query {
+                self.status = match text_operands(operands) {
+                    Ok(names) => {
+                        self.describe_commands(&names, verbose, standard_path, &descriptors)
+                    }
+                    Err(error) => {
+                        report(&descriptors[2], &error);
+                        2
+                    }
+                };
+                return;
             }
+            argv = operands;
         }
         let Some((name, args)) = argv.split_first() else {
             self.status = substitution_status.unwrap_or(0);
@@ -3768,18 +3756,45 @@ fn text_operands(args: &[OsString]) -> Result<Vec<String>, String> {
         .collect()
 }
 
+#[derive(Default)]
+struct CommandOptions {
+    standard_path: bool,
+    query: Option<bool>,
+}
+
+fn command_options<T: AsRef<OsStr>>(
+    mut args: &[T],
+) -> Result<(CommandOptions, &[T]), &'static str> {
+    let mut options = CommandOptions::default();
+    while let [arg, rest @ ..] = args {
+        let bytes = arg.as_ref().as_encoded_bytes();
+        match bytes {
+            b"--" => return Ok((options, rest)),
+            [b'-', letters @ ..] if !letters.is_empty() => {
+                for letter in letters {
+                    match letter {
+                        b'p' => options.standard_path = true,
+                        b'v' | b'V' => options.query = Some(*letter == b'V'),
+                        _ => return Err("expected -p, -v, or -V"),
+                    }
+                }
+                args = rest;
+            }
+            _ => break,
+        }
+    }
+    Ok((options, args))
+}
+
 fn direct_name<T: AsRef<OsStr>>(mut argv: &[T]) -> Option<&str> {
     while let [name, rest @ ..] = argv {
         let name = name.as_ref().to_str()?;
         if name != "command" {
             return Some(name);
         }
-        match rest {
-            [flag, rest @ ..] if flag.as_ref() == "--" => argv = rest,
-            [flag, ..] if flag.as_ref().as_encoded_bytes().starts_with(b"-") => {
-                return Some("command");
-            }
-            _ => argv = rest,
+        match command_options(rest) {
+            Ok((options, operands)) if options.query.is_none() => argv = operands,
+            _ => return Some("command"),
         }
     }
     None

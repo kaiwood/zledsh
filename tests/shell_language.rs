@@ -957,7 +957,8 @@ fn command_p_uses_the_default_lookup_path_without_changing_path() {
     let home = tempfile::tempdir().unwrap();
     let source = r#"PATH=/no-such-zledsh-search-path
 command -p env
-command -p -v env
+command -pv env
+command -v -p env
 printf '%s\n' "$PATH"
 "#;
     let output = shell(home.path()).args(["-c", source]).output().unwrap();
@@ -970,7 +971,9 @@ printf '%s\n' "$PATH"
     );
     assert!(
         text.lines()
-            .any(|line| line == "/usr/bin/env" || line == "/bin/env")
+            .filter(|line| *line == "/usr/bin/env" || *line == "/bin/env")
+            .count()
+            == 2
     );
     assert!(text.ends_with("/no-such-zledsh-search-path\n"));
 }
