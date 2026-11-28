@@ -279,15 +279,17 @@ fn native_locale_accepts_canonical_terminal_input() {
 
 #[test]
 fn notify_reports_completion_while_interactive_input_is_idle() {
-    let mut tty = Terminal::start("notify> ", &[], |_| {});
-    tty.expect("notify> ");
-    tty.send("set -b; /bin/sleep 0.3 & pid=$!\n");
-    tty.expect("[1] ");
-    tty.expect("notify> ");
-    // No subsequent input is sent until the editor has reported completion.
-    tty.expect("[1] Done ");
-    tty.send("wait \"$pid\"; printf 'wait:%s\\n' \"$?\"\n");
-    tty.expect("\r\nwait:0\r\n");
-    tty.expect("notify> ");
-    tty.finish();
+    for term in ["xterm", "dumb"] {
+        let mut tty = Terminal::start("notify> ", &[("TERM", term)], |_| {});
+        tty.expect("notify> ");
+        tty.send("set -b; /bin/sleep 0.3 & pid=$!\n");
+        tty.expect("[1] ");
+        tty.expect("notify> ");
+        // No subsequent input is sent until the shell has reported completion.
+        tty.expect("[1] Done ");
+        tty.send("wait \"$pid\"; printf 'wait:%s\\n' \"$?\"\n");
+        tty.expect("\r\nwait:0\r\n");
+        tty.expect("notify> ");
+        tty.finish();
+    }
 }

@@ -169,6 +169,15 @@ fn run_shell(
             }
         } else {
             write_prompt(&mut io::stderr().lock(), &prompt)?;
+            if terminal
+                && invocation.options.notify
+                && invocation.options.monitor.unwrap_or(false)
+                && invocation.reads_inherited_stdin()
+                && editor::wait_for_input(invocation)?
+            {
+                invocation.dispatch_idle_traps(input);
+                continue;
+            }
             let count = match invocation.read_stdin_line(input, &mut source) {
                 Ok(count) => count,
                 Err(error) => {

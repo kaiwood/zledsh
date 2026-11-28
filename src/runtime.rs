@@ -898,6 +898,11 @@ impl<'a> Invocation<'a> {
         128
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn reads_inherited_stdin(&self) -> bool {
+        matches!(self.persistent_fds[0], Descriptor::Inherited(0))
+    }
+
     pub fn read_stdin_line(&self, input: &mut dyn BufRead, text: &mut String) -> io::Result<usize> {
         if matches!(self.persistent_fds[0], Descriptor::Inherited(0)) {
             return self.source_encoding.read_line(input, text);

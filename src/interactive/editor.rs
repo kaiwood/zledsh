@@ -908,7 +908,7 @@ fn visible_text(bytes: &[u8], keep_newlines: bool) -> String {
 // A bounded poll while a trap or job is active avoids the race between
 // checking the pending flags and blocking on the terminal. No signal handler
 // runs shell code, and the idle path without traps or jobs still blocks.
-fn wait_for_input(shell: &mut Invocation<'_>) -> io::Result<bool> {
+pub(super) fn wait_for_input(shell: &mut Invocation<'_>) -> io::Result<bool> {
     loop {
         if crate::traps::pending().is_some() {
             return Ok(true);
