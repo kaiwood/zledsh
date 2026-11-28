@@ -21,6 +21,45 @@ fn run_with_pipe(command: &mut Command, input: &[u8]) -> Output {
 }
 
 #[test]
+fn invocation_modes_respect_operand_and_stdin_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("script"),
+        b"printf '<%s:%s>' \"$0\" \"$1\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("comments"), b"\n# comment\n  # another\n").unwrap();
+    let shell = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+        command
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path());
+        command
+    };
+    for args in [&["-c", ""][..], &["comments"]] {
+        let output = run_with_pipe(shell().args(args), b"printf unexpected\n");
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+    let output = run_with_pipe(shell().args(["-", "script", "argument"]), b"\n");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"<script:argument>");
+    assert!(output.stderr.is_empty());
+    let output = run_with_pipe(
+        shell().args(["-c", "printf '%s:%s' \"$0\" \"$#\""]),
+        b"printf unexpected\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        format!("{}:0", env!("CARGO_BIN_EXE_zledsh")).as_bytes()
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn parser_and_read_take_turns_consuming_the_same_pipe() {
     let output = from_pipe(
         &[],

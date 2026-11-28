@@ -1576,6 +1576,24 @@ fn exit_trap_runs_on_stdin_eof_and_named_script_errors() {
 }
 
 #[test]
+fn wait_without_operands_reaps_known_children_and_unknown_pid_is_127() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"(printf complete >done; exit 7) &
+pid=$!
+wait
+printf '%s:%s\n' "$?" "$(/bin/cat done)"
+wait "$pid"
+printf '%s\n' "$?"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "0:complete\n127\n",
+        "",
+    );
+}
+
+#[test]
 fn wait_collects_each_operand_and_returns_the_last_status() {
     let home = tempfile::tempdir().unwrap();
     let output = shell(home.path())
