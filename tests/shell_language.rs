@@ -146,6 +146,24 @@ printf '<%s> <%s>\n' "${RBENV_ROOT-fallback}" "${RBENV_ROOT:-fallback}"
 
 // zledsh extension: alias replacement uses the state at the start of the input unit.
 #[test]
+fn unalias_processes_every_operand_even_after_a_missing_name() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"alias first='printf unexpected' second='printf unexpected'
+unalias -- first missing second || printf '%s\n' partial
+alias
+alias a=one b=two
+unalias -a
+alias
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "partial\n",
+        "zledsh: unalias: missing: alias not found\n",
+    );
+}
+
+#[test]
 fn simple_aliases_use_the_next_input_unit() {
     let home = tempfile::tempdir().unwrap();
     let source = r#"alias say='printf old'

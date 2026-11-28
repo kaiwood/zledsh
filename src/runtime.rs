@@ -1877,19 +1877,28 @@ impl<'a> Invocation<'a> {
         args: &[String],
         output: &Descriptor,
     ) -> Result<(), String> {
+        if builtin == "unalias" && args == ["-a"] {
+            self.aliases.clear();
+            return Ok(());
+        }
+        let args = match args {
+            [flag, operands @ ..] if flag == "--" => operands,
+            _ => args,
+        };
         if builtin == "unalias" {
-            if args == ["-a"] {
-                self.aliases.clear();
-            } else if args.is_empty() {
+            if args.is_empty() {
                 return Err("expected an alias name".into());
-            } else {
-                for name in args {
-                    self.aliases
-                        .remove(name)
-                        .ok_or_else(|| format!("{name}: alias not found"))?;
+            }
+            let mut missing = None;
+            for name in args {
+                if self.aliases.remove(name).is_none() && missing.is_none() {
+                    missing = Some(name);
                 }
             }
-            return Ok(());
+            return match missing {
+                Some(name) => Err(format!("{name}: alias not found")),
+                None => Ok(()),
+            };
         }
         let print = |name: &str, value: &str| {
             output
