@@ -1128,3 +1128,38 @@ printf '<%s>\n' "$(trap -p EXIT)" "$( :; trap -p EXIT )" "$(trap - EXIT; trap -p
         "<trap -- 'printf parent-exit' EXIT>\n<trap -- 'printf parent-exit' EXIT>\n<trap -- '-' EXIT>\nparent-exit",
     );
 }
+
+// POSIX.1-2024 §2.10.2 rules 4–6 distinguish words and names from
+// the reserved tokens that delimit for and case productions.
+#[test]
+fn for_and_case_classify_reserved_tokens_by_grammar_position() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+for in in do done in esac if; do printf '<%s>' "$in"; done
+case in in in) printf case;; esac
+case esac in (esac) printf paren;; esac
+case esac in other|esac) printf alternative;; esac
+case esac in "esac") printf quoted;; esac
+"#,
+        "<do><done><in><esac><if>caseparenalternativequoted",
+    );
+    for source in [
+        "for 'name' in item; do printf wrong; done",
+        "for name 'in' item; do printf wrong; done",
+        "for name 'do' printf wrong; done",
+        "for name in item; do printf wrong; 'done'",
+        "case item 'in' item) printf wrong;; esac",
+        "case esac in esac) printf wrong;; esac",
+        "case item in item) printf wrong;; 'esac'",
+    ] {
+        let output = shell(home.path()).args(["-c", source]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{source}: {output:?}");
+        assert!(output.stdout.is_empty(), "{source}: {output:?}");
+        assert!(
+            output.stderr.starts_with(b"zledsh:"),
+            "{source}: {output:?}"
+        );
+    }
+}
