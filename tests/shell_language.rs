@@ -1560,6 +1560,22 @@ f; printf 'explicit:%s\n' "$?"
 }
 
 #[test]
+fn function_called_from_a_trap_uses_its_own_status_on_return() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"inner() { false; return; }
+trap 'inner; printf "inner:%s\n" "$?"' USR1
+kill -s USR1 "$$"
+printf 'outer:%s\n' "$?"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "inner:1\nouter:0\n",
+        "",
+    );
+}
+
+#[test]
 fn exit_without_operands_in_an_exit_trap_uses_the_pretrap_status() {
     let home = tempfile::tempdir().unwrap();
     assert_output(

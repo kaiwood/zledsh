@@ -186,8 +186,14 @@ pub(crate) struct Invocation<'a> {
     pub exited: bool,
     pub options: ShellOptions,
     traps: crate::traps::Traps,
-    status_before_trap: Option<u8>,
+    trap_entry: Option<TrapEntry>,
     ignore_errexit: bool,
+}
+
+struct TrapEntry {
+    status: u8,
+    functions: usize,
+    sources: u8,
 }
 
 struct SavedVariable {
@@ -305,7 +311,7 @@ impl<'a> Invocation<'a> {
             exited: false,
             options: ShellOptions::default(),
             traps: crate::traps::Traps::default(),
-            status_before_trap: None,
+            trap_entry: None,
             ignore_errexit: false,
         }
     }
@@ -637,13 +643,13 @@ impl<'a> Invocation<'a> {
     }
 
     fn dispatch_traps(&mut self, input: &mut dyn BufRead, descriptors: &Descriptors) {
-        if self.status_before_trap.is_some() || self.exited || self.agent_command() {
+        if self.trap_entry.is_some() || self.exited || self.agent_command() {
             return;
         }
         for signal in crate::traps::take_pending() {
             if let Some(action) = self.traps.get(signal).map(str::to_owned) {
                 self.run_trap_action(&action, input, descriptors);
-                if self.exited {
+                if self.exited || self.returned {
                     break;
                 }
             }
@@ -657,11 +663,15 @@ impl<'a> Invocation<'a> {
         descriptors: &Descriptors,
     ) {
         let status = self.status;
-        self.status_before_trap = Some(status);
+        self.trap_entry = Some(TrapEntry {
+            status,
+            functions: self.locals.len(),
+            sources: self.sourced_depth,
+        });
         if let Err(error) = self.run_source_with_descriptors(action, input, descriptors) {
             report(&descriptors[2], &format!("trap: {error}"));
         }
-        self.status_before_trap = None;
+        self.trap_entry = None;
         if !self.exited && !self.returned {
             self.status = status;
         }
@@ -1316,7 +1326,15 @@ impl<'a> Invocation<'a> {
             }
             "return" => {
                 let code = match args {
-                    [] => Some(self.status_before_trap.unwrap_or(self.status)),
+                    [] => Some(
+                        self.trap_entry
+                            .as_ref()
+                            .filter(|entry| {
+                                entry.functions == self.locals.len()
+                                    && entry.sources == self.sourced_depth
+                            })
+                            .map_or(self.status, |entry| entry.status),
+                    ),
                     [arg] => arg.parse::<i64>().ok().map(|n| n as u8),
                     _ => None,
                 };
@@ -1395,7 +1413,10 @@ impl<'a> Invocation<'a> {
             }
             "exit" => {
                 let code = match args {
-                    [] => Ok(self.status_before_trap.unwrap_or(self.status)),
+                    [] => Ok(self
+                        .trap_entry
+                        .as_ref()
+                        .map_or(self.status, |entry| entry.status)),
                     [arg] => arg
                         .parse::<i64>()
                         .map(|value| value as u8)
