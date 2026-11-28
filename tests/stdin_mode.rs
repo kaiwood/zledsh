@@ -366,6 +366,28 @@ read a b c; printf '%s:<%s>:<%s>:<%s>\n' "$?" "$a" "$b" "$c"
 }
 
 #[test]
+fn read_keeps_prior_assignments_when_a_later_name_is_readonly() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"readonly fixed=old
+read -r first fixed
+printf '%s:<%s>:<%s>\n' "$?" "$first" "$fixed"
+read -r next
+printf '<%s>\n' "$next"
+"#;
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .args(["-c", source]),
+        b"assigned blocked\nremaining\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"2:<assigned>:<old>\n<remaining>\n");
+    assert_eq!(output.stderr, b"zledsh: read: fixed: read-only variable\n");
+}
+
+#[test]
 fn read_d_accepts_a_native_byte_and_leaves_the_remaining_input() {
     let dir = tempfile::tempdir().unwrap();
     let output = run_with_pipe(
