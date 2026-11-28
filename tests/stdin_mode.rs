@@ -238,6 +238,23 @@ fn missing_named_script_fails_without_reading_stdin_as_commands() {
 }
 
 // POSIX sh: OPTIONS (-i) and Shell Language 2.8.1 (interactive syntax errors).
+// POSIX.1-2024 sh EXIT STATUS: a command-stream read failure is 128.
+#[test]
+fn unrecoverable_command_stream_read_error_returns_128() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("unreadable-script")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .arg("unreadable-script")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(128), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unreadable-script"));
+}
+
 #[test]
 fn forced_interactive_pipe_loads_startup_and_recovers_without_terminal_editing() {
     let dir = tempfile::tempdir().unwrap();

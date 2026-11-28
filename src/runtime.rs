@@ -753,6 +753,10 @@ impl<'a> Invocation<'a> {
         let _ = crate::diagnostics::write(self.diagnostic_marker.as_deref(), || stderr.write(text));
     }
 
+    pub fn report_input_error(&self, message: &str) {
+        report(&self.persistent_fds[2], message);
+    }
+
     pub fn read_stdin_line(&self, input: &mut dyn BufRead, text: &mut String) -> io::Result<usize> {
         if matches!(self.persistent_fds[0], Descriptor::Inherited(0)) {
             return input.read_line(text);

@@ -297,7 +297,7 @@ fn run_command(
             let result = run_input(
                 &mut invocation,
                 &mut input,
-                Some(BufReader::new(script)),
+                Some((path, BufReader::new(script))),
                 options.interactive,
             )
             .map_err(|error| format!("{path}: {error}"));
@@ -326,17 +326,27 @@ fn positional_args(args: impl Iterator<Item = OsString>) -> Vec<Vec<u8>> {
 fn run_input(
     invocation: &mut runtime::Invocation<'_>,
     input: &mut impl BufRead,
-    mut script: Option<BufReader<File>>,
+    mut script: Option<(&str, BufReader<File>)>,
     interactive: bool,
 ) -> Result<u8, String> {
     let mut source = String::new();
     while !invocation.exited {
         let start = source.len();
-        let count = match &mut script {
-            Some(script) => script.read_line(&mut source),
+        let read = match &mut script {
+            Some((_, script)) => script.read_line(&mut source),
             None => invocation.read_stdin_line(input, &mut source),
-        }
-        .map_err(|error| error.to_string())?;
+        };
+        let count = match read {
+            Ok(count) => count,
+            Err(error) => {
+                let mut label = String::new();
+                if let Some((path, _)) = &script {
+                    label = format!("{path}: ");
+                }
+                invocation.report_input_error(&format!("{label}{error}"));
+                return Ok(128);
+            }
+        };
         invocation.verbose_input(&source[start..]);
         if count == 0 && source.is_empty() {
             break;
