@@ -339,6 +339,36 @@ unset value; show "${value#*}" ${value%*}
     );
 }
 
+// POSIX.1-2024 2.2: quoting preserves data without changing nested syntax.
+#[test]
+fn quote_contexts_keep_literal_characters_and_nested_expansions() {
+    assert_expansion(
+        r#"unset missing
+value='a*tail'
+show ' |&;<>()$`\"'
+show a\ b \# \* \; \$ \\ \"
+show "literal; * # \q \$ \` \\ \""
+show a\
+b "a\
+b" 'a\
+b'
+show "$(printf '%s' ')')" "${missing:-${missing:-a\}b}}"
+show "${value#*}" "${value##*}" "${value%*}" "${value%%*}" "${value#a\*}"
+"#,
+        &[],
+        "argc=1\n< |&;<>()$`\\\">\nargc=7\n<a b>\n<#>\n<*>\n<;>\n<$>\n<\\>\n<\">\nargc=1\n<literal; * # \\q $ ` \\ \">\nargc=3\n<ab>\n<ab>\n<a\\\nb>\nargc=2\n<)>\n<a}b>\nargc=5\n<a*tail>\n<>\n<a*tail>\n<>\n<tail>\n",
+    );
+}
+
+#[test]
+fn dollar_single_quotes_decode_named_control_escapes() {
+    assert_expansion(
+        r#"show $'\a\b\e\f\n\r\t\v\cA\c\\' $'\047\"\\'"#,
+        &[],
+        "argc=2\n<\x07\x08\x1b\x0c\n\r\t\x0b\x01\x1c>\n<'\"\\>\n",
+    );
+}
+
 // POSIX.1-2024 2.2.4: escaped bytes are protected from splitting and globbing.
 #[test]
 fn dollar_single_quotes_preserve_escaped_text_as_one_argument() {
