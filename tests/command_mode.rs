@@ -241,7 +241,7 @@ printf '%s:%s:%s\n' "$0" "$#" "${1-unset}"
 fn option_parameter_reflects_interactive_invocation_and_is_inherited() {
     let home = tempfile::tempdir().unwrap();
     let script = r#"printf '<%s:%s>\n' "$-" "${-}"; (printf '<%s>\n' "$-"); true | eval 'printf "<%s>\n" "$-"'"#;
-    for (flag, expected) in [("-c", "<:>\n<>\n<>\n"), ("-ic", "<i:i>\n<i>\n<i>\n")] {
+    for (flag, expected) in [("-c", "<:>\n<>\n<>\n"), ("-ic", "<im:im>\n<im>\n<im>\n")] {
         let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
             .current_dir(home.path())
             .env_clear()
