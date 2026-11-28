@@ -266,6 +266,7 @@ fn run_command(
         }
         Some("-c") => {
             let source = option.to_str().ok_or("-c command must be UTF-8")?;
+            process::enable_blocking_stdin().map_err(|error| error.to_string())?;
             let name = args.next().unwrap_or(name);
             let display_name = name.to_string_lossy();
             let args = positional_args(args);
@@ -292,6 +293,7 @@ fn run_command(
                 }
                 Err(error) => return Err(format!("{path}: {error}")),
             };
+            process::enable_blocking_stdin().map_err(|error| error.to_string())?;
             let mut invocation = runtime::Invocation::new(&path, &args).with_arg0(option);
             invocation.options = options;
             load_forced_startup(options.interactive, &mut invocation, &mut input);

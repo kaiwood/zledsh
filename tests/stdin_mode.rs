@@ -1,5 +1,5 @@
 use std::io::{Seek, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
 use std::process::{Command, Output, Stdio};
 
@@ -183,6 +183,65 @@ fn stdin_mode_clears_nonblocking_on_an_empty_fifo() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, b"ready\n");
     assert!(output.stderr.is_empty());
+}
+
+// POSIX.1-2024 sh: STDIN requires the change to persist on the shared
+// open file description, regardless of where the shell reads its commands.
+#[test]
+fn terminal_stdin_stays_blocking_after_each_invocation_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "printf 'ready\\n'; exit\n";
+    std::fs::write(dir.path().join("script"), source).unwrap();
+    for args in [&["-s"][..], &["-c", source], &["./script"]] {
+        let (mut master, mut slave) = (-1, -1);
+        // SAFETY: openpty initializes two owned descriptors on success.
+        assert_eq!(
+            unsafe {
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            },
+            0
+        );
+        let mut master = unsafe { std::fs::File::from_raw_fd(master) };
+        let slave = unsafe { std::fs::File::from_raw_fd(slave) };
+        for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
+            assert_eq!(
+                unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) },
+                0
+            );
+        }
+        let fd = slave.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        assert!(flags >= 0);
+        assert_eq!(
+            unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) },
+            0
+        );
+        if args == ["-s"] {
+            master.write_all(source.as_bytes()).unwrap();
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .args(args)
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .stdin(slave.try_clone().unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        assert_eq!(output.stdout, b"ready\n", "{args:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        assert_eq!(
+            unsafe { libc::fcntl(fd, libc::F_GETFL) },
+            flags & !libc::O_NONBLOCK,
+            "{args:?}"
+        );
+    }
 }
 
 // POSIX.1-2024 sh: OPERANDS (command_file, argument) and STDIN.
