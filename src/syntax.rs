@@ -424,17 +424,21 @@ pub(crate) fn parse_with_aliases(
     Ok(script)
 }
 
-fn skip_space(input: &mut Source<'_>) -> ParseResult<()> {
+fn skip_blanks(input: &mut Source<'_>) -> ParseResult<()> {
     loop {
         skip_continuations(input)?;
-        match input.peek() {
-            Some(' ' | '\t') => {
-                input.next();
-            }
-            Some('#') => while input.next_if(|&ch| ch != '\n').is_some() {},
-            _ => return Ok(()),
+        if input.next_if(|ch| matches!(ch, ' ' | '\t')).is_none() {
+            return Ok(());
         }
     }
+}
+
+fn skip_space(input: &mut Source<'_>) -> ParseResult<()> {
+    skip_blanks(input)?;
+    if input.peek() == Some(&'#') {
+        while input.next_if(|&ch| ch != '\n').is_some() {}
+    }
+    Ok(())
 }
 
 fn boundary(ch: char) -> bool {
@@ -1147,7 +1151,7 @@ fn redirect(input: &mut Source<'_>) -> ParseResult<Option<Redirect>> {
         if ahead.next_if_eq(&'<').is_some() {
             skip_continuations(&mut ahead)?;
             if ahead.next_if_eq(&'<').is_some() {
-                while ahead.next_if(|ch| matches!(ch, ' ' | '\t')).is_some() {}
+                skip_blanks(&mut ahead)?;
                 if matches!(ahead.peek(), None | Some('#')) {
                     return Err("missing here-string word".into());
                 }
@@ -1156,7 +1160,7 @@ fn redirect(input: &mut Source<'_>) -> ParseResult<Option<Redirect>> {
                 return Ok(Some(Redirect::HereString { fd, word }));
             }
             let strip_tabs = ahead.next_if_eq(&'-').is_some();
-            skip_space(&mut ahead)?;
+            skip_blanks(&mut ahead)?;
             let (delimiter, expand) = here_delimiter(&mut ahead)?;
             let document = HereDocument {
                 text: Rc::default(),
@@ -1183,7 +1187,7 @@ fn redirect(input: &mut Source<'_>) -> ParseResult<Option<Redirect>> {
             _ => RedirectKind::Write,
         }
     };
-    while ahead.next_if(|ch| matches!(ch, ' ' | '\t')).is_some() {}
+    skip_blanks(&mut ahead)?;
     if matches!(ahead.peek(), None | Some('#')) {
         return Err("missing redirection target".into());
     }

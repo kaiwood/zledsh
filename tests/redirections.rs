@@ -54,6 +54,28 @@ fn continued_redirection_operators_keep_their_meaning() {
     );
 }
 
+#[test]
+fn continued_redirect_operands_allow_indentation() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"printf '%s\n' stored > \
+  record
+/bin/cat < \
+  record
+/bin/cat <<< \
+  inline
+"#;
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .args(["-c", source])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"stored\ninline\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
 // Sections 2.7 and 2.9.2: no field splitting on the operand; redirects override pipes.
 #[test]
 fn pipeline_input_can_be_overridden_by_an_explicit_redirect() {

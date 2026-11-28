@@ -130,7 +130,7 @@ Use `${#value}` to get a value’s character count. `${value:=default}` sets and
 
 `${value#pattern}` removes the shortest matching prefix and `${value%pattern}` removes the shortest matching suffix. Use `##` or `%%` for the longest match. With no match, the value is unchanged. Quote the pattern itself to make its metacharacters literal, as in `${value#"*"}`.
 
-An unquoted backslash followed by a newline joins physical lines. Reserved words, alias names, assignments, and redirect descriptor prefixes can span those lines; a continuation does not quote the joined text. For example, `&&`, `||`, case terminators, and redirection operators such as `>>` can continue between their characters without adding a space. Function and `for` variable names and parameter expansions, such as `${name:-word}`, can also span a continuation.
+An unquoted backslash followed by a newline joins physical lines. Reserved words, alias names, assignments, and redirect descriptor prefixes can span those lines; a continuation does not quote the joined text. For example, `&&`, `||`, case terminators, and redirection operators such as `>>` can continue between their characters without adding a space. Function and `for` variable names and parameter expansions, such as `${name:-word}`, can also span a continuation. A redirect target on the next physical line may be indented.
 
 Use `$'…'` for quoted text with escapes, such as `$'first\nsecond'`. The result stays one argument. Escapes in words can produce non-UTF-8 bytes; a NUL escape ends the quoted value. Here-document delimiters can span a continuation and still require UTF-8.
 
