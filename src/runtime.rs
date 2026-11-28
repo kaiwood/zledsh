@@ -1182,9 +1182,13 @@ impl<'a> Invocation<'a> {
             standard_path |= options.standard_path;
             if let Some(verbose) = options.query {
                 self.status = match text_operands(operands) {
-                    Ok(names) => {
-                        self.describe_commands(&names, verbose, standard_path, &descriptors)
-                    }
+                    Ok(names) => self.describe_commands(
+                        "command",
+                        &names,
+                        verbose,
+                        standard_path,
+                        &descriptors,
+                    ),
                     Err(error) => {
                         report(&descriptors[2], &error);
                         2
@@ -1491,6 +1495,18 @@ impl<'a> Invocation<'a> {
                         1
                     }
                 };
+            }
+            "type" => {
+                let names = match args {
+                    [flag, rest @ ..] if flag == "--" => rest,
+                    _ => args,
+                };
+                if names.is_empty() {
+                    report(&descriptors[2], "type: expected a command name");
+                    self.status = 1;
+                } else {
+                    self.status = self.describe_commands("type", names, true, false, &descriptors);
+                }
             }
             "hash" => {
                 self.status = match self.hash_commands(args, &descriptors[1]) {
@@ -2229,6 +2245,7 @@ impl<'a> Invocation<'a> {
 
     fn describe_commands(
         &self,
+        utility: &str,
         names: &[String],
         verbose: bool,
         standard_path: bool,
@@ -2288,11 +2305,14 @@ impl<'a> Invocation<'a> {
                     path.to_string_lossy().into_owned()
                 }
             } else {
+                if utility == "type" {
+                    report(&descriptors[2], &format!("type: {name}: not found"));
+                }
                 status = 1;
                 continue;
             };
             if let Err(error) = descriptors[1].write(&format!("{description}\n")) {
-                report(&descriptors[2], &format!("command: {error}"));
+                report(&descriptors[2], &format!("{utility}: {error}"));
                 return 1;
             }
         }
@@ -3901,6 +3921,7 @@ pub(crate) const BUILTINS: &[&str] = &[
     "complete",
     "compgen",
     "hash",
+    "type",
     "ulimit",
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     "fc",

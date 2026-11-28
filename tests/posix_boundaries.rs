@@ -856,3 +856,17 @@ hash"#,
         ),
     );
 }
+
+#[test]
+fn type_describes_names_and_reports_misses_without_skipping_later_operands() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args(["-c", "alias demo='printf no'; f() { :; }\ntype -- demo if f : printf missing_type_test /bin/cat"])
+        .output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.stdout, b"demo is an alias for 'printf no'\nif is a reserved word\nf is a shell function\n: is a special builtin\nprintf is a shell builtin\n/bin/cat is /bin/cat\n");
+    assert_eq!(
+        output.stderr,
+        b"zledsh: type: missing_type_test: not found\n"
+    );
+}
