@@ -458,7 +458,7 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
         if input.peek().is_none() {
             break;
         }
-        if at_operator_stop(input, stops) {
+        if at_operator_stop(input, stops)? {
             break;
         }
         let name = head(input);
@@ -467,7 +467,7 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
         }
         let mut statement = and_or(input, depth)?;
         skip_space(input);
-        if at_operator_stop(input, stops) {
+        if at_operator_stop(input, stops)? {
             script.push(statement);
             break;
         }
@@ -489,10 +489,30 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
     Ok(script)
 }
 
-fn at_operator_stop(input: &mut Source<'_>, stops: &[&str]) -> bool {
-    (stops.contains(&")") && input.peek() == Some(&')'))
-        || (stops.contains(&";;") && input.clone().take(2).eq([';', ';']))
-        || (stops.contains(&";&") && input.clone().take(2).eq([';', '&']))
+fn at_operator_stop(input: &mut Source<'_>, stops: &[&str]) -> ParseResult<bool> {
+    if stops.contains(&")") && input.peek() == Some(&')') {
+        return Ok(true);
+    }
+    if !stops.contains(&";;") && !stops.contains(&";&") {
+        return Ok(false);
+    }
+    let mut ahead = input.clone();
+    Ok(case_terminator(&mut ahead)?.is_some_and(|token| stops.contains(&token)))
+}
+
+fn case_terminator(input: &mut Source<'_>) -> ParseResult<Option<&'static str>> {
+    let mut ahead = input.clone();
+    if ahead.next_if_eq(&';').is_none() {
+        return Ok(None);
+    }
+    join_operator_tail(&mut ahead)?;
+    let terminator = match ahead.next() {
+        Some(';') => ";;",
+        Some('&') => ";&",
+        _ => return Ok(None),
+    };
+    *input = ahead;
+    Ok(Some(terminator))
 }
 
 // A physical continuation does not separate the characters of an operator.
@@ -994,16 +1014,14 @@ fn case_statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement
             }
         }
         let body = list(input, &[";;", ";&", "esac"], depth)?;
-        let fallthrough = at_operator_stop(input, &[";&"]);
+        let terminator = case_terminator(input)?;
+        let fallthrough = terminator == Some(";&");
         clauses.push(CaseClause {
             patterns,
             body,
             fallthrough,
         });
-        if at_operator_stop(input, &[";;", ";&"]) {
-            input.next();
-            input.next();
-        } else {
+        if terminator.is_none() {
             break;
         }
     }

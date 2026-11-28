@@ -397,6 +397,24 @@ printf '%s:%s\n' "$?" "$value"
 }
 
 #[test]
+fn case_terminators_can_span_continued_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = concat!(
+        "case first in\n",
+        " first) printf '%s\\n' first ;\\\n&\n",
+        " other) printf '%s\\n' second ;\\\n;\n",
+        " *) printf '%s\\n' unexpected ;;\n",
+        "esac\n",
+    );
+    assert_output(
+        shell(dir.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "first\nsecond\n",
+        "",
+    );
+}
+
+#[test]
 fn case_fallthrough_runs_bodies_without_expanding_their_patterns() {
     let home = tempfile::tempdir().unwrap();
     let source = r#"
