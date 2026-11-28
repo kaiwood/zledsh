@@ -209,3 +209,25 @@ printf '%s\n' "$?"
     assert_eq!(output.stdout, b"19\n0\n");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+// POSIX.1-2024 §2.9.2: pipefail selects a status before ! negates it.
+#[test]
+fn pipeline_status_matrix_covers_pipefail_negation_and_stage_failures() {
+    for (stages, ordinary, pipefail) in [
+        ("true | true", 0, 0),
+        ("exit 7 | true", 0, 7),
+        ("true | exit 9", 9, 9),
+        ("exit 7 | exit 9 | true", 0, 9),
+        ("exit 7 | exit 9", 9, 9),
+    ] {
+        for (option, selected) in [("+o", ordinary), ("-o", pipefail)] {
+            for (negation, expected) in [("", selected), ("! ", i32::from(selected == 0))] {
+                let source = format!("set {option} pipefail; {negation}{stages}");
+                let output = run(&source);
+                assert_eq!(output.status.code(), Some(expected), "{source}: {output:?}");
+                assert!(output.stdout.is_empty(), "{source}: {output:?}");
+                assert!(output.stderr.is_empty(), "{source}: {output:?}");
+            }
+        }
+    }
+}
