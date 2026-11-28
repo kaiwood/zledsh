@@ -705,6 +705,56 @@ impl<'a> Invocation<'a> {
         self.status
     }
 
+    fn kill(&mut self, args: &[String], descriptors: &Descriptors) {
+        let usage = match crate::kill::parse(args) {
+            Ok(crate::kill::Action::List(status)) => {
+                crate::kill::listing(status).and_then(|text| {
+                    descriptors[1]
+                        .write(&text)
+                        .map_err(|error| error.to_string())
+                })
+            }
+            Ok(crate::kill::Action::Send(signal, targets)) => {
+                self.status = 0;
+                for target in targets {
+                    let result = self.kill_target(target).and_then(|pid| {
+                        crate::kill::send(pid, signal).map_err(|error| error.to_string())
+                    });
+                    if let Err(error) = result {
+                        report(&descriptors[2], &format!("kill: {target}: {error}"));
+                        self.status = 1;
+                    }
+                }
+                return;
+            }
+            Err(error) => Err(error),
+        };
+        self.status = if let Err(error) = usage {
+            report(&descriptors[2], &format!("kill: {error}"));
+            1
+        } else {
+            0
+        };
+    }
+
+    fn kill_target(&mut self, target: &str) -> Result<libc::pid_t, String> {
+        if target.starts_with('%') {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if !self.agent_command() {
+                return self
+                    .foreground
+                    .as_mut()
+                    .ok_or_else(|| "no matching job".into())
+                    .and_then(|jobs| {
+                        jobs.signal_target(target)
+                            .map_err(|error| error.to_string())
+                    });
+            }
+            return Err("no matching job".into());
+        }
+        target.parse().map_err(|_| "invalid process ID".into())
+    }
+
     fn trap(&mut self, args: &[String], output: &Descriptor) -> Result<(), TrapError> {
         let (defaults, args) = match args {
             [flag, rest @ ..] if flag == "-p" => (true, rest),
@@ -1475,6 +1525,7 @@ impl<'a> Invocation<'a> {
                     }
                 };
             }
+            "kill" => self.kill(args, &descriptors),
             "trap" => {
                 self.status = match self.trap(args, &descriptors[1]) {
                     Ok(()) => 0,
@@ -3930,6 +3981,7 @@ pub(crate) const BUILTINS: &[&str] = &[
     "umask",
     "times",
     "trap",
+    "kill",
     "return",
     "complete",
     "compgen",

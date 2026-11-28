@@ -178,6 +178,15 @@ impl Foreground {
         index.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no matching job"))
     }
 
+    pub fn signal_target(&mut self, selector: &str) -> io::Result<libc::pid_t> {
+        self.refresh()?;
+        let index = self.select(Some(selector), false)?;
+        let pipeline = &self.jobs[index].pipeline;
+        Ok(pipeline
+            .group
+            .map_or_else(|| pipeline.last_pid(), |group| -group))
+    }
+
     pub fn background(&mut self, selector: Option<&str>) -> io::Result<u8> {
         self.refresh()?;
         let index = self.select(selector, false)?;

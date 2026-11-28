@@ -1066,3 +1066,50 @@ fn exit_operands_in_the_byte_range_produce_normal_wait_statuses() {
         "{output:?}"
     );
 }
+
+#[test]
+fn kill_is_intrinsic_and_can_signal_its_own_background_jobs() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args([
+            "-c",
+            r#"PATH=/does/not/exist
+/bin/sleep 15 &
+child=$!
+kill -s 0 "$child" || exit 91
+kill -0 -- "-$child" || exit 92
+kill -s 0 %1 || exit 93
+(kill -s 0 %1) 2>/dev/null && exit 94
+kill -s TeRm invalid %1
+printf 'multiple:%s\n' "$?"
+wait "$child"
+kill -l "$?"
+/bin/sleep 15 &
+child=$!
+kill "$child" || exit 95
+wait "$child"
+kill -l "$?"
+kill -l 15
+kill -l"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let names = stdout
+        .strip_prefix("multiple:1\nTERM\nTERM\nTERM\n")
+        .unwrap();
+    assert!(names.ends_with('\n'), "{names:?}");
+    for name in [
+        "HUP", "INT", "QUIT", "ABRT", "KILL", "ALRM", "TERM", "STOP", "WINCH",
+    ] {
+        assert!(
+            names.split_whitespace().any(|entry| entry == name),
+            "{names:?}"
+        );
+    }
+    assert_eq!(
+        output.stderr,
+        b"zledsh: kill: invalid: invalid process ID\n"
+    );
+}

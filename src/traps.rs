@@ -32,7 +32,7 @@ pub(crate) fn take_pending() -> impl Iterator<Item = libc::c_int> {
     })
 }
 
-const SIGNALS: &[(&str, libc::c_int)] = &[
+pub(crate) const SIGNALS: &[(&str, libc::c_int)] = &[
     ("EXIT", 0),
     ("ABRT", libc::SIGABRT),
     ("ALRM", libc::SIGALRM),
