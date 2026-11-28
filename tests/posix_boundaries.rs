@@ -984,8 +984,30 @@ esac"#,
 
 #[test]
 fn trap_numeric_conditions_follow_xsi_mapping_and_invalid_conditions_warn() {
+    use std::os::unix::process::CommandExt;
+
     let home = tempfile::tempdir().unwrap();
-    let output = shell(home.path())
+    let mut command = shell(home.path());
+    // Some test launchers ignore terminal signals. Noninteractive shells
+    // correctly preserve those ignores, so set a known entry disposition.
+    unsafe {
+        command.pre_exec(|| {
+            for signal in [
+                libc::SIGHUP,
+                libc::SIGINT,
+                libc::SIGQUIT,
+                libc::SIGABRT,
+                libc::SIGALRM,
+                libc::SIGTERM,
+            ] {
+                if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let output = command
         .args([
             "-c",
             r#"trap 1 2 3 6 9 14 15 || exit 90
