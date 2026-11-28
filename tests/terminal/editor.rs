@@ -1060,3 +1060,133 @@ fn vi_option_switches_editing_modes_and_resets_to_insert_after_submit() {
     tty.expect("vi-option> ");
     tty.finish();
 }
+
+#[test]
+fn fc_lists_and_edits_default_and_explicit_ranges_in_order() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let commands: Vec<_> = (1..=18).map(|n| format!("printf '%s' entry-{n}")).collect();
+    let mut tty = Terminal::start("fc-range> ", &[("HISTFILE", "history.jsonl")], |home| {
+        let text = commands
+            .iter()
+            .enumerate()
+            .map(|(index, source)| serde_json::to_string(&(index + 1, source)).unwrap() + "\n")
+            .collect::<String>();
+        let path = home.join("history.jsonl");
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        executable(
+            &home.join("inspect"),
+            "/bin/cp \"$1\" \"$RESULT\"; : > \"$1\"\n",
+        );
+    });
+    tty.expect("fc-range> ");
+    for source in [
+        "fc -l > recent",
+        "fc -lnr +1 3 > reversed",
+        "fc -l 3 1 > descending",
+        "fc -l 3 1 > range-check",
+        "RESULT=default-edit fc -e ./inspect",
+        "RESULT=reverse-edit fc -re./inspect 1 3",
+        "RESULT=bounded-edit fc -e ./inspect -- -999 3",
+    ] {
+        tty.send(&format!("{source}\n"));
+        tty.expect("fc-range> ");
+    }
+    let read = |name| fs::read_to_string(tty.home().join(name)).unwrap();
+    let recent: String = commands
+        .iter()
+        .enumerate()
+        .skip(2)
+        .map(|(i, command)| format!("{}\t{command}\n", i + 1))
+        .collect();
+    assert_eq!(read("recent"), recent);
+    assert_eq!(
+        read("reversed"),
+        commands[..3]
+            .iter()
+            .rev()
+            .map(|s| format!("\t{s}\n"))
+            .collect::<String>()
+    );
+    assert_eq!(
+        read("descending"),
+        (0..3)
+            .rev()
+            .map(|i| format!("{}\t{}\n", i + 1, commands[i]))
+            .collect::<String>()
+    );
+    assert_eq!(read("default-edit"), "fc -l 3 1 > range-check\n");
+    assert_eq!(
+        read("reverse-edit"),
+        commands[..3]
+            .iter()
+            .rev()
+            .map(|s| format!("{s}\n"))
+            .collect::<String>()
+    );
+    assert_eq!(read("bounded-edit"), commands[..3].join("\n") + "\n");
+    tty.finish();
+}
+
+#[test]
+fn fc_replays_in_the_live_shell_with_assignments_and_all_redirections() {
+    let mut tty = Terminal::start("fc-replay> ", &[("HISTFILE", "history.jsonl")], |home| {
+        fs::write(home.join("input"), "editor-line\nreplay-line\n").unwrap();
+        executable(
+            &home.join("edit"),
+            r#"
+read -r line
+printf '%s:%s\n' "$PREFIX" "$line"
+cat > "$1" <<'COMMANDS'
+read -r replayed
+printf '%s:%s\n' "$PREFIX" "$replayed"
+printf 'replay stderr\n' >&2
+false
+COMMANDS
+"#,
+        );
+    });
+    tty.expect("fc-replay> ");
+    tty.send("printf '%s %s\\n' old old\n");
+    tty.expect("\r\nold old\r\n");
+    tty.expect("fc-replay> ");
+    tty.send("fc -s old=new +1 > substituted; fc -s 999 > unmatched 2> selector-error; printf 'selector:%s\\n' \"$?\"\n");
+    tty.expect("\r\nselector:1\r\n");
+    tty.expect("fc-replay> ");
+    tty.send("PREFIX=temporary fc -e ./edit 'printf' < input > output 2> errors; printf 'status:%s:%s:%s\\n' \"$?\" \"$replayed\" \"${PREFIX-unset}\"\n");
+    tty.expect("\r\nstatus:1:replay-line:unset\r\n");
+    tty.expect("fc-replay> ");
+    let read = |name| fs::read_to_string(tty.home().join(name)).unwrap();
+    assert_eq!(read("substituted"), "new old\n");
+    assert_eq!(read("unmatched"), "");
+    assert_eq!(
+        read("selector-error"),
+        "zledsh: fc: no matching history entry\n"
+    );
+    assert_eq!(
+        read("output"),
+        "temporary:editor-line\ntemporary:replay-line\n"
+    );
+    assert_eq!(read("errors"), "replay stderr\n");
+    let log = read("history.jsonl");
+    let entries: Vec<(usize, String)> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        entries
+            .into_iter()
+            .map(|(_, command)| command)
+            .collect::<Vec<_>>(),
+        [
+            "printf '%s %s\\n' old old",
+            "printf '%s %s\\n' new old",
+            "read -r replayed",
+            "printf '%s:%s\\n' \"$PREFIX\" \"$replayed\"",
+            "printf 'replay stderr\\n' >&2",
+            "false",
+        ]
+    );
+    tty.finish();
+}

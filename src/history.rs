@@ -117,13 +117,24 @@ impl History {
                 if number == 0 {
                     return Err("history numbers must be nonzero".into());
                 }
-                return Ok(if selector.starts_with('-') {
-                    len.saturating_sub(number)
-                } else {
-                    self.entries
-                        .partition_point(|entry| entry.0 < number)
-                        .min(len - 1)
-                });
+                let range = list || last.is_some();
+                if selector.starts_with('-') {
+                    return if !range && number > len {
+                        Err("no matching history entry".into())
+                    } else {
+                        Ok(len.saturating_sub(number))
+                    };
+                }
+                let index = self.entries.partition_point(|entry| entry.0 < number);
+                if !range
+                    && self
+                        .entries
+                        .get(index)
+                        .is_none_or(|entry| entry.0 != number)
+                {
+                    return Err("no matching history entry".into());
+                }
+                return Ok(index.min(len - 1));
             }
             self.entries
                 .iter()

@@ -368,7 +368,7 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn run_source(&mut self, source: &str, input: &mut impl BufRead) -> Result<(), String> {
-        self.run_source_with_descriptors(source, input, &self.persistent_fds.clone(), false)
+        self.run_source_with_descriptors(source, input, &self.persistent_fds.clone(), false, false)
     }
 
     pub fn run_command_string(
@@ -381,6 +381,7 @@ impl<'a> Invocation<'a> {
             input,
             &self.persistent_fds.clone(),
             self.options.interactive,
+            false,
         )
     }
 
@@ -390,6 +391,7 @@ impl<'a> Invocation<'a> {
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
         recover_syntax: bool,
+        record_history: bool,
     ) -> Result<(), String> {
         let versions = self.fd_versions;
         let mut pending = String::new();
@@ -401,6 +403,13 @@ impl<'a> Invocation<'a> {
             pending.push_str(line);
             match self.parse_at(&pending, more_input, first_line) {
                 Ok(commands) => {
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    if record_history && !commands.is_empty() {
+                        let bytes = self.source_encoding.decode(&pending);
+                        if let Some(history) = &mut self.interactive_history {
+                            history.record(&String::from_utf8_lossy(&bytes));
+                        }
+                    }
                     let current = self.updated_descriptors(descriptors, versions);
                     self.run_with_descriptors(&commands, input, &current);
                     if self.script_depth == 0 {
@@ -771,7 +780,9 @@ impl<'a> Invocation<'a> {
             .source_encoding
             .encode(action.as_bytes())
             .expect("UTF-8 trap argument");
-        if let Err(error) = self.run_source_with_descriptors(&encoded, input, descriptors, false) {
+        if let Err(error) =
+            self.run_source_with_descriptors(&encoded, input, descriptors, false, false)
+        {
             self.report(&descriptors[2], &format!("trap: {error}"));
         }
         self.trap_entry = None;
@@ -2176,7 +2187,6 @@ impl<'a> Invocation<'a> {
                     .source_encoding
                     .encode(source.as_bytes())
                     .map_err(|error| error.to_string())?;
-                self.interactive_history.as_mut().unwrap().record(&source);
                 self.run_nested("fc", &encoded, input, descriptors);
             }
         }
@@ -2321,7 +2331,8 @@ impl<'a> Invocation<'a> {
         }
         self.script_depth += 1;
         self.status = 0;
-        let result = self.run_source_with_descriptors(source, input, descriptors, false);
+        let result =
+            self.run_source_with_descriptors(source, input, descriptors, false, name == "fc");
         self.script_depth -= 1;
         if let Err(error) = result {
             self.report(&descriptors[2], &format!("{name}: {error}"));
