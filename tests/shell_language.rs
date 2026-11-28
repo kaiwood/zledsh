@@ -484,6 +484,35 @@ fn errexit_checks_the_final_and_or_command_and_can_be_disabled() {
     }
 }
 
+#[test]
+fn set_listing_preserves_empty_values_and_trailing_whitespace() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_output(
+        shell(dir.path())
+            .args([
+                "-c",
+                r#"LIST_EMPTY=; LIST_SPACE=$'text \t\n\n'; set > saved"#,
+            ])
+            .output()
+            .unwrap(),
+        0,
+        "",
+        "",
+    );
+    assert_output(
+        shell(dir.path())
+            .args([
+                "-c",
+                r#". ./saved; printf '<%s><%s>' "${LIST_EMPTY-unset}" "$LIST_SPACE""#,
+            ])
+            .output()
+            .unwrap(),
+        0,
+        "<><text \t\n\n>",
+        "",
+    );
+}
+
 // POSIX.1-2024 export -p: the listing can be used as shell input.
 #[test]
 fn export_p_round_trips_set_and_unset_exports() {
