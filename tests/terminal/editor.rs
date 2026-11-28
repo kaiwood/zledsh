@@ -1005,3 +1005,26 @@ fn unsafe_history_file_falls_back_to_memory_without_reading_or_overwriting_it() 
     );
     tty.finish();
 }
+
+#[test]
+fn ps1_history_number_tracks_shared_file_at_the_next_primary_prompt() {
+    let shared = tempfile::tempdir().unwrap();
+    let path = shared.path().join("history.jsonl");
+    let settings = [("HISTFILE", path.to_str().unwrap())];
+    let mut reader = Terminal::start("unused> ", &settings, |home| {
+        fs::write(
+            home.join(".zledshrc"),
+            "unset PROMPT; marker='!!'; PS1='hist:$marker:!:!!>'\n",
+        )
+        .unwrap();
+    });
+    let mut writer = Terminal::start("writer> ", &settings, |_| {});
+    reader.expect("hist:!:1:!>");
+    writer.expect("writer> ");
+    writer.send(":\n");
+    writer.expect("writer> ");
+    reader.send("\n");
+    reader.expect("hist:!:2:!>");
+    reader.finish();
+    writer.finish();
+}

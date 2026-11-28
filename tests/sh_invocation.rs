@@ -128,12 +128,11 @@ fn prompts_trace_and_diagnostics_are_separate_from_command_output() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(out.stdout, b"result\n");
     let stderr = std::str::from_utf8(&out.stderr).unwrap();
-    for expected in [
-        "P1:fixture>",
-        "P2:fixture>",
-        "P4:fixture>: marker\n",
-        "zledsh:",
-    ] {
+    assert!(
+        stderr.starts_with("P1:fixture>P2:fixture>P2:fixture>P1:fixture>"),
+        "{stderr:?}"
+    );
+    for expected in ["P4:fixture>: marker\n", "zledsh:"] {
         assert!(
             stderr.contains(expected),
             "missing {expected:?}: {stderr:?}"
@@ -534,4 +533,66 @@ exit
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
     assert_eq!(out.stderr, b"<P1><P1><P2><P2><P2>Notice alpha\nYou have mail in plain\n<P1><P1>Notice alpha\n<P1><P1><P1><P1>You have mail in ignored\n<P1>");
+}
+
+#[test]
+fn lineno_counts_physical_script_lines_and_restarts_in_functions() {
+    let home = tempfile::tempdir().unwrap();
+    let source = concat!(
+        "printf 'first:%s\\n' \"$LINENO\"\n",
+        "# comment\n",
+        "\n",
+        "printf 'continued:%s\\n' \\\n",
+        "    \"$LINENO\"\n",
+        "f() {\n",
+        "    printf 'function:%s\\n' \"$LINENO\"\n",
+        "    printf 'stage:%s\\n' \"$LINENO\" | /bin/cat\n",
+        "}\n",
+        "f\n",
+        "(printf 'subshell:%s\\n' \"$LINENO\")\n",
+        "cat <<END >/dev/null\n",
+        "body\n",
+        "END\n",
+        "printf 'last:%s\\n' \"$LINENO\"\n",
+    );
+    let script = home.path().join("script");
+    fs::write(&script, source).unwrap();
+    for args in [&["-c", source][..], &["./script"], &["-s"]] {
+        let out = shell(home.path())
+            .args(args)
+            .stdin(File::open(&script).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        assert_eq!(
+            out.stdout, b"first:1\ncontinued:4\nfunction:2\nstage:3\nsubshell:11\nlast:15\n",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn lineno_explicit_changes_disable_numbering_in_that_environment() {
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .args([
+            "-c",
+            r#"
+(unset LINENO; printf 'unset:%s\n' "${LINENO-absent}")
+printf 'parent:%s\n' "$LINENO"
+LINENO=manual
+(printf 'worker:%s\n' "$LINENO")
+unset LINENO
+printf 'still:%s\n' "${LINENO-absent}"
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"unset:absent\nparent:3\nworker:manual\nstill:absent\n"
+    );
 }

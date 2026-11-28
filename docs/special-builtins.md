@@ -28,6 +28,6 @@ POSIX does not give [`unset`](https://pubs.opengroup.org/onlinepubs/9799919799/u
 - **`HOME`, `PWD`, and `OLDPWD`:** Bare `~` with `HOME` unset, `cd` or `pwd` after changing `PWD`, and `cd -` after changing `OLDPWD` do not have portable results. Set `HOME` if you use bare `~`, and let the shell maintain `PWD` and `OLDPWD`.
 - **`OPTIND`:** zledsh clears the `getopts` cursor on `unset OPTIND`, so the next call starts at the first argument. Use `OPTIND=1` to restart parsing in portable scripts.
 - **`PATH` and prompts:** zledsh falls back to `/usr/bin:/bin` for lookup and uses default prompt or trace prefixes when `PS1`, `PS2`, or `PS4` is unset. Those fallbacks do not set or export the variables.
-- **`LINENO` (UP):** POSIX permits the special meaning to be lost after unsetting or reassigning it. zledsh currently treats `LINENO` as an ordinary scalar; automatic line numbering is tracked separately.
+- **`LINENO` (UP):** POSIX permits the special meaning to be lost after unsetting or reassigning it. zledsh stops updating the line number after either operation in that shell environment.
 
 `tests/special_builtins.rs` exercises success, output streams, option forms, documented error cases, and representative interactive versus noninteractive and `command`-wrapped behavior. It also tests that unset variables disappear from the shell and child environments, and separately tests the zledsh-specific `OPTIND` reset.

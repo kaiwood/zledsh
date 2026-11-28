@@ -130,6 +130,7 @@ fn run_pipeline_builtin(args: impl Iterator<Item = OsString>) -> ExitCode {
         return 2.into();
     };
     let command = syntax::Command {
+        line: 0,
         words: args
             .into_iter()
             .skip(2)
@@ -357,6 +358,7 @@ fn run_input(
     interactive: bool,
 ) -> Result<u8, String> {
     let mut source = String::new();
+    let mut first_line = 1;
     while !invocation.exited {
         let start = source.len();
         let read = match &mut script {
@@ -378,7 +380,7 @@ fn run_input(
         if count == 0 && source.is_empty() {
             break;
         }
-        match invocation.parse(&source, count != 0) {
+        match invocation.parse_at(&source, count != 0, first_line) {
             Ok(commands) => invocation.run(&commands, input),
             Err(syntax::ParseError::Incomplete(_)) if count != 0 => continue,
             Err(error) if interactive => {
@@ -387,6 +389,7 @@ fn run_input(
             }
             Err(error) => return Err(invocation.syntax_diagnostic(error.message()).into_owned()),
         }
+        first_line += source.bytes().filter(|&byte| byte == b'\n').count();
         source.clear();
     }
     Ok(invocation.status)

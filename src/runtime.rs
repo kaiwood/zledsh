@@ -163,6 +163,7 @@ pub(crate) struct Invocation<'a> {
     arg0: Vec<u8>,
     args: Vec<Vec<u8>>,
     getopts_offset: usize,
+    lineno_disabled: bool,
     persistent_fds: Descriptors,
     fd_versions: [u64; crate::SHELL_FDS],
     expansion_fds: Option<(Descriptors, [u64; crate::SHELL_FDS])>,
@@ -233,6 +234,7 @@ struct WorkerContext {
     shell_pid: u32,
     args: Vec<Vec<u8>>,
     getopts_offset: usize,
+    lineno_disabled: bool,
     options: ShellOptions,
     trap_snapshot: BTreeMap<libc::c_int, String>,
     directory_stack: Vec<String>,
@@ -308,6 +310,7 @@ impl<'a> Invocation<'a> {
             arg0: name.as_bytes().to_vec(),
             args: args.to_vec(),
             getopts_offset: 0,
+            lineno_disabled: false,
             persistent_fds: inherited_descriptors(),
             fd_versions: [0; crate::SHELL_FDS],
             expansion_fds: None,
@@ -345,12 +348,22 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn parse(&self, source: &str, more_input: bool) -> Result<Script, ParseError> {
+        self.parse_at(source, more_input, 1)
+    }
+
+    pub(crate) fn parse_at(
+        &self,
+        source: &str,
+        more_input: bool,
+        first_line: usize,
+    ) -> Result<Script, ParseError> {
         syntax::parse_with_aliases(
             source,
             Some(&self.aliases),
             more_input,
             self.source_encoding.clone(),
             self.character_locale().as_ref(),
+            first_line,
         )
     }
 
@@ -380,12 +393,13 @@ impl<'a> Invocation<'a> {
     ) -> Result<(), String> {
         let versions = self.fd_versions;
         let mut pending = String::new();
+        let mut first_line = 1;
         let mut lines = source.split_inclusive('\n').peekable();
         while let Some(line) = lines.next() {
             let more_input = lines.peek().is_some();
             self.verbose_input_to(line, &self.updated_descriptors(descriptors, versions)[2]);
             pending.push_str(line);
-            match self.parse(&pending, more_input) {
+            match self.parse_at(&pending, more_input, first_line) {
                 Ok(commands) => {
                     let current = self.updated_descriptors(descriptors, versions);
                     self.run_with_descriptors(&commands, input, &current);
@@ -403,6 +417,7 @@ impl<'a> Invocation<'a> {
             if self.exited || self.returned || self.loop_control.is_some() {
                 return Ok(());
             }
+            first_line += pending.bytes().filter(|&byte| byte == b'\n').count();
             pending.clear();
         }
         Ok(())
@@ -474,7 +489,14 @@ impl<'a> Invocation<'a> {
                 break;
             }
             let descriptors = &current;
+            let statement = if let Statement::Located(line, inner) = statement {
+                self.set_lineno(*line);
+                inner.as_ref()
+            } else {
+                statement
+            };
             match statement {
+                Statement::Located(..) => unreachable!("command location already unwrapped"),
                 Statement::Pipeline(pipeline) => {
                     self.run_pipeline_with_descriptors(pipeline, input, descriptors);
                     self.dispatch_traps(input, &self.updated_descriptors(base, versions));
@@ -1199,6 +1221,13 @@ impl<'a> Invocation<'a> {
         self.run_simple_command(&pipeline[0], input, original, false);
     }
 
+    fn set_lineno(&mut self, line: usize) {
+        if line != 0 && !self.lineno_disabled {
+            self.variables
+                .insert("LINENO".into(), line.to_string().into_bytes());
+        }
+    }
+
     fn run_simple_command(
         &mut self,
         command: &Command,
@@ -1206,6 +1235,7 @@ impl<'a> Invocation<'a> {
         original: &Descriptors,
         pipeline_stage: bool,
     ) {
+        self.set_lineno(command.line);
         let mut substitution_status = None;
         let prefix_len = command
             .words
@@ -1911,6 +1941,9 @@ impl<'a> Invocation<'a> {
                     }
                     if name == "PATH" {
                         self.hashed_paths.clear();
+                    }
+                    if name == "LINENO" {
+                        self.lineno_disabled = true;
                     }
                     self.arrays.remove(name);
                     self.variables.remove(name);
@@ -3376,6 +3409,9 @@ impl<'a> Invocation<'a> {
 
     fn assign_bytes(&mut self, name: &str, value: Vec<u8>) -> Result<(), String> {
         self.ensure_writable(name)?;
+        if name == "LINENO" {
+            self.lineno_disabled = true;
+        }
         if name == "PATH" {
             self.hashed_paths.clear();
         }
@@ -3652,6 +3688,7 @@ impl<'a> Invocation<'a> {
             ignore_errexit: self.ignore_errexit,
             args: self.args.clone(),
             getopts_offset: self.getopts_offset,
+            lineno_disabled: self.lineno_disabled,
             variables: self.variables.clone(),
             exported: self.exported.clone(),
             readonly: self.readonly.clone(),
@@ -3669,6 +3706,7 @@ impl<'a> Invocation<'a> {
         shell.inherit_traps(context.trap_snapshot);
         shell.directory_stack = context.directory_stack;
         shell.getopts_offset = context.getopts_offset;
+        shell.lineno_disabled = context.lineno_disabled;
         shell.ignore_errexit = context.ignore_errexit;
         shell.shell_worker = true;
         shell.variables = context.variables;

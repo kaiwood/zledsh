@@ -125,6 +125,9 @@ fn run_shell(
         if let Some(foreground) = &mut invocation.foreground {
             foreground.notify(true)?;
         }
+        if source.is_empty() {
+            history.refresh();
+        }
         if source.is_empty() && matching_identity() {
             for notice in mail.check(invocation, std::time::Instant::now()) {
                 eprintln!("{notice}");
@@ -491,6 +494,7 @@ fn ask(
         }) => {
             if !directory.is_empty() {
                 let command = syntax::Command {
+                    line: 0,
                     words: ["cd", &directory]
                         .into_iter()
                         .map(|text| syntax::Word::literal(text.into()))

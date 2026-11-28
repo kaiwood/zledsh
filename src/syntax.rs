@@ -3,6 +3,7 @@ use std::{cell::RefCell, collections::HashMap, iter::Peekable, rc::Rc, str::Char
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Command {
+    pub line: usize,
     pub words: Vec<Word>,
     pub background: bool,
     pub job_label: String,
@@ -133,6 +134,8 @@ struct Source<'a> {
     chars: Peekable<Chars<'a>>,
     offset: usize,
     physical_offset: usize,
+    line: usize,
+    function_base: usize,
     more_input: bool,
     encoding: SourceEncoding,
     character_locale: Option<&'a Locale>,
@@ -159,6 +162,8 @@ impl<'a> Source<'a> {
             chars: source.chars().peekable(),
             offset: 0,
             physical_offset: 0,
+            line: 1,
+            function_base: 0,
             more_input: false,
             encoding: Default::default(),
             character_locale: None,
@@ -194,6 +199,7 @@ impl<'a> Source<'a> {
         } else {
             self.chars.next();
             self.physical_offset += ch.len_utf8();
+            self.line += usize::from(ch == '\n');
         }
         let encoded = self.encoding.transports_bytes();
         if !(blank(ch, encoded) || encoded && SourceEncoding::trail_marker(ch)) {
@@ -364,6 +370,7 @@ pub(crate) type Script = Vec<Statement>;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Statement {
+    Located(usize, Box<Statement>),
     Group(Script),
     Arithmetic(Word),
     Conditional(Box<Condition>),
@@ -427,7 +434,7 @@ pub(crate) struct CaseClause {
 
 #[cfg(test)]
 pub(crate) fn parse(source: &str) -> ParseResult<Script> {
-    parse_with_aliases(source, None, false, Default::default(), None)
+    parse_with_aliases(source, None, false, Default::default(), None, 1)
 }
 
 pub(crate) fn parse_with_aliases(
@@ -436,11 +443,13 @@ pub(crate) fn parse_with_aliases(
     more_input: bool,
     encoding: SourceEncoding,
     character_locale: Option<&Locale>,
+    first_line: usize,
 ) -> ParseResult<Script> {
     if source.as_bytes().contains(&0) {
         return Err("shell source contains a NUL byte".into());
     }
     let mut input = Source::new(source, Some(0));
+    input.line = first_line;
     input.aliases = aliases;
     input.more_input = more_input;
     input.encoding = encoding;
@@ -754,6 +763,8 @@ fn pipeline_separator(input: &mut Source<'_>) -> ParseResult<bool> {
 
 fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     input.expand_aliases(true)?;
+    let physical_line = input.line;
+    let line = physical_line - input.function_base;
     let name = head(input)?;
     let statement = if name == "[[" {
         take_head(input)?;
@@ -785,6 +796,8 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         skip_newlines(input)?;
         input.expand_aliases(true)?;
         let head = head(input)?;
+        let previous_base = std::mem::replace(&mut input.function_base, physical_line - 1);
+        let body_line = input.line - input.function_base;
         let body = standard_compound(input, &head, depth + 1)?.ok_or_else(|| {
             if input.peek().is_none() {
                 ParseError::Incomplete("expected compound command after function header")
@@ -792,18 +805,25 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
                 "expected compound command after function header".into()
             }
         })?;
+        let body = compound_redirects(input, body)?;
+        input.function_base = previous_base;
         Statement::Function {
             name,
-            body: vec![compound_redirects(input, body)?],
+            body: vec![Statement::Located(body_line, Box::new(body))],
         }
     } else {
-        Statement::Pipeline(vec![simple_command(input)?])
+        let mut command = simple_command(input)?;
+        command.line = line;
+        Statement::Pipeline(vec![command])
     };
     let statement = match statement {
         Statement::Pipeline(_) | Statement::Array { .. } | Statement::Function { .. } => statement,
         compound => compound_redirects(input, compound)?,
     };
-    Ok(statement)
+    Ok(match statement {
+        Statement::Pipeline(_) => statement,
+        _ => Statement::Located(line, Box::new(statement)),
+    })
 }
 
 fn standard_compound(
