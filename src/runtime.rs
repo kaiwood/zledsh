@@ -662,7 +662,7 @@ impl<'a> Invocation<'a> {
             report(&descriptors[2], &format!("trap: {error}"));
         }
         self.status_before_trap = None;
-        if !self.exited {
+        if !self.exited && !self.returned {
             self.status = status;
         }
     }
@@ -1316,7 +1316,7 @@ impl<'a> Invocation<'a> {
             }
             "return" => {
                 let code = match args {
-                    [] => Some(self.status),
+                    [] => Some(self.status_before_trap.unwrap_or(self.status)),
                     [arg] => arg.parse::<i64>().ok().map(|n| n as u8),
                     _ => None,
                 };

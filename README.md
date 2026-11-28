@@ -85,7 +85,7 @@ Use `command -v name` to see how a name resolves, or `command -V name` to includ
 
 Use `times` to report accumulated user and system CPU time for the shell and its completed children.
 
-Inside a trap, `exit` without a status uses the status from before the trap began.
+When `exit` or `return` ends a trap action without an explicit status, it uses the status from before the trap began.
 
 `break n` and `continue n` target the outermost enclosing loop if `n` exceeds the nesting depth.
 

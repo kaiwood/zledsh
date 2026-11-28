@@ -1544,6 +1544,22 @@ pwd
 }
 
 #[test]
+fn return_in_a_signal_trap_keeps_explicit_or_pretrap_status() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"f() { trap 'false; return' USR1; kill -s USR1 "$$"; printf unexpected; }
+f; printf 'implicit:%s\n' "$?"
+f() { trap 'true; return 7' USR1; kill -s USR1 "$$"; printf unexpected; }
+f; printf 'explicit:%s\n' "$?"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "implicit:0\nexplicit:7\n",
+        "",
+    );
+}
+
+#[test]
 fn exit_without_operands_in_an_exit_trap_uses_the_pretrap_status() {
     let home = tempfile::tempdir().unwrap();
     assert_output(
