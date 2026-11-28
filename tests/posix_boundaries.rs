@@ -101,6 +101,7 @@ fn invocation_probe() {
                 println!("probe-arg:<{arg}>");
             }
         }
+        Ok("environment") => println!("probe-env:<{}>", std::env::var("not-a-name").unwrap()),
         Ok("signal") => {
             // SAFETY: restore the default action and signal this test process only.
             unsafe {
@@ -337,5 +338,123 @@ saved=$(umask -S); printf '%s\n' "$saved"
 umask u-r,g+w,o+r; umask
 umask "$saved"; umask"#,
         "0027\nu=rwx,g=rx,o=\n0403\n0027\n",
+    );
+}
+
+#[test]
+fn declaration_context_preserves_assignment_values_but_not_regular_operands() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"value='two words'
+export exposed=$value
+readonly fixed=$value
+/usr/bin/printenv exposed
+printf '<%s>\n' "$fixed" ordinary=$value
+"#,
+        "two words\n<two words>\n<ordinary=two>\n<words>\n",
+    );
+}
+
+#[test]
+fn noninteractive_background_stdin_defaults_to_null_unless_redirected() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("input"), b"explicit\n").unwrap();
+    let output = shell(home.path())
+        .args([
+            "-c",
+            r#"(/bin/cat; :) > implicit &
+(/bin/cat; :) < input > explicit &
+wait
+/bin/cat implicit explicit
+"#,
+        ])
+        .stdin(fs::File::open(home.path().join("input")).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert_eq!(output.stdout, b"explicit\n");
+    assert_eq!(fs::read(home.path().join("implicit")).unwrap(), b"");
+}
+
+#[test]
+fn closed_duplication_sources_fail_without_running_the_utility() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args([
+            "-c",
+            r#"printf unexpected 7<&- <&7; printf 'input:%s\n' "$?"
+printf unexpected 8>&- >&8; printf 'output:%s\n' "$?"
+false; printf 'utility:%s\n' "$?"
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"input:1\noutput:1\nutility:1\n");
+    assert_eq!(
+        output.stderr,
+        b"zledsh: 7: bad file descriptor\nzledsh: 8: bad file descriptor\n"
+    );
+}
+
+#[test]
+fn inherited_exported_values_are_updated_but_invalid_names_are_not_shell_names() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .env("INHERITED", "old")
+        .env("not-a-name", "data")
+        .env("PROBE", std::env::current_exe().unwrap())
+        .args([
+            "-c",
+            r#"INHERITED=changed; local_only=private
+/usr/bin/printenv INHERITED
+ZLEDSH_BOUNDARY_PROBE=environment "$PROBE" invocation_probe --exact --nocapture
+/usr/bin/printenv local_only || printf 'not exported\n'
+set | /usr/bin/grep '^not-a-name=' || :
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.starts_with("changed\n") && text.ends_with("not exported\n"),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(|line| line == "probe-env:<data>"),
+        "{text}"
+    );
+}
+
+#[test]
+fn dot_returns_last_status_and_empty_file_returns_zero() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("empty"), "").unwrap();
+    fs::write(home.path().join("status"), "value=loaded; (exit 19)\n").unwrap();
+    check(
+        home.path(),
+        r#"PATH=.
+false; . empty; printf 'empty:%s\n' "$?"
+. ./status; printf 'relative:%s:%s\n' "$?" "$value"
+. "$PWD/status"; printf 'absolute:%s\n' "$?""#,
+        "empty:0\nrelative:19:loaded\nabsolute:19\n",
+    );
+}
+
+#[test]
+fn raw_arithmetic_constants_cover_signed_long_width() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"printf '%s\n' "$((9223372036854775807))" "$((077))" "$((0x7fffffffffffffff))" "$((-9223372036854775807 - 1))""#,
+        "9223372036854775807\n63\n9223372036854775807\n-9223372036854775808\n",
     );
 }
