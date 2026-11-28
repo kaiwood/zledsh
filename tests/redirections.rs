@@ -767,3 +767,35 @@ fn noclobber_allows_only_one_writer_to_create_a_path() {
         winner.expect("one writer should succeed").as_bytes()
     );
 }
+
+#[test]
+fn noclobber_allows_fifo_writes_with_and_without_a_symlink() {
+    use std::io::Read;
+    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("fifo");
+    let path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    std::os::unix::fs::symlink("fifo", dir.path().join("link")).unwrap();
+    let mut reader = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(fifo)
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .args(["-Cc", "printf direct > fifo && printf through-link > link"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"directthrough-link");
+}
