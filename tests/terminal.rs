@@ -240,7 +240,7 @@ fn bg_resumes_multiple_suspended_jobs_and_continues_after_a_missing_job() {
         tty.expect(" Stopped (");
         tty.expect("multi-bg> ");
     }
-    tty.send("bg %1 %99 %2; printf 'bg:%s\\n' \"$?\"; wait %1; printf 'first:%s\\n' \"$?\"; wait %2; printf 'second:%s\\n' \"$?\"\n");
+    tty.send("bg -- %1 %99 %2; printf 'bg:%s\\n' \"$?\"; wait %1; printf 'first:%s\\n' \"$?\"; wait %2; printf 'second:%s\\n' \"$?\"\n");
     tty.expect("zledsh: bg: %99: no matching job\r\n");
     tty.expect("bg:1\r\nfirst:7\r\nsecond:9\r\n");
     tty.expect("multi-bg> ");
@@ -436,8 +436,8 @@ fn terminal_read_stops_a_background_job_until_fg_restores_access() {
     let shell_group = tty.foreground_group();
     tty.send("set -b; ./read-one &\n");
     tty.expect("[1] + Stopped (SIGTTIN) ./read-one");
-    tty.send("fg %./read-one\n");
-    tty.expect("fg %./read-one\r\n");
+    tty.send("fg -- %./read-one\n");
+    tty.expect("fg -- %./read-one\r\n");
     pty::until(|| (tty.foreground_group() != shell_group).then_some(()));
     tty.send("read after fg\n");
     let output = tty.expect("ttin> ");

@@ -26,7 +26,12 @@ pub(crate) fn parse(args: &[String]) -> Result<Action<'_>, String> {
                     .filter(|number| *number == 0 || names().any(|(_, signal)| signal == *number))
                     .ok_or_else(|| format!("unknown signal number: {name}"))?
             } else {
-                symbolic(name)?
+                // A full XSI signal name such as -stop takes precedence over
+                // reading its initial lowercase s as the -s option.
+                symbolic(name).or_else(|error| match name.strip_prefix('s') {
+                    Some(attached) => symbolic(attached),
+                    None => Err(error),
+                })?
             };
             (signal, rest)
         }

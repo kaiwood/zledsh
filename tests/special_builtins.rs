@@ -329,3 +329,101 @@ fn listing_write_errors_report_as_special_builtin_errors() {
         assert!(out.stderr.starts_with(b"zledsh:"), "{builtin}: {out:?}");
     }
 }
+
+#[test]
+fn utility_syntax_accepts_attached_arguments_groups_and_end_markers() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("data"), b"a\\brremaining\n").unwrap();
+    fs::write(home.path().join("-file"), "printf 'dot\n'\n").unwrap();
+    let out = run(
+        home.path(),
+        "-c",
+        r#"
+set -e
+read -dr first < data
+read -rdr -- raw < data
+read -rd r separated < data
+printf -- '<%s:%s:%s>\n' "$first" "$raw" "$separated"
+kill -s0 -- "$$"
+kill -s 0 "$$"
+getopts -- ab: opt -abvalue -- operand
+printf -- 'getopts:%s\n' "$opt"
+getopts -- ab: opt -abvalue -- operand
+printf -- 'getopts:%s:%s\n' "$opt" "$OPTARG"
+if getopts -- ab: opt -abvalue -- operand; then exit 9; fi
+printf -- 'end:%s\n' "$OPTIND"
+. -- ./-file
+hash echo
+hash > before_reset
+hash -r --
+hash > hashes
+alias example=:
+unalias -a --
+alias > aliases
+(exit 19) & pid=$!
+if wait -- "$pid"; then exit 9; else printf -- 'wait:%s\n' "$?"; fi
+printf -- --
+"#,
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"<ab:a\\b:a\\b>\ngetopts:a\ngetopts:b:value\nend:3\ndot\nwait:19\n--"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert!(
+        !fs::read(home.path().join("before_reset"))
+            .unwrap()
+            .is_empty()
+    );
+    for file in ["hashes", "aliases"] {
+        assert!(fs::read(home.path().join(file)).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn shell_invocation_groups_and_repeats_named_options_in_order() {
+    let home = tempfile::tempdir().unwrap();
+    let cmd = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", home.path())
+            .current_dir(home.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let source = "false | true; printf '%s:%s:%s\\n' \"$?\" \"$-\" \"$1\"";
+    for flags in [&["-fo", "pipefail"][..], &["-fopipefail"][..]] {
+        let mut args = flags.to_vec();
+        args.extend([
+            "+opipefail",
+            "-o",
+            "pipefail",
+            "-c",
+            "--",
+            source,
+            "name",
+            "-f",
+        ]);
+        let out = cmd(&args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(out.stdout, b"1:f:-f\n");
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn dot_and_exec_require_end_marker_for_option_shaped_operands() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("-file"), "printf wrong\n").unwrap();
+    for source in ["PATH=.; . -file", "PATH=.; exec -file"] {
+        let out = run(home.path(), "-c", source);
+        assert!(matches!(out.status.code(), Some(1..=125)), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("unsupported option: -file"),
+            "{out:?}"
+        );
+    }
+}

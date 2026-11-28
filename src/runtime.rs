@@ -1555,9 +1555,21 @@ impl<'a> Invocation<'a> {
                 }
             }
             "." | "source" => {
-                let args = match args {
-                    [flag, rest @ ..] if flag == "--" => rest,
-                    _ => args,
+                let args = if name == "." {
+                    match builtin_short_options(args, b"") {
+                        Ok((_, operands)) => operands,
+                        Err(error) => {
+                            self.report(&descriptors[2], &format!("{name}: {error}"));
+                            self.status = 2;
+                            self.special_builtin_error(direct_special);
+                            return;
+                        }
+                    }
+                } else {
+                    match args {
+                        [flag, rest @ ..] if flag == "--" => rest,
+                        _ => args,
+                    }
                 };
                 let Some((path, args)) = args.split_first() else {
                     self.report(&descriptors[2], &format!("{name}: expected a file"));
@@ -1597,8 +1609,15 @@ impl<'a> Invocation<'a> {
                 }
             }
             "exec" => {
-                let args = &argv[1..];
-                let args = args.strip_prefix(&[OsString::from("--")]).unwrap_or(args);
+                let args = match builtin_short_options(&argv[1..], b"") {
+                    Ok((_, operands)) => operands,
+                    Err(error) => {
+                        self.report(&descriptors[2], &format!("exec: {error}"));
+                        self.status = 2;
+                        self.special_builtin_error(direct_special);
+                        return;
+                    }
+                };
                 if args.is_empty() {
                     self.commit_exec_redirects(redirects, &descriptors);
                     self.status = 0;
@@ -1973,7 +1992,12 @@ impl<'a> Invocation<'a> {
                 let text = if name == "print" {
                     print(args).map(String::into_bytes)
                 } else {
-                    printf(&argv[1..])
+                    let operands = &argv[1..];
+                    let operands = match operands {
+                        [flag, rest @ ..] if flag == "--" => rest,
+                        _ => operands,
+                    };
+                    printf(operands)
                 };
                 self.status = match text
                     .and_then(|text| descriptors[1].write_bytes(&text).map_err(|e| e.to_string()))
@@ -1987,6 +2011,10 @@ impl<'a> Invocation<'a> {
             }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             "fg" | "bg" | "jobs" | "wait" => {
+                let args = match args {
+                    [flag, rest @ ..] if flag == "--" && matches!(name, "fg" | "bg") => rest,
+                    _ => args,
+                };
                 if pipeline_stage {
                     self.report(
                         &descriptors[2],
@@ -2201,13 +2229,21 @@ impl<'a> Invocation<'a> {
         args: &[String],
         output: &Descriptor,
     ) -> Result<(), String> {
-        if builtin == "unalias" && args == ["-a"] {
-            self.aliases.clear();
-            return Ok(());
-        }
-        let args = match args {
-            [flag, operands @ ..] if flag == "--" => operands,
-            _ => args,
+        let args = if builtin == "unalias" {
+            let (flags, operands) = builtin_short_options(args, b"a")?;
+            if !flags.is_empty() {
+                if !operands.is_empty() {
+                    return Err("-a does not take operands".into());
+                }
+                self.aliases.clear();
+                return Ok(());
+            }
+            operands
+        } else {
+            match args {
+                [flag, operands @ ..] if flag == "--" => operands,
+                _ => args,
+            }
         };
         if builtin == "unalias" {
             if args.is_empty() {
@@ -2468,14 +2504,14 @@ impl<'a> Invocation<'a> {
     }
 
     fn hash_commands(&mut self, args: &[String], output: &Descriptor) -> Result<(), String> {
-        if args == ["-r"] {
+        let (flags, args) = builtin_short_options(args, b"r")?;
+        if !flags.is_empty() {
+            if !args.is_empty() {
+                return Err("-r does not take operands".into());
+            }
             self.hashed_paths.clear();
             return Ok(());
         }
-        let args = match args {
-            [flag, rest @ ..] if flag == "--" => rest,
-            _ => args,
-        };
         if args.is_empty() {
             for (name, path) in &self.hashed_paths {
                 if !is_builtin(name) && !self.functions.contains_key(name) {
@@ -3060,26 +3096,38 @@ impl<'a> Invocation<'a> {
         let mut delimiter = b'\n';
         let mut names = args;
         while let [flag, rest @ ..] = names {
-            match flag.to_str() {
-                Some("-r") => raw = true,
-                Some("-d" | "-rd" | "-dr") => {
-                    raw |= flag != "-d";
-                    let (value, rest) = rest.split_first().ok_or("-d requires a delimiter")?;
-                    delimiter = match value.as_bytes() {
-                        [] => 0,
-                        [byte] => *byte,
-                        _ => return Err("-d requires one byte or an empty delimiter".into()),
-                    };
-                    names = rest;
-                    continue;
-                }
-                Some("--") => {
-                    names = rest;
-                    break;
-                }
-                _ => break,
+            let flag = flag.as_bytes();
+            if flag == b"--" {
+                names = rest;
+                break;
             }
+            let Some(mut group) = flag.strip_prefix(b"-").filter(|bytes| !bytes.is_empty()) else {
+                break;
+            };
             names = rest;
+            while let [option, attached @ ..] = group {
+                match option {
+                    b'r' => raw = true,
+                    b'd' => {
+                        let value = if attached.is_empty() {
+                            let (value, rest) =
+                                names.split_first().ok_or("-d requires a delimiter")?;
+                            names = rest;
+                            value.as_bytes()
+                        } else {
+                            attached
+                        };
+                        delimiter = match value {
+                            [] => 0,
+                            [byte] => *byte,
+                            _ => return Err("-d requires one byte or an empty delimiter".into()),
+                        };
+                        break;
+                    }
+                    _ => return Err("expected read [-r] [-d delimiter] name [name ...]".into()),
+                }
+                group = attached;
+            }
         }
         let names = text_operands(names)?;
         if names.is_empty() || names.iter().any(|name| !valid_name(name)) {
@@ -3152,6 +3200,10 @@ impl<'a> Invocation<'a> {
     }
 
     fn getopts(&mut self, args: &[String], stderr: &Descriptor) -> Result<u8, String> {
+        let args = match args {
+            [delimiter, rest @ ..] if delimiter == "--" => rest,
+            _ => args,
+        };
         let [spec, name, explicit @ ..] = args else {
             return Err("expected getopts optstring name [arg ...]".into());
         };

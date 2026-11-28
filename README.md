@@ -37,7 +37,7 @@ After alias expansion, unqualified command names resolve as special builtins, sh
 
 Use `command name` to bypass a function while still using an intrinsic, or use an explicit pathname such as `/usr/bin/printf` to run an external utility. A function named `command` can itself shadow the builtin; use `unset -f command` to restore access to the builtin.
 
-Only special builtins that specify the Utility Syntax Guidelines interpret `--` as an option delimiter: `.`, `exec`, `export`, `readonly`, `set`, `trap`, and `unset`. For example, use `. -- -script` to source a file whose name begins with `-`. For `:` and `eval`, `--` is an ordinary operand. See [special builtin contracts](docs/special-builtins.md) for the per-utility rules.
+Only special builtins that specify the Utility Syntax Guidelines interpret `--` as an option delimiter: `.`, `exec`, `export`, `readonly`, `set`, `trap`, and `unset`. For example, use `. -- -script` to source a file whose name begins with `-`. For `:` and `eval`, `--` is an ordinary operand. See [special builtin contracts](docs/special-builtins.md) and [shell utility option syntax](docs/utility-syntax.md) for the per-utility rules.
 
 Define aliases with `alias ll='ls -l'`. A definition takes effect on the next complete command, not later on the same semicolon-separated line. Replacements can include shell syntax, such as `alias count='ls | wc -l'`. Quoting the name bypasses expansion. `unalias ll` removes it. `alias` and `unalias` accept multiple names; an unknown name does not prevent processing later names.
 

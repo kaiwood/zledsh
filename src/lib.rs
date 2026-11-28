@@ -158,20 +158,27 @@ fn run_command(
     let mut command_string = false;
     loop {
         match option.as_deref().and_then(|arg| arg.to_str()) {
-            Some(flag @ ("-o" | "+o")) => {
-                let name = args
-                    .next()
-                    .ok_or("-o and +o require an option name at invocation")?;
-                options.set_named(
-                    name.to_str().ok_or("option name must be UTF-8")?,
-                    flag == "-o",
-                )?;
-            }
             Some(flag)
                 if flag.len() > 1 && flag.starts_with(['-', '+']) && !flag.starts_with("--") =>
             {
                 let enabled = flag.starts_with('-');
-                for letter in flag[1..].chars() {
+                let mut group = flag[1..].chars();
+                while let Some(letter) = group.next() {
+                    if letter == 'o' {
+                        let attached = group.as_str();
+                        if attached.is_empty() {
+                            let name = args
+                                .next()
+                                .ok_or("-o and +o require an option name at invocation")?;
+                            options.set_named(
+                                name.to_str().ok_or("option name must be UTF-8")?,
+                                enabled,
+                            )?;
+                        } else {
+                            options.set_named(attached, enabled)?;
+                        }
+                        break;
+                    }
                     match (letter, enabled) {
                         ('i', true) => options.interactive = true,
                         ('s', true) => read_stdin = true,

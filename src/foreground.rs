@@ -345,7 +345,11 @@ impl Foreground {
 
     pub fn wait_background(&mut self, selectors: &[String], notify: bool) -> io::Result<u8> {
         self.refresh()?;
-        if let Some(selectors) = selectors.strip_prefix(&[String::from("-n")]) {
+        if let Some((_, selectors)) = selectors.split_first().filter(|(flag, _)| *flag == "-n") {
+            let selectors = match selectors {
+                [flag, rest @ ..] if flag == "--" => rest,
+                _ => selectors,
+            };
             let candidates = if selectors.is_empty() {
                 (0..self.jobs.len()).collect::<Vec<_>>()
             } else {
@@ -356,6 +360,10 @@ impl Foreground {
             };
             return self.wait_next(&candidates, notify);
         }
+        let selectors = match selectors {
+            [flag, rest @ ..] if flag == "--" => rest,
+            _ => selectors,
+        };
         let mut status = 0;
         if selectors.is_empty() {
             while !self.jobs.is_empty() {
