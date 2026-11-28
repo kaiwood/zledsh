@@ -799,3 +799,53 @@ fn noclobber_allows_fifo_writes_with_and_without_a_symlink() {
     reader.read_to_end(&mut bytes).unwrap();
     assert_eq!(bytes, b"directthrough-link");
 }
+
+#[test]
+fn noclobber_never_writes_a_regular_file_during_symlink_replacement() {
+    use std::os::unix::fs::symlink;
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("link");
+    let replacement = dir.path().join("replacement");
+    let regular = dir.path().join("regular");
+    fs::write(&regular, b"original").unwrap();
+    symlink(&regular, &link).unwrap();
+    let started = Barrier::new(2);
+    let done = AtomicBool::new(false);
+    let output = std::thread::scope(|scope| {
+        let swapper = scope.spawn(|| {
+            let replace = |target: &std::path::Path| {
+                symlink(target, &replacement).unwrap();
+                fs::rename(&replacement, &link).unwrap();
+            };
+            started.wait();
+            while !done.load(Ordering::Acquire) {
+                replace(std::path::Path::new("/dev/null"));
+                replace(&regular);
+            }
+        });
+        started.wait();
+        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .args(["-Cc", &"printf wrong > link || :\n".repeat(256)])
+            .output();
+        done.store(true, Ordering::Release);
+        swapper.join().unwrap();
+        output.unwrap()
+    });
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .all(|line| line.starts_with("zledsh: link:")),
+        "{output:?}"
+    );
+    assert_eq!(fs::read(&regular).unwrap(), b"original");
+}
