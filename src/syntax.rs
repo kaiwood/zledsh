@@ -1307,7 +1307,7 @@ fn word(input: &mut Source<'_>) -> ParseResult<Word> {
                 literal(&mut word, ch, false)
             }
             '~' if tilde_position => {
-                if !tilde(input, &mut word, assignment_only, boundary) {
+                if !tilde(input, &mut word, assignment_only, boundary)? {
                     literal(&mut word, ch, false);
                 }
             }
@@ -1333,15 +1333,17 @@ fn tilde(
     word: &mut Word,
     assignment_only: bool,
     end: impl Fn(char) -> bool,
-) -> bool {
+) -> ParseResult<bool> {
     let mut tail = input.clone();
     let mut login = String::new();
-    while let Some(&ch) = tail.peek() {
+    loop {
+        skip_continuations(&mut tail)?;
+        let Some(&ch) = tail.peek() else { break };
         if end(ch) || ch == '/' || (assignment_only && ch == ':') {
             break;
         }
         if !ch.is_ascii_alphanumeric() && !matches!(ch, '-' | '_' | '.') {
-            return false;
+            return Ok(false);
         }
         login.push(tail.next().unwrap());
     }
@@ -1355,7 +1357,7 @@ fn tilde(
         true,
     );
     *input = tail;
-    true
+    Ok(true)
 }
 
 fn single_quoted(input: &mut Source<'_>) -> ParseResult<String> {
@@ -1714,7 +1716,7 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool, depth: usize) -> ParseRe
                 }
             }
             '~' if first && !quoted => {
-                if !tilde(input, &mut word, false, |ch| ch == '}') {
+                if !tilde(input, &mut word, false, |ch| ch == '}')? {
                     literal(&mut word, ch, false);
                 }
             }

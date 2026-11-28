@@ -254,6 +254,21 @@ IFS=; show "$@" $@ "$*" $*
 
 // POSIX.1-2024 2.6.1: assignment tildes are recognized after '=' and ':'.
 #[test]
+fn continued_tilde_prefixes_remain_eligible() {
+    assert_expansion(
+        r#"HOME='/with space'
+value=~\
+/bin:~\
+/lib
+show ~\
+/bin "$value"
+"#,
+        &[],
+        "argc=2\n</with space/bin>\n</with space/bin:/with space/lib>\n",
+    );
+}
+
+#[test]
 fn tilde_expands_only_in_eligible_unquoted_positions() {
     assert_expansion(
         r#"HOME='/with space/'
