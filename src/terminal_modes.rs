@@ -46,7 +46,9 @@ pub(crate) fn enter_child(tty: libc::c_int) -> io::Result<()> {
         libc::SIGINT,
         libc::SIGQUIT,
     ] {
-        if unsafe { libc::signal(signal, libc::SIG_DFL) } == libc::SIG_ERR {
+        if !crate::traps::child_ignores(signal)
+            && unsafe { libc::signal(signal, libc::SIG_DFL) } == libc::SIG_ERR
+        {
             return Err(io::Error::last_os_error());
         }
     }

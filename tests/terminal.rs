@@ -565,3 +565,19 @@ fn job_markers_follow_stop_resume_and_signal_termination() {
     tty.expect("markers> ");
     tty.finish();
 }
+
+#[test]
+fn command_substitution_can_read_the_inherited_foreground_terminal() {
+    let mut tty = Terminal::start(
+        "capture-input> ",
+        &[("ZLEDSH_TEST_SESSION_LEADER", "1")],
+        |_| {},
+    );
+    tty.expect("capture-input> ");
+    tty.send("value=$(printf ready > capture-ready; read -r line; printf '%s' \"$line\"); printf 'captured:%s\\n' \"$value\"\n");
+    pty::until(|| tty.home().join("capture-ready").exists().then_some(()));
+    tty.send("input for capture\n");
+    tty.expect("\r\ncaptured:input for capture\r\n");
+    tty.expect("capture-input> ");
+    tty.finish();
+}

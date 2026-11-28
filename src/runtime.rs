@@ -163,6 +163,7 @@ pub(crate) struct Invocation<'a> {
     getopts_offset: usize,
     persistent_fds: Descriptors,
     fd_versions: [u64; crate::SHELL_FDS],
+    expansion_fds: Option<(Descriptors, [u64; crate::SHELL_FDS])>,
     variables: HashMap<String, Vec<u8>>,
     arrays: HashMap<String, BTreeMap<usize, String>>,
     hashed_paths: BTreeMap<String, Vec<u8>>,
@@ -305,6 +306,7 @@ impl<'a> Invocation<'a> {
             getopts_offset: 0,
             persistent_fds: inherited_descriptors(),
             fd_versions: [0; crate::SHELL_FDS],
+            expansion_fds: None,
             variables,
             arrays: HashMap::new(),
             hashed_paths: BTreeMap::new(),
@@ -438,6 +440,19 @@ impl<'a> Invocation<'a> {
     }
 
     fn run_with_descriptors(
+        &mut self,
+        script: &[Statement],
+        input: &mut dyn BufRead,
+        descriptors: &Descriptors,
+    ) {
+        let previous = self
+            .expansion_fds
+            .replace((descriptors.clone(), self.fd_versions));
+        self.run_list(script, input, descriptors);
+        self.expansion_fds = previous;
+    }
+
+    fn run_list(
         &mut self,
         script: &[Statement],
         input: &mut dyn BufRead,
@@ -1154,6 +1169,7 @@ impl<'a> Invocation<'a> {
         let state: PipelineWorkerState = serde_json::from_reader(BufReader::new(state))?;
         let mut shell = Invocation::from_worker_context(&state.name, state.context);
         let descriptors = worker_descriptors(closed);
+        shell.persistent_fds = descriptors.clone();
         shell.run_pipeline_with_descriptors(std::slice::from_ref(command), input, &descriptors);
         Ok(shell.finish(input, Ok(shell.status)))
     }
@@ -3376,7 +3392,8 @@ impl<'a> Invocation<'a> {
         shell.status = saved.status;
         shell.inherited_background_pid = saved.last_background_pid;
         if let Some(closed) = closed {
-            shell.relay_job_stops = shell.options.monitor.unwrap_or(false);
+            shell.relay_job_stops = shell.options.monitor.unwrap_or(false)
+                && !matches!(saved.task, WorkerTask::Script(_));
             let descriptors = worker_descriptors(closed);
             shell.persistent_fds = descriptors.clone();
             let mut input = BufReader::with_capacity(1, process::Stdin);
@@ -3386,6 +3403,10 @@ impl<'a> Invocation<'a> {
                 }
                 WorkerTask::Stage(command) => {
                     shell.run_simple_command(&command, &mut input, &descriptors, true)
+                }
+                WorkerTask::Script(source) => {
+                    let result = shell.run_source(&source, &mut input).map(|()| shell.status);
+                    return Ok(shell.finish(&mut input, result));
                 }
                 _ => return Err("invalid subshell task".into()),
             }
@@ -3556,6 +3577,55 @@ impl<'a> Invocation<'a> {
         Ok(child)
     }
 
+    fn substitution_command(&self, source: &str) -> io::Result<std::process::Command> {
+        use std::os::unix::process::CommandExt;
+
+        let descriptors = self.expansion_fds.as_ref().map_or_else(
+            || self.persistent_fds.clone(),
+            |(base, versions)| self.updated_descriptors(base, *versions),
+        );
+        let state = worker_payload(&self.worker_state(WorkerTask::Script(source.into())))?;
+        let state_fd = process::duplicate(state.as_raw_fd())?;
+        let closed = closed_stdio(&descriptors) & !(1 << 1);
+        let mut command = std::process::Command::new(std::env::current_exe()?);
+        command.args([
+            crate::SUBSHELL,
+            &closed.to_string(),
+            &state_fd.as_raw_fd().to_string(),
+        ]);
+        let mut mappings = Vec::new();
+        for (fd, stream) in descriptors.iter().enumerate() {
+            if fd == 1 {
+                continue;
+            } // stdout is the capture pipe
+            match stream {
+                Descriptor::Closed => mappings.push((fd as libc::c_int, None)),
+                Descriptor::Inherited(source) if *source == fd as libc::c_int => {}
+                _ => mappings.push((fd as libc::c_int, Some(stream.duplicate()?))),
+            }
+        }
+        // Only the worker receives the private state descriptor. All mapping
+        // sources stay CLOEXEC, and the worker closes state before evaluation.
+        unsafe {
+            command.pre_exec(move || {
+                for (fd, source) in &mappings {
+                    if let Some(source) = source {
+                        if libc::dup2(source.as_raw_fd(), *fd) < 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    } else {
+                        libc::close(*fd);
+                    }
+                }
+                if libc::fcntl(state_fd.as_raw_fd(), libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Ok(command)
+    }
+
     fn substitute(&self, source: &str) -> Result<(Vec<u8>, u8), String> {
         const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
         if self.agent_command() {
@@ -3565,7 +3635,7 @@ impl<'a> Invocation<'a> {
             return Err("command substitutions nested too deeply".into());
         }
         let capture = || -> io::Result<_> {
-            let mut command = self.worker_command(WorkerTask::Script(source.into()))?;
+            let mut command = self.substitution_command(source)?;
             command.stdout(Stdio::piped());
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Some(tty) = self.foreground.as_ref().filter(|tty| tty.has_terminal()) {
@@ -4003,7 +4073,22 @@ impl<'a> Invocation<'a> {
         descriptors: &mut Descriptors,
         status: &mut Option<u8>,
     ) -> Result<(), String> {
+        let previous = self
+            .expansion_fds
+            .replace((descriptors.clone(), self.fd_versions));
+        let result = self.apply_redirects(redirects, descriptors, status);
+        self.expansion_fds = previous;
+        result
+    }
+
+    fn apply_redirects(
+        &mut self,
+        redirects: &[Redirect],
+        descriptors: &mut Descriptors,
+        status: &mut Option<u8>,
+    ) -> Result<(), String> {
         for redirect in redirects {
+            self.expansion_fds = Some((descriptors.clone(), self.fd_versions));
             let (fd, target, kind) = match redirect {
                 Redirect::File { fd, target, kind } => (*fd, target, *kind),
                 Redirect::Here { fd, document } => {
