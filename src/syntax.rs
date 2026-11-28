@@ -1281,6 +1281,9 @@ fn word(input: &mut Source<'_>) -> ParseResult<Word> {
         let tilde_position = !started || assignment_prefix;
         let assignment_only = started;
         assignment_prefix = after_assignment_separator;
+        if ch == '$' {
+            skip_continuations(input)?;
+        }
         word.bare &= !matches!(ch, '\'' | '"' | '\\');
         match ch {
             '\'' => word.push(Part::Literal(single_quoted(input)?), true),
@@ -1444,6 +1447,7 @@ pub(crate) fn decode_dollar_quote(text: &str) -> Result<Vec<u8>, &'static str> {
 
 fn double_quoted(input: &mut Source<'_>, word: &mut Word, depth: usize) -> ParseResult<()> {
     // Keep even an empty quoted word, but not an empty "$@".
+    skip_continuations(input)?;
     if input.next_if_eq(&'"').is_some() {
         word.push(Part::Literal(String::new()), true);
         return Ok(());
@@ -1504,10 +1508,12 @@ fn parameter_at(
     if depth >= 32 {
         return Err("parameter expansion nested too deeply".into());
     }
+    skip_continuations(input)?;
     let part = match input.peek() {
         Some('(') => {
             let mut ahead = input.clone();
             ahead.next();
+            skip_continuations(&mut ahead)?;
             if ahead.next_if_eq(&'(').is_some() {
                 *input = ahead;
                 let expression = arithmetic_word(input, depth + 1)?;
@@ -1539,7 +1545,9 @@ fn parameter_at(
         },
         Some('{') => {
             input.next();
+            skip_continuations(input)?;
             if let Some(symbol) = input.next_if(|ch| matches!(ch, '@' | '*')) {
+                skip_continuations(input)?;
                 input
                     .next_if_eq(&'}')
                     .ok_or("unsupported braced parameter operator")?;
@@ -1552,8 +1560,9 @@ fn parameter_at(
                 return Ok(());
             }
             if input.next_if_eq(&'#').is_some() {
+                skip_continuations(input)?;
                 if input.next_if_eq(&'}').is_none() {
-                    let name = parameter_name(input).ok_or("expected a parameter after ${#")?;
+                    let name = parameter_name(input)?.ok_or("expected a parameter after ${#")?;
                     input
                         .next_if_eq(&'}')
                         .ok_or("expected } after parameter length")?;
@@ -1571,7 +1580,7 @@ fn parameter_at(
                 }
                 return Ok(());
             }
-            let name = parameter_name(input).ok_or("unsupported braced parameter")?;
+            let name = parameter_name(input)?.ok_or("unsupported braced parameter")?;
             if input.next_if_eq(&'[').is_some() {
                 let index = if input.next_if_eq(&'@').is_some() {
                     ArrayIndex::All
@@ -1596,6 +1605,7 @@ fn parameter_at(
                 return Ok(());
             }
             if let Some(op) = input.next_if(|ch| matches!(ch, '#' | '%')) {
+                skip_continuations(input)?;
                 let longest = input.next_if_eq(&op).is_some();
                 // Outer double quotes protect the result, not the pattern (2.6.2).
                 let pattern = parameter_word(input, false, depth + 1)?;
@@ -1614,6 +1624,9 @@ fn parameter_at(
                 return Ok(());
             }
             let if_empty = input.next_if_eq(&':').is_some();
+            if if_empty {
+                skip_continuations(input)?;
+            }
             let operator = input.next_if(|ch| matches!(ch, '-' | '+' | '=' | '?'));
             let default = if operator.is_some() {
                 Some(parameter_word(input, quoted, depth + 1)?)
@@ -1638,7 +1651,7 @@ fn parameter_at(
             }
         }
         Some(ch) if ch.is_ascii_alphanumeric() || "_(*#?$!-".contains(*ch) => {
-            let name = variable_name(input).ok_or("unsupported parameter")?;
+            let name = continued_name(input)?.ok_or("unsupported parameter")?;
             Part::Variable {
                 name,
                 default: None,
@@ -1655,13 +1668,19 @@ fn parameter_at(
     Ok(())
 }
 
-fn parameter_name(input: &mut Source<'_>) -> Option<String> {
+fn parameter_name(input: &mut Source<'_>) -> ParseResult<Option<String>> {
     if input.next_if_eq(&'-').is_some() {
-        Some("-".into())
+        skip_continuations(input)?;
+        Ok(Some("-".into()))
     } else if input.peek().is_some_and(char::is_ascii_digit) {
-        Some(std::iter::from_fn(|| input.next_if(char::is_ascii_digit)).collect())
+        let mut digits = String::new();
+        while let Some(ch) = input.next_if(char::is_ascii_digit) {
+            digits.push(ch);
+            skip_continuations(input)?;
+        }
+        Ok(Some(digits))
     } else {
-        variable_name(input)
+        continued_name(input)
     }
 }
 
@@ -1669,6 +1688,9 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool, depth: usize) -> ParseRe
     let mut word = Word::default();
     let mut first = true;
     while let Some(ch) = input.next_if(|ch| *ch != '}') {
+        if ch == '$' {
+            skip_continuations(input)?;
+        }
         match ch {
             '$' if !quoted && input.next_if_eq(&'\'').is_some() => {
                 word.push(Part::DollarQuoted(dollar_quoted(input)?), true);
@@ -1704,6 +1726,7 @@ fn arithmetic_word(input: &mut Source<'_>, depth: usize) -> ParseResult<Word> {
     while let Some(ch) = input.next() {
         match ch {
             ')' if parentheses == 0 => {
+                skip_continuations(input)?;
                 if input.next_if_eq(&')').is_some() {
                     return Ok(expression);
                 }

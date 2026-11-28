@@ -339,6 +339,31 @@ unset value; show "${value#*}" ${value%*}
     );
 }
 
+// POSIX.1-2024 2.2 and 2.6: joins precede recognition of expansion syntax.
+#[test]
+fn continued_parameter_expansion_names_and_operators_are_joined() {
+    assert_expansion(
+        r#"name=abcb
+unset missing
+show $na\
+me "${na\
+me\
+}" "${missing:\
+-name}" "${name#\
+#*b}" "$\
+name"
+show "$\
+(printf '%s' word)" "$((1 + 2)\
+)" $\
+'\101'
+show "\
+" "$@"
+"#,
+        &[],
+        "argc=5\n<abcb>\n<abcb>\n<name>\n<>\n<abcb>\nargc=3\n<word>\n<3>\n<A>\nargc=1\n<>\n",
+    );
+}
+
 // POSIX.1-2024 2.2: quoting preserves data without changing nested syntax.
 #[test]
 fn quote_contexts_keep_literal_characters_and_nested_expansions() {

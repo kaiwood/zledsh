@@ -1357,7 +1357,6 @@ wait
     assert_output(output, 0, "exit=19\n", "");
 }
 
-// POSIX.1-2024 2.2.1, 2.3.1, and 2.4: a continuation is not quoting.
 // POSIX.1-2024 2.2.1 and 2.10: names are classified after line joining.
 #[test]
 fn continued_function_and_for_names_are_recognized() {
@@ -1399,6 +1398,7 @@ printf '<%s>\n' 1\
     assert_eq!(fs::read(home.path().join("record")).unwrap(), b"<1>\n");
 }
 
+// POSIX.1-2024 2.2.1, 2.3.1, and 2.4: a continuation is not quoting.
 #[test]
 fn continued_reserved_words_and_alias_names_use_logical_tokens() {
     let home = tempfile::tempdir().unwrap();
