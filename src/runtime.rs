@@ -254,6 +254,19 @@ enum WorkerTask {
 
 impl<'a> Invocation<'a> {
     pub fn new(name: &'a str, args: &[Vec<u8>]) -> Self {
+        let inherited_pwd = std::env::var_os("PWD");
+        let pwd = crate::directory::logical(inherited_pwd.as_deref().map(std::path::Path::new));
+        let mut variables = HashMap::from([
+            ("IFS".into(), DEFAULT_IFS.as_bytes().to_vec()),
+            ("OPTIND".into(), b"1".to_vec()),
+            (
+                "PPID".into(),
+                unsafe { libc::getppid() }.to_string().into_bytes(),
+            ),
+        ]);
+        if let Ok(pwd) = pwd {
+            variables.insert("PWD".into(), pwd.into_os_string().into_vec());
+        }
         Self {
             diagnostic_marker: None,
             directory_stack: Vec::new(),
@@ -266,14 +279,7 @@ impl<'a> Invocation<'a> {
             getopts_offset: 0,
             persistent_fds: inherited_descriptors(),
             fd_versions: [0; crate::SHELL_FDS],
-            variables: HashMap::from([
-                ("IFS".into(), DEFAULT_IFS.as_bytes().to_vec()),
-                ("OPTIND".into(), b"1".to_vec()),
-                (
-                    "PPID".into(),
-                    unsafe { libc::getppid() }.to_string().into_bytes(),
-                ),
-            ]),
+            variables,
             arrays: HashMap::new(),
             aliases: HashMap::new(),
             functions: HashMap::new(),

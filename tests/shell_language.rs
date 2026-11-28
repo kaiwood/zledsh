@@ -1261,6 +1261,38 @@ fn exec_failure_terminates_only_its_noninteractive_environment() {
 }
 
 #[test]
+fn pwd_is_initialized_from_only_valid_inherited_paths() {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let real = root.join("real");
+    let logical = root.join("logical");
+    fs::create_dir(&real).unwrap();
+    symlink(&real, &logical).unwrap();
+    for (inherited, expected) in [
+        (None, &real),
+        (Some(root.clone()), &real),
+        (Some(logical.join(".")), &real),
+        (Some(logical.clone()), &logical),
+    ] {
+        let mut command = shell(&root);
+        command.current_dir(&real);
+        if let Some(path) = inherited {
+            command.env("PWD", path);
+        }
+        assert_output(
+            command
+                .args(["-c", "printf '%s\\n' \"$PWD\""])
+                .output()
+                .unwrap(),
+            0,
+            &format!("{}\n", expected.display()),
+            "",
+        );
+    }
+}
+
+#[test]
 fn cd_and_pwd_distinguish_logical_and_physical_directories() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().canonicalize().unwrap();
