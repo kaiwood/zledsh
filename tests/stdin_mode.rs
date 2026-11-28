@@ -388,6 +388,40 @@ printf '<%s>\n' "$next"
 }
 
 #[test]
+fn read_splits_with_native_latin1_ifs_and_keeps_the_remainder() {
+    let locale = if cfg!(target_os = "macos") {
+        c"en_US.ISO8859-1"
+    } else {
+        c"en_US.iso88591"
+    };
+    let handle =
+        unsafe { libc::newlocale(libc::LC_CTYPE_MASK, locale.as_ptr(), std::ptr::null_mut()) };
+    if handle.is_null() {
+        eprintln!("Latin-1 locale is unavailable");
+        return;
+    }
+    unsafe { libc::freelocale(handle) };
+    let dir = tempfile::tempdir().unwrap();
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("LC_ALL", std::ffi::OsStr::from_bytes(locale.to_bytes()))
+            .args([
+                "-c",
+                r#"IFS=$1; read first rest; printf '<%s><%s>' "$first" "$rest""#,
+                "fixture",
+            ])
+            .arg(std::ffi::OsStr::from_bytes(b" \xe9")),
+        b" left\\\xe9side \xe9middle\xe9last\xff  \n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"<left\xe9side><middle\xe9last\xff>");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
 fn read_d_accepts_a_native_byte_and_leaves_the_remaining_input() {
     let dir = tempfile::tempdir().unwrap();
     let output = run_with_pipe(

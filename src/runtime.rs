@@ -2609,7 +2609,7 @@ impl<'a> Invocation<'a> {
         if names.is_empty() || names.iter().any(|name| !valid_name(name)) {
             return Err("expected read [-r] [-d delimiter] name [name ...]".into());
         }
-        let mut characters = Vec::new();
+        let mut bytes = Vec::new();
         let mut line = Vec::new();
         let complete = 'lines: loop {
             line.clear();
@@ -2623,11 +2623,11 @@ impl<'a> Invocation<'a> {
             if line.contains(&0) {
                 return Err("input contains a NUL byte".into());
             }
-            let mut chars = crate::read_fields::units(&line);
+            let mut chars = line.iter().copied();
             while let Some(ch) = chars.next() {
-                if ch == Ok('\\') && !raw {
+                if ch == b'\\' && !raw {
                     match chars.next() {
-                        Some(escaped) => characters.push((escaped, true)),
+                        Some(escaped) => bytes.push((escaped, true)),
                         None if terminated => {
                             #[cfg(any(target_os = "macos", target_os = "linux"))]
                             if self.options.interactive
@@ -2643,17 +2643,22 @@ impl<'a> Invocation<'a> {
                         None => break 'lines false,
                     }
                 } else {
-                    characters.push((ch, false));
+                    bytes.push((ch, false));
                 }
             }
             break terminated;
         };
-        let ifs = self.variable("IFS");
-        let fields = crate::read_fields::split(
-            &characters,
-            ifs.as_deref().unwrap_or(DEFAULT_IFS),
-            names.len(),
-        );
+        let ifs = self.variable_os("IFS");
+        let ifs = ifs
+            .as_deref()
+            .map_or(DEFAULT_IFS.as_bytes(), OsStrExt::as_bytes);
+        let locale = if ifs.is_empty() || ifs == DEFAULT_IFS.as_bytes() {
+            None
+        } else {
+            self.character_locale()
+        };
+        let delimiters = ifs_delimiters(ifs, locale.as_ref());
+        let fields = crate::read_fields::split(&bytes, &delimiters, names.len());
         for (name, value) in names.iter().zip(fields) {
             self.assign_bytes(name, value)?;
         }

@@ -10,48 +10,53 @@ pub(crate) fn units(bytes: &[u8]) -> impl Iterator<Item = Unit> + '_ {
     })
 }
 
-// POSIX read stops splitting before the last variable, which receives the
-// original remainder (not a rejoin of the split fields).
-pub(crate) fn split(mut input: &[(Unit, bool)], ifs: &str, count: usize) -> Vec<Vec<u8>> {
-    let is_separator =
-        |&(ch, escaped): &(Unit, bool)| !escaped && ch.is_ok_and(|ch| ifs.contains(ch));
-    let is_white =
-        |item: &(Unit, bool)| is_separator(item) && item.0.is_ok_and(|ch| " \t\n".contains(ch));
-    let trim_start =
-        |input: &[(Unit, bool)]| input.iter().take_while(|item| is_white(item)).count();
-    let text = |input: &[(Unit, bool)]| {
-        let mut bytes = Vec::new();
-        for &(unit, _) in input {
-            match unit {
-                Ok(ch) => bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()),
-                Err(byte) => bytes.push(byte),
-            }
-        }
-        bytes
+// Stop after count - 1 terminators; the last variable gets the original
+// remainder, with only unescaped IFS whitespace trimmed at its ends.
+pub(crate) fn split(mut input: &[(u8, bool)], delimiters: &[&[u8]], count: usize) -> Vec<Vec<u8>> {
+    let separator = |input: &[(u8, bool)]| {
+        delimiters.iter().find(|delimiter| {
+            input.get(..delimiter.len()).is_some_and(|prefix| {
+                prefix
+                    .iter()
+                    .zip(delimiter.iter())
+                    .all(|(&(byte, escaped), &expected)| !escaped && byte == expected)
+            })
+        })
     };
-    let mut fields = Vec::with_capacity(count);
-    if !ifs.is_empty() {
-        for _ in 1..count {
-            input = &input[trim_start(input)..];
-            if input.is_empty() {
-                break;
-            }
-            let end = input.iter().position(is_separator).unwrap_or(input.len());
-            fields.push(text(&input[..end]));
-            input = &input[end..];
-            input = &input[trim_start(input)..];
-            if input.first().is_some_and(is_separator) {
-                input = &input[1..];
-            }
+    let is_white = |delimiter: &[u8]| matches!(delimiter, b" " | b"\t" | b"\n");
+    let trim_start = |mut input: &[(u8, bool)]| {
+        let mut count = 0;
+        while let Some(delimiter) = separator(input).filter(|delimiter| is_white(delimiter)) {
+            count += delimiter.len();
+            input = &input[delimiter.len()..];
         }
-        let start = trim_start(input);
-        let end = input
-            .iter()
-            .rposition(|item| !is_white(item))
-            .map_or(start, |index| index + 1);
-        input = &input[start..end];
+        count
+    };
+    let text = |input: &[(u8, bool)]| input.iter().map(|&(byte, _)| byte).collect();
+    let mut fields = Vec::with_capacity(count);
+    for _ in 1..count {
+        input = &input[trim_start(input)..];
+        if input.is_empty() {
+            break;
+        }
+        let end = (0..input.len())
+            .find(|&offset| separator(&input[offset..]).is_some())
+            .unwrap_or(input.len());
+        fields.push(text(&input[..end]));
+        input = &input[end..];
+        input = &input[trim_start(input)..];
+        if let Some(delimiter) = separator(input) {
+            input = &input[delimiter.len()..];
+        }
     }
-    fields.push(text(input));
+    let start = trim_start(input);
+    let end = input
+        .iter()
+        .rposition(|&(byte, escaped)| {
+            escaped || !is_white(&[byte]) || !delimiters.contains(&&[byte][..])
+        })
+        .map_or(start, |offset| offset + 1);
+    fields.push(text(&input[start..end]));
     fields.resize(count, Vec::new());
     fields
 }
