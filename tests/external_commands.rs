@@ -62,11 +62,10 @@ fn path_lookup_preserves_arguments_exports_redirections_and_status() {
 }
 
 #[test]
-fn distinguishes_missing_and_unexecutable_without_shell_fallback() {
+fn distinguishes_missing_and_unexecutable_commands() {
     let scratch = Scratch::new();
-    scratch.file("no-shebang", "printf executed\\n\n", 0o700);
     scratch.file("denied", "#!/bin/sh\nexit 0\n", 0o600);
-    for (program, code) in [("missing", 127), ("no-shebang", 126), ("denied", 126)] {
+    for (program, code) in [("missing", 127), ("denied", 126)] {
         let output = shell()
             .current_dir(&scratch.0)
             .args(["-c", &format!("PATH=.; {program}")])

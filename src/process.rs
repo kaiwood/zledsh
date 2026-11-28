@@ -1,4 +1,4 @@
-use std::ffi::{CString, OsStr, OsString, c_char};
+use std::ffi::{CStr, CString, OsStr, OsString, c_char};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
@@ -94,6 +94,7 @@ pub(crate) struct Exec {
     remembered: Option<CString>,
     candidates: Vec<CString>,
     args: ExecVector,
+    script_args: Option<ExecVector>,
     env: ExecVector,
 }
 
@@ -107,6 +108,17 @@ impl Exec {
             .map(|path| cstring(path.as_os_str()))
             .collect::<io::Result<Vec<_>>>()?;
         let args = ExecVector::new(argv.iter().map(|arg| cstring(arg.as_ref())))?;
+        let script_args = std::env::current_exe()
+            .ok()
+            .and_then(|exe| cstring(exe.as_os_str()).ok())
+            .map(|exe| {
+                ExecVector::new(
+                    [Ok(exe), Ok(c"--".to_owned()), Ok(CString::default())]
+                        .into_iter()
+                        .chain(argv[1..].iter().map(|arg| cstring(arg.as_ref()))),
+                )
+            })
+            .transpose()?;
         let env = ExecVector::new(environment.into_iter().map(|(mut key, value)| {
             key.push("=");
             key.push(value);
@@ -117,6 +129,7 @@ impl Exec {
             remembered: None,
             candidates,
             args,
+            script_args,
             env,
         })
     }
@@ -127,15 +140,16 @@ impl Exec {
     }
 
     // Called after fork; this must not allocate or lock.
-    fn invoke(&self) -> io::Error {
+    fn invoke(&mut self) -> io::Error {
         if let Some(path) = &self.remembered {
             // If the remembered location no longer runs, retry normal PATH lookup.
-            unsafe { libc::execve(path.as_ptr(), self.args.as_ptr(), self.env.as_ptr()) };
+            invoke_path(path, &self.args, &self.env, self.script_args.as_mut());
         }
         let mut error = libc::ENOENT;
         for candidate in &self.candidates {
-            unsafe { libc::execve(candidate.as_ptr(), self.args.as_ptr(), self.env.as_ptr()) };
-            match io::Error::last_os_error().raw_os_error() {
+            match invoke_path(candidate, &self.args, &self.env, self.script_args.as_mut())
+                .raw_os_error()
+            {
                 Some(libc::ENOENT) => {
                     if unsafe { libc::access(candidate.as_ptr(), libc::F_OK) } == 0 {
                         error = libc::ENOEXEC;
@@ -149,6 +163,55 @@ impl Exec {
         }
         io::Error::from_raw_os_error(error)
     }
+}
+
+fn invoke_path(
+    path: &CStr,
+    args: &ExecVector,
+    env: &ExecVector,
+    script_args: Option<&mut ExecVector>,
+) -> io::Error {
+    unsafe { libc::execve(path.as_ptr(), args.as_ptr(), env.as_ptr()) };
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() != Some(libc::ENOEXEC) {
+        return error;
+    }
+    if let Some(script) = script_args.filter(|_| could_be_script(path)) {
+        // The script path replaces the placeholder only for this syscall.
+        let placeholder = std::mem::replace(&mut script.pointers[2], path.as_ptr());
+        unsafe { libc::execve(script.pointers[0], script.as_ptr(), env.as_ptr()) };
+        script.pointers[2] = placeholder;
+    }
+    error
+}
+
+// POSIX allows rejecting executable data with a NUL before the first newline
+// in a bounded prefix. Never block while examining a replaced path (e.g. FIFO).
+fn could_be_script(path: &CStr) -> bool {
+    let fd = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return false;
+    }
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    let regular = unsafe { libc::fstat(fd, stat.as_mut_ptr()) } == 0
+        && unsafe { stat.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFREG;
+    let mut prefix = [0u8; 256];
+    let count = if regular {
+        unsafe { libc::read(fd, prefix.as_mut_ptr().cast(), prefix.len()) }
+    } else {
+        -1
+    };
+    unsafe { libc::close(fd) };
+    count >= 0
+        && !prefix[..count as usize]
+            .iter()
+            .take_while(|&&byte| byte != b'\n')
+            .any(|&byte| byte == b'\0')
 }
 
 pub(crate) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
@@ -185,7 +248,7 @@ const CHILD_SIGNALS: [libc::c_int; 6] = [
     libc::SIGTTOU,
 ];
 
-pub(crate) fn replace(stage: &Stage) -> io::Error {
+pub(crate) fn replace(stage: &mut Stage) -> io::Error {
     let mut descriptors = Vec::new();
     for (fd, action) in stage.streams.iter().enumerate() {
         if matches!(action, FdAction::Keep) {
@@ -255,7 +318,7 @@ pub(crate) fn replace(stage: &Stage) -> io::Error {
 }
 
 pub(crate) fn fork_stage(
-    stage: &Stage,
+    stage: &mut Stage,
     gate: &(OwnedFd, OwnedFd),
     group: Option<libc::pid_t>,
 ) -> io::Result<libc::pid_t> {
@@ -407,7 +470,7 @@ impl Pipeline {
     }
 
     pub fn start(
-        stages: Vec<Stage>,
+        mut stages: Vec<Stage>,
         foreground: bool,
         pipefail: bool,
     ) -> io::Result<(Self, OwnedFd)> {
@@ -417,7 +480,7 @@ impl Pipeline {
             children: Vec::new(),
             pipefail,
         };
-        for stage in &stages {
+        for stage in &mut stages {
             let group = foreground.then(|| job.group.unwrap_or(0));
             let pid = match fork_stage(stage, &gate, group) {
                 Ok(pid) => pid,

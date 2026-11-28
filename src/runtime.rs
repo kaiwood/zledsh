@@ -2676,7 +2676,7 @@ impl<'a> Invocation<'a> {
             .and_then(|exec| exec.prefer(self.remembered_path(&argv[0], standard_path)))
             .and_then(|exec| stage(exec, &name, descriptors))
         {
-            Ok(stage) => process::replace(&stage),
+            Ok(mut stage) => process::replace(&mut stage),
             Err(error) => error,
         };
         if error.raw_os_error() == Some(libc::ENOENT) {
@@ -2720,7 +2720,7 @@ impl<'a> Invocation<'a> {
                 }
             }
         }
-        let child = match stage(exec, &name, &descriptors) {
+        let mut child = match stage(exec, &name, &descriptors) {
             Ok(child) => child,
             Err(error) => {
                 report(&descriptors[2], &format!("{name}: {error}"));
@@ -2730,7 +2730,7 @@ impl<'a> Invocation<'a> {
         if pipeline_stage {
             // The stage PID is already registered with the parent job. Keep it
             // when launching an external command instead of waiting on a child.
-            let error = process::replace(&child);
+            let error = process::replace(&mut child);
             let (message, status) = if error.raw_os_error() == Some(libc::ENOENT) {
                 ("command not found", 127)
             } else {

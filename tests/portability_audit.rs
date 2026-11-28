@@ -229,13 +229,12 @@ fn input_accepts_long_lines_but_reports_descriptor_and_nesting_limits() {
 }
 
 #[test]
-fn executable_format_failures_never_fall_back_to_an_interpreter() {
+fn executable_data_and_missing_interpreters_do_not_fall_back_to_scripts() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     for (name, content) in [
-        ("text", b"printf unexpected > marker\n".as_slice()),
         ("binary", b"\0not-an-executable".as_slice()),
         (
             "bad-interpreter",
@@ -248,7 +247,6 @@ fn executable_format_failures_never_fall_back_to_an_interpreter() {
     }
     fs::write(home.join("not-executable"), b"printf unexpected > marker\n").unwrap();
     for (name, status, diagnostic) in [
-        ("text", 126, "cannot execute"),
         ("binary", 126, "cannot execute"),
         ("bad-interpreter", 126, "cannot execute"),
         ("not-executable", 126, "cannot execute"),
@@ -266,10 +264,6 @@ fn executable_format_failures_never_fall_back_to_an_interpreter() {
         );
     }
     assert!(!home.join("marker").exists());
-    let output = shell(home).arg("text").output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(output.stdout.is_empty() && output.stderr.is_empty());
-    assert_eq!(fs::read(home.join("marker")).unwrap(), b"unexpected");
 }
 
 #[test]
@@ -442,4 +436,62 @@ fn arithmetic_rejects_non_text_values_only_when_read() {
         output.stderr,
         b"zledsh: arithmetic expansion: arithmetic variable is not an integer\n"
     );
+}
+
+#[test]
+fn enoexec_interprets_text_in_zledsh_for_paths_and_path_searches() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::create_dir(home.join("bin")).unwrap();
+    let path = home.join("bin/script");
+    fs::write(
+        &path,
+        br#"read -r stdin
+print -r -- "$0|$1|$VALUE|$stdin"
+printf '%s' "$2" >&3
+exit 17
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(home.join("input"), b"standard input\n").unwrap();
+    fs::write(home.join(".zledshrc"), "print unexpected startup\n").unwrap();
+    for (source, expected_name, value) in [
+        (
+            r#"VALUE=explicit ./bin/script 'one arg' "$1" <input 3>record"#,
+            "./bin/script",
+            "explicit",
+        ),
+        (
+            r#"VALUE=searched script 'one arg' "$1" <input 3>record"#,
+            "bin/script",
+            "searched",
+        ),
+        (
+            r#"VALUE=pipeline script 'one arg' "$1" <input 3>record | /bin/cat; exit "$?""#,
+            "bin/script",
+            "pipeline",
+        ),
+        (
+            r#"export VALUE=replaced; exec script 'one arg' "$1" <input 3>record; print wrong"#,
+            "bin/script",
+            "replaced",
+        ),
+    ] {
+        let output = shell(home)
+            .env("PATH", "bin")
+            .args(["-o", "pipefail", "-c", source, "fixture"])
+            .arg(std::ffi::OsStr::from_bytes(b"native\xff"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(17), "{source}: {output:?}");
+        assert_eq!(
+            output.stdout,
+            format!("{expected_name}|one arg|{value}|standard input\n").as_bytes()
+        );
+        assert!(output.stderr.is_empty(), "{source}: {output:?}");
+        assert_eq!(fs::read(home.join("record")).unwrap(), b"native\xff");
+    }
 }
