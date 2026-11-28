@@ -337,6 +337,23 @@ printf 'done:%s\n' "$?"
 }
 
 #[test]
+fn loop_control_defaults_to_the_innermost_loop() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"for x in a b; do
+    for y in one two; do printf '%s:%s\n' "$x" "$y"; continue; printf unexpected; done
+    for y in one two; do printf '%s:%s\n' "$x" "$y"; break; done
+    printf 'tail:%s\n' "$x"
+ done
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "a:one\na:two\na:one\ntail:a\nb:one\nb:two\nb:one\ntail:b\n",
+        "",
+    );
+}
+
+#[test]
 fn loops_keep_state_and_control_nested_iterations() {
     let home = tempfile::tempdir().unwrap();
     let source = r#"for item; do
@@ -897,6 +914,26 @@ printf '%s\n' "$dual"
         shell(home.path()).args(["-c", source]).output().unwrap(),
         0,
         "unset\nfunction\nremoved\nretained\n",
+        "",
+    );
+}
+
+#[test]
+fn unset_without_options_keeps_functions_and_removes_export_attributes() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"dual() { printf '%s\n' function; }
+export dual=old
+unset dual
+unset dual
+dual
+printf '%s\n' "${dual-unset}"
+dual=local
+/usr/bin/printenv dual || printf '%s\n' not-exported
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "function\nunset\nnot-exported\n",
         "",
     );
 }
