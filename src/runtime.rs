@@ -1332,22 +1332,18 @@ impl<'a> Invocation<'a> {
                 }
             }
             "." | "source" => {
+                let args = match args {
+                    [flag, rest @ ..] if flag == "--" => rest,
+                    _ => args,
+                };
                 let Some((path, args)) = args.split_first() else {
                     report(&descriptors[2], &format!("{name}: expected a file"));
                     self.status = 2;
                     self.special_builtin_error(direct_special);
                     return;
                 };
-                let path = if path.contains('/') {
-                    std::path::PathBuf::from(path)
-                } else {
-                    std::env::split_paths(&self.command_path())
-                        .map(|dir| dir.join(path))
-                        .find(|path| path.is_file())
-                        .unwrap_or_else(|| path.into())
-                };
-                match std::fs::read_to_string(&path) {
-                    Ok(source) => {
+                match self.read_source_file(path, name == "source") {
+                    Ok((path, source)) => {
                         let saved = (!args.is_empty()).then(|| {
                             std::mem::replace(
                                 &mut self.args,
@@ -1371,10 +1367,7 @@ impl<'a> Invocation<'a> {
                         }
                     }
                     Err(error) => {
-                        report(
-                            &descriptors[2],
-                            &format!("{name}: {}: {error}", path.display()),
-                        );
+                        report(&descriptors[2], &format!("{name}: {path}: {error}"));
                         self.status = 1;
                         self.special_builtin_error(direct_special);
                     }
@@ -1933,6 +1926,29 @@ impl<'a> Invocation<'a> {
             Some(name) => Err(format!("{name}: alias not found")),
             None => Ok(()),
         }
+    }
+
+    fn read_source_file(
+        &self,
+        path: &str,
+        cwd_fallback: bool,
+    ) -> io::Result<(std::path::PathBuf, String)> {
+        if !path.contains('/') {
+            for candidate in std::env::split_paths(&self.command_path()).map(|dir| dir.join(path)) {
+                if let Ok(mut file) = File::open(&candidate) {
+                    if file.metadata()?.is_dir() {
+                        continue;
+                    }
+                    let mut source = String::new();
+                    file.read_to_string(&mut source)?;
+                    return Ok((candidate, source));
+                }
+            }
+            if !cwd_fallback {
+                return Err(io::Error::from(io::ErrorKind::NotFound));
+            }
+        }
+        std::fs::read_to_string(path).map(|source| (path.into(), source))
     }
 
     fn print_directory(&self, args: &[String], output: &Descriptor) -> Result<(), String> {

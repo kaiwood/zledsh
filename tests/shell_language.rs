@@ -2042,6 +2042,34 @@ print -P wrong
 }
 
 #[test]
+fn dot_searches_path_for_readable_files_without_falling_back_to_cwd() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join("first/setup")).unwrap();
+    fs::create_dir(home.path().join("second")).unwrap();
+    fs::write(home.path().join("second/setup"), "state=from_path\n").unwrap();
+    fs::write(home.path().join("local-only"), "printf unexpected\n").unwrap();
+    assert_output(
+        shell(home.path())
+            .args([
+                "-c",
+                "PATH=first:second; . -- setup; printf '%s' \"$state\"",
+            ])
+            .output()
+            .unwrap(),
+        0,
+        "from_path",
+        "",
+    );
+    let missing = shell(home.path())
+        .args(["-c", "PATH=first:second; . local-only; printf unexpected"])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("local-only"));
+}
+
+#[test]
 fn return_unwinds_only_the_innermost_sourced_file_or_function() {
     let home = tempfile::tempdir().unwrap();
     fs::write(
