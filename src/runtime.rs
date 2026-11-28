@@ -3630,8 +3630,8 @@ fn times(output: &Descriptor) -> io::Result<()> {
     let format_time = |value: libc::clock_t| {
         let value = i128::from(value);
         let seconds = value / ticks;
-        let hundredths = (value % ticks) * 100 / ticks;
-        format!("{}m{}.{hundredths:02}s", seconds / 60, seconds % 60)
+        let millionths = (value % ticks) * 1_000_000 / ticks;
+        format!("{}m{}.{millionths:06}s", seconds / 60, seconds % 60)
     };
     output.write(&format!(
         "{} {}\n{} {}\n",

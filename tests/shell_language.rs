@@ -1143,6 +1143,9 @@ fn times_reports_shell_and_child_cpu_times() {
         for field in fields {
             let (minutes, seconds) = field.strip_suffix('s').unwrap().split_once('m').unwrap();
             assert!(minutes.parse::<u64>().is_ok(), "{field:?}");
+            let fraction = seconds.split_once('.').unwrap().1;
+            assert_eq!(fraction.len(), 6, "{field:?}");
+            assert!(fraction.bytes().all(|b| b.is_ascii_digit()), "{field:?}");
             assert!(
                 (0.0..60.0).contains(&seconds.parse::<f64>().unwrap()),
                 "{field:?}"
