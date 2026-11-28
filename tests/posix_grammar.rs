@@ -254,3 +254,182 @@ fn operators_do_not_join_across_blanks_or_accept_invalid_neighbors() {
         assert!(!home.path().join("out").exists(), "{source:?}");
     }
 }
+
+// Rule 1 applies at cmd_name (via 7a) and when a keyword is the only
+// valid next token. After cmd_prefix, cmd_word uses 7b instead.
+#[test]
+fn reserved_words_follow_grammar_position_not_spelling_alone() {
+    let home = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("/bin/echo", home.path().join("then")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", ".:/usr/bin:/bin")
+        .current_dir(home.path())
+        .args([
+            "-c",
+            r#"alias then='printf wrong'
+if true; th\
+en printf '%s\n' then; fi
+> redirected then after-redirect
+mark=yes then after-assignment
+then_word=then; "$then_word" after-expansion
+/bin/cat redirected
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"then\nafter-assignment\nafter-expansion\nafter-redirect\n"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        fs::read(home.path().join("redirected")).unwrap(),
+        b"after-redirect\n"
+    );
+}
+
+#[test]
+fn self_delimited_compound_terms_can_end_before_reserved_words() {
+    check(&[
+        (
+            "if condition without trailing separator",
+            "if (:)then printf yes; fi",
+            "yes",
+        ),
+        (
+            "brace body without trailing separator",
+            "{ { printf group; } }",
+            "group",
+        ),
+        (
+            "while condition without trailing separator",
+            "while (false) do printf wrong; done",
+            "",
+        ),
+        (
+            "last case body without trailing separator",
+            "case x in x) (printf case) esac",
+            "case",
+        ),
+        (
+            "AND-OR condition ending with compound stage",
+            "if : && : | (:) then printf yes; fi",
+            "yes",
+        ),
+    ]);
+}
+
+// Rule 8 classifies a raw NAME in fname, not an expanded or quote-removed word.
+#[test]
+fn rule_eight_distinguishes_function_tokens_from_words() {
+    check(&[
+        (
+            "portable continued Name",
+            "_f\\\n2 ()\n(printf '%s' \"$1\")\n_f2 name",
+            "name",
+        ),
+        (
+            "same spelling as variable",
+            "f=value; f() { printf '%s' \"$f\"; }; f",
+            "value",
+        ),
+        (
+            "Name spelling as ordinary argument",
+            "printf '%s' _f2",
+            "_f2",
+        ),
+    ]);
+    reject(&[
+        ("reserved name", "then() { : > touched; }"),
+        ("quoted name", "'name'() { : > touched; }"),
+        ("escaped name", "n\\ame() { : > touched; }"),
+        ("expanded name", "${name}() { : > touched; }"),
+        ("assignment-like candidate", "name=value() { : > touched; }"),
+        ("invalid identifier", "2name() { : > touched; }"),
+    ]);
+}
+
+fn reject(cases: &[(&str, &str)]) {
+    for &(reason, source) in cases {
+        let home = tempfile::tempdir().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "C")
+            .current_dir(home.path())
+            .args(["-c", source])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{reason}: {source:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{reason}: {out:?}");
+        assert!(out.stderr.starts_with(b"zledsh:"), "{reason}: {out:?}");
+        assert!(!home.path().join("touched").exists(), "{reason}");
+    }
+}
+
+#[test]
+fn published_productions_reject_missing_symbols_and_wrong_separators() {
+    reject(&[
+        (
+            "complete_command cannot start with a separator",
+            "; : > touched",
+        ),
+        ("pipeline requires command after pipe", ": > touched |"),
+        ("AND-OR list requires right pipeline", ": > touched &&"),
+        (
+            "pipe_sequence expects command, not pipeline negation",
+            ": > touched | ! true",
+        ),
+        ("compound_list cannot be empty", "{ } > touched"),
+        ("subshell requires compound_list", "() > touched"),
+        (
+            "term requires separator between commands",
+            "{ (:) (:) } > touched",
+        ),
+        ("if condition cannot be empty", "if then : > touched; fi"),
+        ("if requires unquoted then", "if :; 'then' : > touched; fi"),
+        (
+            "if command still needs then after simple command arguments",
+            "if : then : > touched; fi",
+        ),
+        (
+            "if requires nonempty else",
+            "if :; then : > touched; else fi",
+        ),
+        (
+            "while requires unquoted do",
+            "while (false) 'do' : > touched; done",
+        ),
+        (
+            "for name cannot be quoted",
+            "for 'name'; do : > touched; done",
+        ),
+        (
+            "for wordlist requires sequential separator",
+            "for x in 1 & do : > touched; done",
+        ),
+        (
+            "case requires unquoted in",
+            "case x 'in' x) : > touched;; esac",
+        ),
+        (
+            "case pattern list cannot end in pipe",
+            "case x in x|) : > touched;; esac",
+        ),
+        ("case terminator is not a list separator", ": > touched;; :"),
+        (
+            "function parentheses cannot contain a word",
+            "f(x) { : > touched; }",
+        ),
+        (
+            "function body must be a compound command",
+            "f() : > touched",
+        ),
+        ("redirection must have a word operand", ": > touched <"),
+        ("here-document requires delimiter word", ": > touched <<"),
+    ]);
+}

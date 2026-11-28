@@ -545,7 +545,12 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
         }
         let mut statement = and_or(input, depth)?;
         skip_space(input)?;
-        if at_operator_stop(input, stops)? {
+        // A compound_list can end in a term without a trailing separator.
+        // A simple command consumes ordinary word tokens as arguments, so a
+        // keyword can still be present here only after a self-delimited form.
+        if at_operator_stop(input, stops)?
+            || (!stops.is_empty() && stops.contains(&head(input)?.as_str()))
+        {
             script.push(statement);
             break;
         }
@@ -1183,7 +1188,8 @@ fn simple_command_with_last(
         if let Some(redirect) = redirect(input)? {
             command.redirects.push(redirect);
         } else {
-            if command.words.is_empty() {
+            // Rule 7a applies before any prefix; cmd_word uses rule 7b.
+            if command.words.is_empty() && command.redirects.is_empty() {
                 let name = head(input)?;
                 if is_reserved_word(&name)
                     || matches!(name.as_str(), "select" | "function" | "time")
