@@ -3069,6 +3069,10 @@ impl<'a> Invocation<'a> {
             Some(self.options.letters().into())
         } else if name == "#" {
             Some(self.args.len().to_string().into())
+        } else if name == "?" {
+            Some(self.status.to_string().into())
+        } else if name == "!" {
+            self.last_background_pid().map(|pid| pid.to_string().into())
         } else if let Ok(index) = name.parse::<usize>() {
             if index == 0 {
                 Some(self.name.into())

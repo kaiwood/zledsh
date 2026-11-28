@@ -67,6 +67,26 @@ exit 17
 }
 
 // Shell Command Language 2.6.2: null and unset tests differ.
+// POSIX.1-2024 2.5.2 and 2.6.2: special symbols also work in braces.
+#[test]
+fn braced_status_and_background_parameters_match_their_short_forms() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"printf '<%s>\n' "${!-unset}"
+false
+printf '<%s:%s>\n' "$?" "${?}"
+(exit 17) &
+[ "${!}" = "$!" ] || exit 99
+wait "${!}"
+printf '<%s:%s>\n' "${?}" "${?:-unexpected}"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "<unset>\n<1:1>\n<17:17>\n",
+        "",
+    );
+}
+
 #[test]
 fn nested_parameter_defaults_distinguish_unset_and_empty() {
     let home = tempfile::tempdir().unwrap();

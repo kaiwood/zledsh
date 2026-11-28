@@ -1681,9 +1681,9 @@ fn parameter_at(
 }
 
 fn parameter_name(input: &mut Source<'_>) -> ParseResult<Option<String>> {
-    if input.next_if_eq(&'-').is_some() {
+    if let Some(symbol) = input.next_if(|ch| matches!(ch, '-' | '?' | '!')) {
         skip_continuations(input)?;
-        Ok(Some("-".into()))
+        Ok(Some(symbol.to_string()))
     } else if input.peek().is_some_and(char::is_ascii_digit) {
         let mut digits = String::new();
         while let Some(ch) = input.next_if(char::is_ascii_digit) {
