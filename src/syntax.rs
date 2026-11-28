@@ -1109,8 +1109,10 @@ fn redirect(input: &mut Source<'_>) -> ParseResult<Option<Redirect>> {
     } else {
         descriptor_number(&digits).ok_or("only descriptors 0 through 9 are supported")?
     };
+    join_operator_tail(&mut ahead)?;
     let kind = if operator == '<' {
         if ahead.next_if_eq(&'<').is_some() {
+            join_operator_tail(&mut ahead)?;
             if ahead.next_if_eq(&'<').is_some() {
                 while ahead.next_if(|ch| matches!(ch, ' ' | '\t')).is_some() {}
                 if matches!(ahead.peek(), None | Some('#')) {

@@ -27,6 +27,33 @@ printf '<%s>\n' "$line"
     assert!(output.stderr.is_empty());
 }
 
+// POSIX.1-2024 2.2.1, 2.3, and 2.7: continuations don't break redirects.
+#[test]
+fn continued_redirection_operators_keep_their_meaning() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("record"), b"first\n").unwrap();
+    let source = concat!(
+        "printf '%s\\n' second >\\\n>record\n",
+        "printf '%s\\n' diagnostic >\\\n&2\n",
+        "/bin/cat <\\\n<\\\n-'BODY'\n",
+        "\t$literal\\\n\tstill literal\n\tBODY\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .args(["-c", source])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"$literal\\\nstill literal\n");
+    assert_eq!(output.stderr, b"diagnostic\n");
+    assert_eq!(
+        fs::read(dir.path().join("record")).unwrap(),
+        b"first\nsecond\n"
+    );
+}
+
 // Sections 2.7 and 2.9.2: no field splitting on the operand; redirects override pipes.
 #[test]
 fn pipeline_input_can_be_overridden_by_an_explicit_redirect() {
