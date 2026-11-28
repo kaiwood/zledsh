@@ -387,6 +387,21 @@ printf '<%s>\n' "$next"
     assert_eq!(output.stderr, b"zledsh: read: fixed: read-only variable\n");
 }
 
+// POSIX.1-2024 read DESCRIPTION: empty IFS bypasses field processing.
+#[test]
+fn read_with_empty_ifs_keeps_backslashes_except_line_continuations() {
+    let output = from_pipe(
+        &[
+            "-c",
+            r#"IFS=; read first rest; printf '<%s><%s>' "$first" "$rest""#,
+        ],
+        b" left\\:side\\\n joined  \n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"< left\\:side joined  ><>");
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn read_splits_with_native_latin1_ifs_and_keeps_the_remainder() {
     let locale = if cfg!(target_os = "macos") {

@@ -2609,6 +2609,10 @@ impl<'a> Invocation<'a> {
         if names.is_empty() || names.iter().any(|name| !valid_name(name)) {
             return Err("expected read [-r] [-d delimiter] name [name ...]".into());
         }
+        let ifs = self.variable_os("IFS");
+        let ifs = ifs
+            .as_deref()
+            .map_or(DEFAULT_IFS.as_bytes(), OsStrExt::as_bytes);
         let mut bytes = Vec::new();
         let mut line = Vec::new();
         let complete = 'lines: loop {
@@ -2627,7 +2631,12 @@ impl<'a> Invocation<'a> {
             while let Some(ch) = chars.next() {
                 if ch == b'\\' && !raw {
                     match chars.next() {
-                        Some(escaped) => bytes.push((escaped, true)),
+                        Some(escaped) => {
+                            if ifs.is_empty() {
+                                bytes.push((ch, true));
+                            }
+                            bytes.push((escaped, true));
+                        }
                         None if terminated => {
                             #[cfg(any(target_os = "macos", target_os = "linux"))]
                             if self.options.interactive
@@ -2640,7 +2649,12 @@ impl<'a> Invocation<'a> {
                             }
                             continue 'lines;
                         }
-                        None => break 'lines false,
+                        None => {
+                            if ifs.is_empty() {
+                                bytes.push((ch, true));
+                            }
+                            break 'lines false;
+                        }
                     }
                 } else {
                     bytes.push((ch, false));
@@ -2648,10 +2662,6 @@ impl<'a> Invocation<'a> {
             }
             break terminated;
         };
-        let ifs = self.variable_os("IFS");
-        let ifs = ifs
-            .as_deref()
-            .map_or(DEFAULT_IFS.as_bytes(), OsStrExt::as_bytes);
         let locale = if ifs.is_empty() || ifs == DEFAULT_IFS.as_bytes() {
             None
         } else {
