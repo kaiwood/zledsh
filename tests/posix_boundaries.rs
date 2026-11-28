@@ -870,3 +870,68 @@ fn type_describes_names_and_reports_misses_without_skipping_later_operands() {
         b"zledsh: type: missing_type_test: not found\n"
     );
 }
+
+#[test]
+fn grammar_recognizes_unquoted_reserved_words_only_in_keyword_positions() {
+    let home = tempfile::tempdir().unwrap();
+    let reserved = [
+        "!", "{", "}", "case", "do", "done", "elif", "else", "esac", "fi", "for", "if", "in",
+        "then", "until", "while",
+    ];
+    for name in reserved {
+        std::os::unix::fs::symlink("/usr/bin/true", home.path().join(name)).unwrap();
+    }
+    let invoke = |source: &str| {
+        shell(home.path())
+            .env("PATH", ".:/usr/bin:/bin")
+            .args(["-c", source])
+            .output()
+            .unwrap()
+    };
+    for name in reserved {
+        let source = format!("'{name}' && printf '<%s>\\n' {name}");
+        let output = invoke(&source);
+        assert_eq!(output.status.code(), Some(0), "{source}: {output:?}");
+        assert_eq!(output.stdout, format!("<{name}>\n").as_bytes());
+        assert!(output.stderr.is_empty(), "{source}: {output:?}");
+        for source in [
+            format!("{name}; printf wrong"),
+            format!("{name} () {{ :; }}"),
+        ] {
+            let output = invoke(&source);
+            assert_ne!(output.status.code(), Some(0), "{source}: {output:?}");
+            assert!(output.stdout.is_empty(), "{source}: {output:?}");
+            assert!(
+                output.stderr.starts_with(b"zledsh:"),
+                "{source}: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn asynchronous_and_or_lists_do_not_wait_before_starting_the_next_list() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+true && {
+    for retry in 1 2 3 4 5 6 7 8 9 10; do
+        if [ -f release ]; then exit 17; fi
+        /bin/sleep 0.1
+    done
+    exit 99
+} &
+printf 'launch:%s\n' "$?"
+first=$!
+false || { : > release; exit 9; } &
+second=$!
+[ "$first" != "$second" ] || exit 98
+wait "$second"
+printf 'second:%s\n' "$?"
+wait "$first"
+printf 'first:%s\n' "$?"
+"#,
+        "launch:0\nsecond:9\nfirst:17\n",
+    );
+}

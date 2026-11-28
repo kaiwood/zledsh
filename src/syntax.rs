@@ -917,6 +917,9 @@ fn array_header(input: &mut Source<'_>) -> Option<(String, bool)> {
 fn function_header(input: &mut Source<'_>) -> Option<String> {
     let mut ahead = input.clone();
     let name = continued_name(&mut ahead).ok()??;
+    if is_reserved_word(&name) {
+        return None;
+    }
     skip_space(&mut ahead).ok()?;
     ahead.next_if_eq(&'(')?;
     skip_space(&mut ahead).ok()?;
@@ -1128,26 +1131,9 @@ fn simple_command_with_last(
         } else {
             if command.words.is_empty() {
                 let name = head(input)?;
-                if matches!(
-                    name.as_str(),
-                    "if" | "then"
-                        | "elif"
-                        | "else"
-                        | "fi"
-                        | "for"
-                        | "while"
-                        | "until"
-                        | "do"
-                        | "done"
-                        | "case"
-                        | "esac"
-                        | "select"
-                        | "function"
-                        | "!"
-                        | "[["
-                        | "]]"
-                        | "time"
-                ) {
+                if is_reserved_word(&name)
+                    || matches!(name.as_str(), "select" | "function" | "time")
+                {
                     return Err(ParseError::Invalid(format!(
                         "unexpected or unsupported shell keyword: {name}"
                     )));

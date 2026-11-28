@@ -532,3 +532,26 @@ printf '%s:<%s>:<%s>:<%s>:<%s>:<%s>\n' "$?" "$first" "$second" "$third" "$fourth
     );
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+#[test]
+fn read_rejects_invalid_names_without_consuming_stdin() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .args([
+                "-c",
+                r#"first=untouched
+read first bad-name
+printf '%s:<%s>\n' "$?" "$first"
+read -r first
+printf '%s:<%s>\n' "$?" "$first""#,
+            ]),
+        b"still unread\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"2:<untouched>\n0:<still unread>\n");
+    assert!(output.stderr.starts_with(b"zledsh: read:"), "{output:?}");
+}
