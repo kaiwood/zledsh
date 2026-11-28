@@ -45,7 +45,7 @@ impl Foreground {
         self.jobs.iter().any(|job| job.done.is_none())
     }
 
-    pub fn refresh(&mut self) -> io::Result<()> {
+    fn poll_jobs(&mut self) -> io::Result<()> {
         for job in &mut self.jobs {
             if job.done.is_none() {
                 match job.pipeline.poll()? {
@@ -58,6 +58,11 @@ impl Foreground {
                 }
             }
         }
+        Ok(())
+    }
+
+    pub fn refresh(&mut self) -> io::Result<()> {
+        self.poll_jobs()?;
         // Preserve a bounded set of completed statuses for a later wait.
         while self.jobs.iter().filter(|job| job.done.is_some()).count() > self.retained_statuses {
             let first_done = self.jobs.iter().position(|job| job.done.is_some()).unwrap();
@@ -103,17 +108,30 @@ impl Foreground {
     pub fn notify(&mut self, interactive: bool) -> io::Result<()> {
         self.refresh()?;
         if interactive {
-            for job in &mut self.jobs {
-                if let Some(code) = job.done.filter(|_| !job.notified) {
-                    eprintln!(
-                        "[{}] {} {}",
-                        job.id,
-                        done_state(code),
-                        job.pipeline.last_pid()
-                    );
-                    job.notified = true;
-                }
+            self.report_completions();
+        }
+        Ok(())
+    }
+
+    fn report_completions(&mut self) {
+        for job in &mut self.jobs {
+            if let Some(code) = job.done.filter(|_| !job.notified) {
+                eprintln!(
+                    "[{}] {} {}",
+                    job.id,
+                    done_state(code),
+                    job.pipeline.last_pid()
+                );
+                job.notified = true;
             }
+        }
+    }
+
+    fn notify_during_wait(&mut self, enabled: bool) -> io::Result<()> {
+        if enabled {
+            // A wait holds indices into this list. Poll without evicting entries.
+            self.poll_jobs()?;
+            self.report_completions();
         }
         Ok(())
     }
@@ -237,7 +255,7 @@ impl Foreground {
         Ok(0)
     }
 
-    pub fn wait_background(&mut self, selectors: &[String]) -> io::Result<u8> {
+    pub fn wait_background(&mut self, selectors: &[String], notify: bool) -> io::Result<u8> {
         self.refresh()?;
         if let Some(selectors) = selectors.strip_prefix(&[String::from("-n")]) {
             let candidates = if selectors.is_empty() {
@@ -248,19 +266,19 @@ impl Foreground {
                     .filter_map(|selector| self.select(Some(selector), true).ok())
                     .collect()
             };
-            return self.wait_next(&candidates);
+            return self.wait_next(&candidates, notify);
         }
         let mut status = 0;
         if selectors.is_empty() {
             while !self.jobs.is_empty() {
-                if let Err(signal) = self.wait_job(self.jobs.len() - 1)? {
+                if let Err(signal) = self.wait_job(self.jobs.len() - 1, notify)? {
                     return Ok(128 + signal);
                 }
             }
         } else {
             for selector in selectors {
                 match self.select(Some(selector), true) {
-                    Ok(index) => match self.wait_job(index)? {
+                    Ok(index) => match self.wait_job(index, notify)? {
                         Ok(code) => status = code,
                         Err(signal) => return Ok(128 + signal),
                     },
@@ -272,7 +290,7 @@ impl Foreground {
         Ok(status)
     }
 
-    fn wait_next(&mut self, candidates: &[usize]) -> io::Result<u8> {
+    fn wait_next(&mut self, candidates: &[usize], notify: bool) -> io::Result<u8> {
         if candidates.is_empty() {
             return Ok(127);
         }
@@ -280,6 +298,7 @@ impl Foreground {
             if let Some(signal) = crate::traps::pending() {
                 return Ok(128 + signal as u8);
             }
+            self.notify_during_wait(notify)?;
             for &index in candidates {
                 let job = &mut self.jobs[index];
                 let code = match job.done {
@@ -297,12 +316,13 @@ impl Foreground {
     }
 
     // Distinguish a trap interrupt from a child's signal-derived exit status.
-    fn wait_job(&mut self, index: usize) -> io::Result<Result<u8, u8>> {
-        let job = &mut self.jobs[index];
+    fn wait_job(&mut self, index: usize, notify: bool) -> io::Result<Result<u8, u8>> {
         let code = loop {
             if let Some(signal) = crate::traps::pending() {
                 return Ok(Err(signal as u8));
             }
+            self.notify_during_wait(notify)?;
+            let job = &mut self.jobs[index];
             if let Some(code) = job.done {
                 break code;
             }
@@ -536,11 +556,11 @@ mod tests {
             pids.push(jobs.last_background.unwrap().to_string());
             jobs.jobs.last_mut().unwrap().pipeline.wait().unwrap();
         }
-        assert_eq!(jobs.wait_background(&pids[..1]).unwrap(), 127);
+        assert_eq!(jobs.wait_background(&pids[..1], false).unwrap(), 127);
         assert_eq!(jobs.last_background.unwrap().to_string(), pids[2]);
-        assert_eq!(jobs.wait_background(&pids[1..2]).unwrap(), 1);
-        assert_eq!(jobs.wait_background(&pids[2..]).unwrap(), 1);
-        assert_eq!(jobs.wait_background(&pids[2..]).unwrap(), 127);
+        assert_eq!(jobs.wait_background(&pids[1..2], false).unwrap(), 1);
+        assert_eq!(jobs.wait_background(&pids[2..], false).unwrap(), 1);
+        assert_eq!(jobs.wait_background(&pids[2..], false).unwrap(), 127);
         assert_eq!(jobs.last_background.unwrap().to_string(), pids[2]);
     }
 }

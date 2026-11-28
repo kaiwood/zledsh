@@ -1932,7 +1932,12 @@ impl<'a> Invocation<'a> {
                             self.options.notify && self.options.monitor.unwrap_or(false),
                         ),
                         "bg" => jobs.background(selector),
-                        "wait" => jobs.wait_background(args),
+                        "wait" => jobs.wait_background(
+                            args,
+                            self.options.interactive
+                                && self.options.notify
+                                && self.options.monitor.unwrap_or(false),
+                        ),
                         _ => jobs
                             .listing(args)
                             .and_then(|text| descriptors[1].write(&text))

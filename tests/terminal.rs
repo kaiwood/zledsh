@@ -293,3 +293,16 @@ fn notify_reports_completion_while_interactive_input_is_idle() {
         tty.finish();
     }
 }
+
+#[test]
+fn notify_reports_other_jobs_during_wait() {
+    let mut tty = Terminal::start("wait-notify> ", &[], |_| {});
+    tty.expect("wait-notify> ");
+    // Hold the selected job until the harness observes the other job's notice.
+    tty.send("set -b; (n=0; while [ ! -f release ] && [ \"$n\" -lt 400 ]; do n=$((n+1)); /bin/sleep 0.05; done) & slow=$!; /bin/sleep 0.1 & wait \"$slow\"; printf 'released\\n'\n");
+    tty.expect("[2] Done ");
+    std::fs::write(tty.home().join("release"), b"").unwrap();
+    tty.expect("\r\nreleased\r\n");
+    tty.expect("wait-notify> ");
+    tty.finish();
+}
