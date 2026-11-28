@@ -366,6 +366,27 @@ read a b c; printf '%s:<%s>:<%s>:<%s>\n' "$?" "$a" "$b" "$c"
 }
 
 #[test]
+fn read_d_accepts_a_native_byte_and_leaves_the_remaining_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .args([
+                "-c",
+                r#"read -r -d "$1" first; read -r second; printf '<%s><%s>' "$first" "$second""#,
+                "fixture",
+            ])
+            .arg(std::ffi::OsStr::from_bytes(b"\xe9")),
+        b"left\xff\xe9right\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"<left\xff><right>");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
 fn read_d_handles_nul_and_single_byte_delimiters_without_reading_ahead() {
     let home = tempfile::tempdir().unwrap();
     let input = home.path().join("data");

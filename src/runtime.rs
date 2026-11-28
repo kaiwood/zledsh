@@ -1237,7 +1237,7 @@ impl<'a> Invocation<'a> {
         }
         let text_args = if matches!(
             name,
-            "exec" | "export" | "cd" | "set" | "printf" | "readonly"
+            "exec" | "export" | "cd" | "set" | "printf" | "readonly" | "read"
         ) {
             Vec::new()
         } else {
@@ -1652,7 +1652,7 @@ impl<'a> Invocation<'a> {
             }
             "read" => {
                 self.status = match read_from(&descriptors[0], input, |reader| {
-                    self.read(args, reader, &descriptors)
+                    self.read(&argv[1..], reader, &descriptors)
                 }) {
                     Ok(complete) => u8::from(!complete),
                     Err(error) => {
@@ -2576,7 +2576,7 @@ impl<'a> Invocation<'a> {
 
     fn read(
         &mut self,
-        args: &[String],
+        args: &[OsString],
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) -> Result<bool, String> {
@@ -2584,9 +2584,9 @@ impl<'a> Invocation<'a> {
         let mut delimiter = b'\n';
         let mut names = args;
         while let [flag, rest @ ..] = names {
-            match flag.as_str() {
-                "-r" => raw = true,
-                "-d" | "-rd" | "-dr" => {
+            match flag.to_str() {
+                Some("-r") => raw = true,
+                Some("-d" | "-rd" | "-dr") => {
                     raw |= flag != "-d";
                     let (value, rest) = rest.split_first().ok_or("-d requires a delimiter")?;
                     delimiter = match value.as_bytes() {
@@ -2597,7 +2597,7 @@ impl<'a> Invocation<'a> {
                     names = rest;
                     continue;
                 }
-                "--" => {
+                Some("--") => {
                     names = rest;
                     break;
                 }
@@ -2605,6 +2605,7 @@ impl<'a> Invocation<'a> {
             }
             names = rest;
         }
+        let names = text_operands(names)?;
         if names.is_empty() || names.iter().any(|name| !valid_name(name)) {
             return Err("expected read [-r] [-d delimiter] name [name ...]".into());
         }
