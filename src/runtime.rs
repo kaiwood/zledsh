@@ -271,6 +271,10 @@ impl<'a> Invocation<'a> {
             variables: HashMap::from([
                 ("IFS".into(), DEFAULT_IFS.as_bytes().to_vec()),
                 ("OPTIND".into(), b"1".to_vec()),
+                (
+                    "PPID".into(),
+                    unsafe { libc::getppid() }.to_string().into_bytes(),
+                ),
             ]),
             arrays: HashMap::new(),
             aliases: HashMap::new(),

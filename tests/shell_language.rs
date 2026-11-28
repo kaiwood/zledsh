@@ -67,6 +67,23 @@ exit 17
 }
 
 // Shell Command Language 2.6.2: null and unset tests differ.
+// POSIX.1-2024 2.5.3: PPID is initialized by the shell, not the environment.
+#[test]
+fn parent_pid_is_initialized_and_inherited_by_subshells() {
+    let home = tempfile::tempdir().unwrap();
+    let pid = std::process::id();
+    assert_output(
+        shell(home.path())
+            .env("PPID", "not-the-parent")
+            .args(["-c", r#"printf '%s\n' "$PPID"; (printf '%s\n' "$PPID"); printf '%s\n' "$(printf '%s' "$PPID")""#])
+            .output()
+            .unwrap(),
+        0,
+        &format!("{pid}\n{pid}\n{pid}\n"),
+        "",
+    );
+}
+
 // POSIX.1-2024 2.5.2: native workers retain the invoked shell's PID.
 #[test]
 fn shell_pid_is_stable_in_subshells_substitutions_and_pipeline_stages() {
