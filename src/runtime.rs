@@ -37,7 +37,7 @@ struct Fragment {
 
 type Field = Vec<Fragment>;
 
-fn login_home(login: &str) -> Option<String> {
+fn login_home(login: &str) -> Option<Vec<u8>> {
     let login = CString::new(login).ok()?;
     let mut buffer = vec![0u8; 1024];
     loop {
@@ -64,10 +64,7 @@ fn login_home(login: &str) -> Option<String> {
                 return None;
             }
             // SAFETY: pw_dir points into the live result buffer.
-            return unsafe { CStr::from_ptr(home) }
-                .to_str()
-                .ok()
-                .map(str::to_owned);
+            return Some(unsafe { CStr::from_ptr(home) }.to_bytes().to_vec());
         }
     }
 }
@@ -3167,15 +3164,18 @@ impl<'a> Invocation<'a> {
                     let home = if *assignment_only && !assignment {
                         None
                     } else if login.is_empty() {
-                        self.variable("HOME")
+                        self.variable_os("HOME").map(OsString::into_vec)
                     } else {
                         login_home(login)
                     };
                     if let Some(mut home) = home {
-                        if *followed_by_slash && home.ends_with('/') {
+                        if *followed_by_slash && home.ends_with(b"/") {
                             home.pop();
                         }
-                        field.push(protected(&home));
+                        field.push(Fragment {
+                            text: home,
+                            origin: Origin::Quoted,
+                        });
                     } else {
                         field.push(Fragment {
                             text: format!("~{login}").into_bytes(),
