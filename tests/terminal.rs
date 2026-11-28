@@ -17,7 +17,7 @@ fn signals_and_resume(suffix: &str) {
     tty.send(&command);
     tty.expect("foreground ready\r\n");
     tty.send("\x1a");
-    tty.expect("Stopped\r\n");
+    tty.expect(" Stopped (");
     tty.expect("jobs> ");
     tty.send("fg\n");
     tty.expect("fg\x1b[?2004l\r\n");
@@ -47,10 +47,10 @@ fn stopped_job_can_run_in_background_and_return_to_foreground() {
     tty.send("./probe --exact pty::job_control_probe --nocapture\n");
     tty.expect("worker ready\r\n");
     tty.send("\x1a");
-    tty.expect("Stopped\r\n");
+    tty.expect(" Stopped (");
     tty.expect("job> ");
     tty.send("jobs\n");
-    tty.expect("[1] Stopped ");
+    tty.expect("[1] + Stopped ");
     tty.expect("job> ");
     tty.send("bg %1\n");
     let background = tty.expect("job> ");
@@ -58,7 +58,7 @@ fn stopped_job_can_run_in_background_and_return_to_foreground() {
         tty.expect("worker resumed\r\n");
     }
     tty.send("jobs\n");
-    tty.expect("[1] Running ");
+    tty.expect("[1] + Running ");
     tty.expect("job> ");
     tty.send("fg %1\n");
     tty.expect("fg %1\x1b[?2004l\r\n");
@@ -86,7 +86,7 @@ fn last_background_pid_tracks_bg_but_not_fg() {
     tty.send("before=$!; printf '%s' \"$before\" > before\n");
     tty.expect("pid> ");
     tty.send(": | ./stop bg-pid 19\n");
-    tty.expect("Stopped\r\n");
+    tty.expect(" Stopped (");
     tty.expect("pid> ");
     tty.send("bg; printf '%s:%s:%s' \"$?\" \"$!\" \"${!}\" > after-bg; wait \"$!\"; printf '%s' \"$?\" > waited\n");
     tty.expect("pid> ");
@@ -98,7 +98,7 @@ fn last_background_pid_tracks_bg_but_not_fg() {
     assert_eq!(read("waited"), "19");
 
     tty.send("./stop fg-pid 23\n");
-    tty.expect("Stopped\r\n");
+    tty.expect(" Stopped (");
     tty.expect("pid> ");
     tty.send("fg; printf '%s:%s' \"$?\" \"$!\" > after-fg; kill \"$before\"; wait \"$before\"\n");
     tty.expect("pid> ");
@@ -134,13 +134,13 @@ fn jobs_selects_a_stopped_current_job_and_a_running_previous_job() {
     });
     tty.expect("select> ");
     tty.send("./stop\n");
-    tty.expect("Stopped\r\n");
+    tty.expect(" Stopped (");
     tty.expect("select> ");
     tty.send("/bin/sleep 30 &\n");
     tty.expect("select> ");
     tty.send("jobs %%; jobs %-\n");
-    tty.expect("\r\n[1] Stopped ");
-    tty.expect("\r\n[2] Running ");
+    tty.expect("\r\n[1] + Stopped ");
+    tty.expect("\r\n[2] - Running ");
     tty.expect("select> ");
     tty.send("fg %%; printf 'resumed=%s\\n' \"$?\"\n");
     tty.expect("\r\nresumed=9\r\n");
@@ -157,7 +157,7 @@ fn completion_notice_is_printed_once_and_preserves_the_wait_status() {
     // Wait for a later foreground command to return so the first job can
     // complete before the next prompt, without needing an idle redraw.
     tty.send("exit 23 & saved=$!; /bin/sleep 0.2\n");
-    tty.expect("\r\n[1] Done(23) ");
+    tty.expect("\r\n[1]   Done(23) ");
     tty.expect("notice> ");
     tty.send(":\n");
     let next_prompt = tty.expect("notice> ");
@@ -234,7 +234,7 @@ fn bg_resumes_multiple_suspended_jobs_and_continues_after_a_missing_job() {
     tty.expect("multi-bg> ");
     for (file, status) in [("first", 7), ("second", 9)] {
         tty.send(&format!("./stop {file} {status}\n"));
-        tty.expect("Stopped\r\n");
+        tty.expect(" Stopped (");
         tty.expect("multi-bg> ");
     }
     tty.send("bg %1 %99 %2; printf 'bg:%s\\n' \"$?\"; wait %1; printf 'first:%s\\n' \"$?\"; wait %2; printf 'second:%s\\n' \"$?\"\n");
@@ -286,7 +286,7 @@ fn notify_reports_completion_while_interactive_input_is_idle() {
         tty.expect("[1] ");
         tty.expect("notify> ");
         // No subsequent input is sent until the shell has reported completion.
-        tty.expect("[1] Done ");
+        tty.expect("[1]   Done ");
         tty.send("wait \"$pid\"; printf 'wait:%s\\n' \"$?\"\n");
         tty.expect("\r\nwait:0\r\n");
         tty.expect("notify> ");
@@ -300,7 +300,7 @@ fn notify_reports_other_jobs_during_wait() {
     tty.expect("wait-notify> ");
     // Hold the selected job until the harness observes the other job's notice.
     tty.send("set -b; (n=0; while [ ! -f release ] && [ \"$n\" -lt 400 ]; do n=$((n+1)); /bin/sleep 0.05; done) & slow=$!; /bin/sleep 0.1 & wait \"$slow\"; printf 'released\\n'\n");
-    tty.expect("[2] Done ");
+    tty.expect("[2]   Done ");
     std::fs::write(tty.home().join("release"), b"").unwrap();
     tty.expect("\r\nreleased\r\n");
     tty.expect("wait-notify> ");
@@ -367,7 +367,7 @@ fn stopped_background_job_notifies_and_first_exit_warns() {
     });
     tty.expect("stopped-exit> ");
     tty.send("set -b; ./pause-task &\n");
-    tty.expect("[1] Stopped ./pause-task");
+    tty.expect("[1] + Stopped (SIGSTOP) ./pause-task");
     tty.send("exit 0\n");
     tty.expect("exit: there are stopped jobs");
     tty.expect("stopped-exit> ");
@@ -397,7 +397,7 @@ fn stopping_one_foreground_pipeline_member_suspends_the_pipeline_and_skips_list_
     });
     tty.expect("stop-one> ");
     tty.send("./stop-one | /bin/cat; printf wrong > tail\n");
-    tty.expect("Stopped\r\n");
+    tty.expect(" Stopped (");
     tty.expect("stop-one> ");
     assert!(!tty.home().join("tail").exists());
     tty.send("fg %./stop-one\n");
@@ -417,7 +417,7 @@ fn terminal_read_stops_a_background_job_until_fg_restores_access() {
     tty.expect("ttin> ");
     let shell_group = tty.foreground_group();
     tty.send("set -b; ./read-one &\n");
-    tty.expect("[1] Stopped ./read-one");
+    tty.expect("[1] + Stopped (SIGTTIN) ./read-one");
     tty.send("fg %./read-one\n");
     tty.expect("fg %./read-one\r\n");
     pty::until(|| (tty.foreground_group() != shell_group).then_some(()));
@@ -438,7 +438,7 @@ fn foregrounding_removes_the_old_job_number_and_waitable_pid() {
     });
     tty.expect("fg-id> ");
     tty.send("set -b; ./finish-task & saved=$!\n");
-    tty.expect("[1] Stopped ./finish-task");
+    tty.expect("[1] + Stopped (SIGSTOP) ./finish-task");
     tty.send("fg %% ; printf 'fg:%s\\n' \"$?\"; wait \"$saved\"; printf 'wait:%s\\n' \"$?\"; jobs %1 >/dev/null 2>&1; printf 'jobs:%s\\n' \"$?\"\n");
     tty.expect("\r\nfg:17\r\nwait:127\r\njobs:1\r\n");
     tty.expect("fg-id> ");
@@ -455,9 +455,113 @@ fn monitored_background_pipeline_notifies_when_one_member_stops() {
     });
     tty.expect("stop-bg> ");
     tty.send("set -b; ./stop-stage | /bin/cat &\n");
-    tty.expect("[1] Stopped ./stop-stage");
+    tty.expect("[1] + Stopped (SIGSTOP) ./stop-stage");
     tty.send("fg %1\n");
     tty.expect("\r\ncontinued\r\n");
     tty.expect("stop-bg> ");
+    tty.finish();
+}
+
+#[test]
+fn tostop_survives_a_foreground_command_and_stops_background_writes() {
+    let mut tty = Terminal::start("ttou> ", &[("TERM", "dumb")], |_| {});
+    tty.expect("ttou> ");
+    tty.send("stty tostop; set -b; /bin/echo write-after-fg &\n");
+    tty.expect("[1] + Stopped (SIGTTOU) /bin/echo");
+    tty.send("fg %1\n");
+    tty.expect("\r\nwrite-after-fg\r\n");
+    tty.expect("ttou> ");
+    tty.send("stty -tostop\n");
+    tty.expect("ttou> ");
+    tty.finish();
+}
+
+#[test]
+fn without_notify_a_stop_notice_waits_for_the_next_prompt() {
+    let mut tty = Terminal::start("defer> ", &[("TERM", "dumb")], |_| {});
+    tty.expect("defer> ");
+    tty.send("/bin/sleep 30 & pid=$!; kill -STOP \"$pid\"; while :; do jobs %1 > job-state; grep -q 'Stopped' job-state && break; done; printf 'command-finished\\n'\n");
+    let before = tty.expect("\r\ncommand-finished\r\n");
+    assert!(!before.contains("[1] + Stopped"), "{before:?}");
+    tty.expect("[1] + Stopped (SIGSTOP) /bin/sleep");
+    tty.expect("defer> ");
+    tty.send("kill -KILL %1; wait \"$pid\"; printf 'wait:%s\\n' \"$?\"\n");
+    tty.expect("\r\nwait:137\r\n");
+    tty.expect("defer> ");
+    tty.finish();
+}
+
+#[test]
+fn child_only_stop_is_relayed_by_a_monitored_and_or_worker() {
+    let mut tty = Terminal::start("relay> ", &[("TERM", "dumb")], |home| {
+        executable(&home.join("stop-child"), "kill -STOP \"$$\"\nexit 0\n");
+    });
+    tty.expect("relay> ");
+    tty.send("set -b; ./stop-child && printf 'list-continued\\n' &\n");
+    tty.expect("[1] + Stopped (SIGSTOP) ./stop-child");
+    tty.send("fg %1\n");
+    tty.expect("\r\nlist-continued\r\n");
+    tty.expect("relay> ");
+    tty.finish();
+}
+
+#[test]
+fn stopping_the_shell_during_a_builtin_does_not_create_a_job_for_the_shell() {
+    let mut tty = Terminal::start(
+        "self-stop> ",
+        &[("ZLEDSH_TEST_SESSION_LEADER", "1")],
+        |_| {},
+    );
+    tty.expect("self-stop> ");
+    let pid = tty.foreground_group();
+    tty.send("kill -STOP \"$$\"; jobs > jobs-after; printf 'shell-continued\\n'\n");
+    pty::until(|| {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .trim_start()
+            .starts_with('T')
+            .then_some(())
+    });
+    assert!(!tty.home().join("jobs-after").exists());
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    tty.expect("\r\nshell-continued\r\n");
+    tty.expect("self-stop> ");
+    assert_eq!(std::fs::read(tty.home().join("jobs-after")).unwrap(), b"");
+    tty.finish();
+}
+
+#[test]
+fn job_markers_follow_stop_resume_and_signal_termination() {
+    let mut tty = Terminal::start("markers> ", &[("TERM", "dumb")], |_| {});
+    tty.expect("markers> ");
+    tty.send("/bin/sleep 30 & first=$!; /bin/sleep 31 & second=$!; jobs > running\n");
+    tty.expect("markers> ");
+    assert_eq!(
+        std::fs::read_to_string(tty.home().join("running")).unwrap(),
+        "[1] - Running /bin/sleep 30\n[2] + Running /bin/sleep 31\n"
+    );
+    tty.send("set -b; kill -STOP %1\n");
+    tty.expect("[1] + Stopped (SIGSTOP)");
+    tty.send("kill -STOP %2\n");
+    tty.expect("[2] + Stopped (SIGSTOP)");
+    tty.send("jobs > stopped; bg %2; jobs > resumed\n");
+    tty.expect("markers> ");
+    pty::until(|| tty.home().join("resumed").is_file().then_some(()));
+    assert_eq!(
+        std::fs::read_to_string(tty.home().join("stopped")).unwrap(),
+        "[1] - Stopped (SIGSTOP) /bin/sleep 30\n[2] + Stopped (SIGSTOP) /bin/sleep 31\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tty.home().join("resumed")).unwrap(),
+        "[1] + Stopped (SIGSTOP) /bin/sleep 30\n[2] - Running /bin/sleep 31\n"
+    );
+    tty.send("kill -TERM %2\n");
+    tty.expect("[2]   Terminated (SIGTERM) /bin/sleep 31");
+    tty.send("jobs %2; wait \"$second\"; printf 'removed:%s\\n' \"$?\"; kill -KILL %1; wait \"$first\"\n");
+    tty.expect("\r\nremoved:127\r\n");
+    tty.expect("markers> ");
     tty.finish();
 }

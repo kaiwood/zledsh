@@ -458,7 +458,10 @@ enum Member {
 
 pub(crate) enum Outcome {
     Stopped(u8),
-    Exited { code: u8, signaled: bool },
+    Exited {
+        code: u8,
+        signal: Option<libc::c_int>,
+    },
 }
 
 impl Pipeline {
@@ -545,6 +548,47 @@ impl Pipeline {
         }
     }
 
+    // A monitored list worker shares its children's process group. Relay
+    // a child-only stop so the parent shell can observe and resume the job.
+    pub fn wait_relaying_stops(&mut self) -> io::Result<Outcome> {
+        loop {
+            let mut stopped = false;
+            let mut live = false;
+            for (pid, member) in &mut self.children {
+                if matches!(member, Member::Done(_)) {
+                    continue;
+                }
+                loop {
+                    let (ready, status) =
+                        wait_pid(*pid, libc::WNOHANG | libc::WUNTRACED | libc::WCONTINUED)?;
+                    if ready == 0 {
+                        break;
+                    }
+                    if libc::WIFSTOPPED(status) {
+                        *member = Member::Stopped(libc::WSTOPSIG(status) as u8);
+                    } else if libc::WIFCONTINUED(status) {
+                        *member = Member::Running;
+                    } else {
+                        *member = Member::Done(status);
+                        break;
+                    }
+                }
+                stopped |= matches!(member, Member::Stopped(_));
+                live |= !matches!(member, Member::Done(_));
+            }
+            if !live {
+                return self.wait();
+            }
+            if stopped {
+                if unsafe { libc::raise(libc::SIGSTOP) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                self.resumed();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     pub fn wait(&mut self) -> io::Result<Outcome> {
         Ok(self
             .collect(false, false)?
@@ -594,7 +638,7 @@ impl Pipeline {
                 };
                 return Ok(Some(Outcome::Exited {
                     code: status_code(status),
-                    signaled: status.signal().is_some(),
+                    signal: status.signal(),
                 }));
             }
             // Drain queued continue/exit events even when every live member

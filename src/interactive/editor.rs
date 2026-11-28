@@ -15,6 +15,7 @@ use crate::terminal_modes::{
 use crate::transcript;
 
 pub(super) struct EditorTerminal {
+    initial: libc::termios,
     original: libc::termios,
     editor: libc::termios,
     kills: KillRing,
@@ -27,6 +28,7 @@ impl EditorTerminal {
         }
         let original = attributes()?;
         Ok(Self {
+            initial: original,
             original,
             editor: editor_attributes(original),
             kills: KillRing::default(),
@@ -53,6 +55,8 @@ impl EditorTerminal {
         shell: &mut Invocation<'_>,
         draft: String,
     ) -> io::Result<(Line, bool)> {
+        self.original = attributes()?;
+        self.editor = editor_attributes(self.original);
         set_attributes(&self.editor)?;
         let mut stderr = io::stderr().lock();
         let kills = (!history.paused).then_some(&mut self.kills);
@@ -87,7 +91,7 @@ impl EditorTerminal {
 
 impl Drop for EditorTerminal {
     fn drop(&mut self) {
-        restore_attributes(&self.original);
+        restore_attributes(&self.initial);
     }
 }
 

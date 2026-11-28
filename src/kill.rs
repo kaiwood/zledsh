@@ -39,7 +39,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Action<'_>, String> {
     Ok(Action::Send(signal, operands))
 }
 
-fn names() -> impl Iterator<Item = (&'static str, libc::c_int)> {
+pub(crate) fn names() -> impl Iterator<Item = (&'static str, libc::c_int)> {
     let standard = crate::traps::SIGNALS
         .iter()
         .copied()

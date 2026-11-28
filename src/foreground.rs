@@ -8,6 +8,7 @@ pub(crate) struct Foreground {
     shell_group: Option<libc::pid_t>,
     jobs: Vec<Job>,
     next: usize,
+    activity: usize,
     retained_statuses: usize,
     pub last_background: Option<libc::pid_t>,
     warned_stopped_exit: bool,
@@ -48,6 +49,7 @@ impl Foreground {
             shell_group: None,
             jobs: Vec::new(),
             next: 1,
+            activity: 0,
             retained_statuses: usize::try_from(unsafe { libc::sysconf(libc::_SC_CHILD_MAX) })
                 .ok()
                 .filter(|&limit| limit > 0)
@@ -75,11 +77,14 @@ impl Foreground {
                     job.pipeline.poll()?
                 };
                 match outcome {
-                    Some(Outcome::Exited { code, .. }) => {
-                        job.done = Some(code);
+                    Some(Outcome::Exited { code, signal }) => {
+                        job.done = Some((code, signal));
                         job.stopped = false;
                     }
-                    Some(Outcome::Stopped(_)) if !job.stopped => {
+                    Some(Outcome::Stopped(code)) if !job.stopped => {
+                        self.activity += 1;
+                        job.activity = self.activity;
+                        job.stop_signal = i32::from(code - 128);
                         job.stopped = true;
                         job.stop_notice = true;
                     }
@@ -130,8 +135,11 @@ impl Foreground {
     fn add(&mut self, pipeline: Pipeline, modes: Option<libc::termios>, label: String) -> usize {
         let id = self.next;
         self.next += 1;
+        self.activity += 1;
         self.jobs.push(Job {
             id,
+            activity: self.activity,
+            stop_signal: libc::SIGTSTP,
             pipeline,
             stopped: modes.is_some(),
             done: None,
@@ -154,17 +162,14 @@ impl Foreground {
     }
 
     fn report_completions(&mut self) {
-        for job in &mut self.jobs {
-            if let Some(code) = job.done.filter(|_| !job.notified) {
-                eprintln!(
-                    "[{}] {} {}",
-                    job.id,
-                    done_state(code),
-                    job.pipeline.last_pid()
-                );
+        let (current, previous) = self.current_jobs();
+        for (index, job) in self.jobs.iter_mut().enumerate() {
+            let marker = job_marker(index, current, previous);
+            if job.done.is_some() && !job.notified {
+                eprintln!("{}", job.status_line(marker, false));
                 job.notified = true;
             } else if job.stopped && std::mem::take(&mut job.stop_notice) {
-                eprintln!("[{}] Stopped {}", job.id, job.label);
+                eprintln!("{}", job.status_line(marker, false));
             }
         }
     }
@@ -202,9 +207,10 @@ impl Foreground {
     pub fn listing(&mut self, args: &[String]) -> io::Result<String> {
         use std::fmt::Write;
 
-        let (pids_only, selectors) = match args {
-            [option, rest @ ..] if option == "-p" => (true, rest),
-            _ => (false, args),
+        let (pids_only, long, selectors) = match args {
+            [option, rest @ ..] if option == "-p" => (true, false, rest),
+            [option, rest @ ..] if option == "-l" => (false, true, rest),
+            _ => (false, false, args),
         };
         let selectors = match selectors {
             [option, rest @ ..] if option == "--" => rest,
@@ -222,6 +228,7 @@ impl Foreground {
                 .collect::<io::Result<Vec<_>>>()?
         };
         let mut output = String::new();
+        let (current, previous) = self.current_jobs();
         for &index in &indices {
             let job = &self.jobs[index];
             if pids_only {
@@ -232,18 +239,12 @@ impl Foreground {
                 writeln!(output, "{pid}").unwrap();
                 continue;
             }
-            let state = if let Some(code) = job.done {
-                done_state(code)
-            } else if job.stopped {
-                "Stopped".into()
-            } else {
-                "Running".into()
-            };
-            output.push_str(&format!(
-                "[{}] {state} {}\n",
-                job.id,
-                job.pipeline.last_pid()
-            ));
+            writeln!(
+                output,
+                "{}",
+                job.status_line(job_marker(index, current, previous), long)
+            )
+            .unwrap();
         }
         if pids_only {
             return Ok(output);
@@ -258,22 +259,29 @@ impl Foreground {
         Ok(output)
     }
 
+    fn current_jobs(&self) -> (Option<usize>, Option<usize>) {
+        let newest = |excluded| {
+            self.jobs
+                .iter()
+                .enumerate()
+                .filter(|(index, job)| Some(*index) != excluded && job.done.is_none())
+                .max_by_key(|(_, job)| (job.stopped, job.activity))
+                .map(|(index, _)| index)
+        };
+        let current = newest(None);
+        (current, newest(current))
+    }
+
     fn select(&self, selector: Option<&str>, include_done: bool) -> io::Result<usize> {
         let eligible = |job: &Job| include_done || job.done.is_none();
         let index = match selector {
             None | Some("%" | "%+" | "%%" | "%-") => {
-                // A suspended job takes precedence over a running job.
-                let matching = |stopped| {
-                    self.jobs
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .filter(move |(_, job)| job.done.is_none() && job.stopped == stopped)
-                        .map(|(index, _)| index)
-                };
-                matching(true)
-                    .chain(matching(false))
-                    .nth(usize::from(selector == Some("%-")))
+                let (current, previous) = self.current_jobs();
+                if selector == Some("%-") {
+                    previous
+                } else {
+                    current
+                }
             }
             Some(value)
                 if value
@@ -325,6 +333,8 @@ impl Foreground {
         let job = &mut self.jobs[index];
         if job.stopped {
             job.resume()?;
+            self.activity += 1;
+            job.activity = self.activity;
             self.last_background = Some(job.pipeline.last_pid());
         }
         Ok(0)
@@ -377,7 +387,7 @@ impl Foreground {
             for &index in candidates {
                 let job = &mut self.jobs[index];
                 let code = match job.done {
-                    Some(code) => code,
+                    Some((code, _)) => code,
                     None => match job.pipeline.poll()? {
                         Some(Outcome::Exited { code, .. }) => code,
                         _ => continue,
@@ -398,7 +408,7 @@ impl Foreground {
             }
             self.notify_during_wait(notify)?;
             let job = &mut self.jobs[index];
-            if let Some(code) = job.done {
+            if let Some((code, _)) = job.done {
                 break code;
             }
             if let Some(Outcome::Exited { code, .. }) = job.pipeline.poll()? {
@@ -445,8 +455,8 @@ impl Foreground {
             });
             let result = job.wait();
             let code = match result {
-                Ok(Outcome::Exited { code, signaled }) => {
-                    if signaled {
+                Ok(Outcome::Exited { code, signal }) => {
+                    if signal.is_some() {
                         unsafe { libc::kill(-group, libc::SIGKILL) };
                     }
                     code
@@ -528,14 +538,18 @@ impl Foreground {
                 let modes = attributes()?;
                 terminal.restore()?;
                 self.add(job, Some(modes), label);
+                let job = self.jobs.last_mut().unwrap();
+                job.stop_signal = i32::from(code - 128);
+                eprintln!("\n{}", job.status_line('+', false));
                 self.suspended_foreground = true;
-                eprintln!("\nStopped");
                 Ok(code)
             }
-            Outcome::Exited { code, signaled } => {
-                terminal.restore()?;
-                if signaled {
+            Outcome::Exited { code, signal } => {
+                if signal.is_some() {
+                    terminal.restore()?;
                     eprintln!();
+                } else {
+                    terminal.reclaim()?;
                 }
                 Ok(code)
             }
@@ -558,6 +572,12 @@ impl ShellTerminal {
         })
     }
 
+    fn reclaim(mut self) -> io::Result<()> {
+        give_terminal(self.group)?;
+        self.restored = true;
+        Ok(())
+    }
+
     fn restore(mut self) -> io::Result<()> {
         give_terminal(self.group)?;
         set_attributes(&self.modes)?;
@@ -576,10 +596,12 @@ impl Drop for ShellTerminal {
 
 struct Job {
     id: usize,
+    activity: usize,
+    stop_signal: libc::c_int,
     pipeline: Pipeline,
     modes: Option<libc::termios>,
     stopped: bool,
-    done: Option<u8>,
+    done: Option<(u8, Option<libc::c_int>)>,
     notified: bool,
     stop_notice: bool,
     label: String,
@@ -588,6 +610,26 @@ struct Job {
 }
 
 impl Job {
+    fn status_line(&self, marker: char, long: bool) -> String {
+        let state = match self.done {
+            Some((_, Some(signal))) => format!("Terminated ({})", signal_name(signal)),
+            Some((code, None)) => done_state(code),
+            None if self.stopped => format!("Stopped ({})", signal_name(self.stop_signal)),
+            None => "Running".into(),
+        };
+        let pid = if long {
+            format!(
+                "{} ",
+                self.pipeline
+                    .group
+                    .unwrap_or_else(|| self.pipeline.last_pid())
+            )
+        } else {
+            String::new()
+        };
+        format!("[{}] {marker} {pid}{state} {}", self.id, self.label)
+    }
+
     fn resume(&mut self) -> io::Result<()> {
         cvt(unsafe { libc::kill(-self.pipeline.group.unwrap(), libc::SIGCONT) })?;
         self.pipeline.resumed();
@@ -603,6 +645,25 @@ fn job_label(stages: &[Stage]) -> String {
         .filter(|label| !label.is_empty())
         .collect::<Vec<_>>()
         .join(" | ")
+}
+
+fn job_marker(index: usize, current: Option<usize>, previous: Option<usize>) -> char {
+    if Some(index) == current {
+        '+'
+    } else if Some(index) == previous {
+        '-'
+    } else {
+        ' '
+    }
+}
+
+fn signal_name(signal: libc::c_int) -> String {
+    crate::kill::names()
+        .find(|&(_, number)| number == signal)
+        .map_or_else(
+            || format!("signal {signal}"),
+            |(name, _)| format!("SIG{name}"),
+        )
 }
 
 fn done_state(code: u8) -> String {

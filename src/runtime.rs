@@ -176,6 +176,7 @@ pub(crate) struct Invocation<'a> {
     inherited_background_pid: Option<libc::pid_t>,
     shell_pid: u32,
     shell_worker: bool,
+    relay_job_stops: bool,
     script_depth: u8,
     sourced_depth: u8,
     loop_depth: usize,
@@ -317,6 +318,7 @@ impl<'a> Invocation<'a> {
             inherited_background_pid: None,
             shell_pid: std::process::id(),
             shell_worker: false,
+            relay_job_stops: false,
             script_depth: 0,
             sourced_depth: 0,
             loop_depth: 0,
@@ -2883,7 +2885,12 @@ impl<'a> Invocation<'a> {
         }
         let (mut job, gate) = process::Pipeline::start(stages, false, self.options.pipefail)?;
         drop(gate);
-        match job.wait()? {
+        let outcome = if self.relay_job_stops {
+            job.wait_relaying_stops()?
+        } else {
+            job.wait()?
+        };
+        match outcome {
             process::Outcome::Exited { code, .. } | process::Outcome::Stopped(code) => Ok(code),
         }
     }
@@ -3369,6 +3376,7 @@ impl<'a> Invocation<'a> {
         shell.status = saved.status;
         shell.inherited_background_pid = saved.last_background_pid;
         if let Some(closed) = closed {
+            shell.relay_job_stops = shell.options.monitor.unwrap_or(false);
             let descriptors = worker_descriptors(closed);
             shell.persistent_fds = descriptors.clone();
             let mut input = BufReader::with_capacity(1, process::Stdin);
