@@ -375,6 +375,21 @@ fn stopped_background_job_notifies_and_first_exit_warns() {
 }
 
 #[test]
+fn stdin_and_stderr_terminals_enable_interactivity_and_startup() {
+    let mut tty = Terminal::start("auto> ", &[], |home| {
+        std::fs::write(home.join(".zledshrc"), "startup=rc\n").unwrap();
+    });
+    tty.expect("auto> ");
+    tty.send("printf '%s:%s' \"$-\" \"$startup\" > mode\n");
+    tty.expect("auto> ");
+    let mode = std::fs::read_to_string(tty.home().join("mode")).unwrap();
+    let (flags, startup) = mode.split_once(':').unwrap();
+    assert!(flags.contains('i'), "{mode}");
+    assert_eq!(startup, "rc");
+    tty.finish();
+}
+
+#[test]
 fn session_leader_shell_initializes_foreground_terminal_group() {
     let mut tty = Terminal::start("session> ", &[("ZLEDSH_TEST_SESSION_LEADER", "1")], |_| {});
     tty.expect("session> ");

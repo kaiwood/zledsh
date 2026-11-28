@@ -279,6 +279,8 @@ fn run_command(
             load_forced_startup(options.interactive, &mut invocation, &mut input);
             let result = if invocation.exited {
                 Ok(invocation.status)
+            } else if source.is_empty() {
+                Ok(0)
             } else {
                 invocation
                     .run_command_string(&source, &mut input)

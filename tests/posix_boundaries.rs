@@ -1210,12 +1210,27 @@ fn consequences_of_shell_errors_by_utility_class_and_mode() {
         ("command not found", "./missing", false, true),
     ];
     for (label, failure, batch_exits, shell_diagnostic) in cases {
-        for mode in ["-c", "-ic"] {
-            let source = format!("{failure}\nprintf 'continued:%s\\n' \"$?\"\n");
-            let out = shell(home.path()).args([mode, &source]).output().unwrap();
-            let context = format!("{label} {mode}: {out:?}");
-            if mode == "-c" && batch_exits {
-                assert!(out.status.code().is_some_and(|code| code > 0), "{context}");
+        let source = format!("{failure}\nprintf 'continued:%s\\n' \"$?\"\n");
+        let path = home.path().join("commands");
+        fs::write(&path, &source).unwrap();
+        for (args, interactive) in [
+            (["-c", source.as_str()].as_slice(), false),
+            (["-ic", source.as_str()].as_slice(), true),
+            (["-s"].as_slice(), false),
+            (["-is"].as_slice(), true),
+            (["./commands"].as_slice(), false),
+            (["-i", "./commands"].as_slice(), true),
+        ] {
+            let out = shell(home.path())
+                .env("PS1", "")
+                .env("PS2", "")
+                .args(args)
+                .stdin(fs::File::open(&path).unwrap())
+                .output()
+                .unwrap();
+            let context = format!("{label} {args:?}: {out:?}");
+            if !interactive && batch_exits {
+                assert!(matches!(out.status.code(), Some(1..=125)), "{context}");
                 assert!(out.stdout.is_empty(), "{context}");
             } else {
                 assert_eq!(out.status.code(), Some(0), "{context}");

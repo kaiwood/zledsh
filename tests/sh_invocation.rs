@@ -1,0 +1,399 @@
+//! POSIX.1-2024 sh: invocation, input files, startup, and output streams.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Seek, SeekFrom, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::net::UnixStream;
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+fn shell(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+    command
+        .current_dir(home)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .env("HOME", home)
+        .env("TERM", "dumb");
+    command
+}
+
+fn pty() -> (File, File) {
+    let (mut master, mut slave) = (-1, -1);
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+    for fd in [&master, &slave] {
+        assert_ne!(
+            unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) },
+            -1
+        );
+    }
+    (master, slave)
+}
+
+#[test]
+fn interactivity_depends_on_input_source_and_both_terminal_descriptors_unless_forced() {
+    let home = tempfile::tempdir().unwrap();
+    let source = "printf 'mode:%s:%s\\n' \"$-\" \"${loaded-no}\"; exit\n";
+    fs::write(home.path().join(".zledshrc"), "loaded=rc\n").unwrap();
+    fs::write(home.path().join("script"), source).unwrap();
+    for (args, tty_in, tty_err, interactive) in [
+        (&[][..], false, false, false),
+        (&["-s"][..], true, false, false),
+        (&["-s"][..], false, true, false),
+        (&["-is"][..], false, false, true),
+        (&["-is"][..], true, false, true),
+        (&["-is"][..], false, true, true),
+        (&["-c", source][..], true, true, false),
+        (&["-ic", source][..], true, true, true),
+        (&["./script"][..], true, true, false),
+        (&["-i", "./script"][..], true, true, true),
+    ] {
+        let (mut master, slave) = pty();
+        let mut command = shell(home.path());
+        command.args(args).stdout(Stdio::piped());
+        command.stdin(if tty_in {
+            slave.try_clone().unwrap().into()
+        } else {
+            Stdio::piped()
+        });
+        command.stderr(if tty_err {
+            slave.into()
+        } else {
+            Stdio::piped()
+        });
+        let mut child = command.spawn().unwrap();
+        drop(command);
+        if tty_in && !args.contains(&source) && !args.contains(&"./script") {
+            master.write_all(source.as_bytes()).unwrap();
+        }
+        if let Some(mut input) = child.stdin.take() {
+            input.write_all(source.as_bytes()).unwrap();
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if std::time::Instant::now() >= deadline {
+                drop(master);
+                let _ = child.kill();
+                panic!("timed out: {args:?}, tty stdin={tty_in}, tty stderr={tty_err}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let out = child.wait_with_output().unwrap();
+        let context = format!("{args:?}, tty stdin={tty_in}, tty stderr={tty_err}: {out:?}");
+        assert_eq!(out.status.code(), Some(0), "{context}");
+        let stdout = std::str::from_utf8(&out.stdout).unwrap();
+        let fields = stdout.strip_prefix("mode:").unwrap().trim_end();
+        let (flags, startup) = fields.split_once(':').unwrap();
+        assert_eq!(flags.contains('i'), interactive, "{context}");
+        assert_eq!(startup, if interactive { "rc" } else { "no" }, "{context}");
+    }
+}
+
+#[test]
+fn prompts_trace_and_diagnostics_are_separate_from_command_output() {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = shell(home.path())
+        .env("LABEL", "fixture")
+        .env("PS1", "P1:$LABEL>")
+        .env("PS2", "P2:$LABEL>")
+        .env("PS4", "P4:$LABEL>")
+        .args(["-is"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"if true; then\nprintf 'result\\n'\nfi\nset -x\n: marker\n)\nexit 0\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"result\n");
+    let stderr = std::str::from_utf8(&out.stderr).unwrap();
+    for expected in [
+        "P1:fixture>",
+        "P2:fixture>",
+        "P4:fixture>: marker\n",
+        "zledsh:",
+    ] {
+        assert!(
+            stderr.contains(expected),
+            "missing {expected:?}: {stderr:?}"
+        );
+    }
+}
+
+#[test]
+fn command_file_lookup_prefers_cwd_and_requires_read_not_execute_permission() {
+    let home = tempfile::tempdir().unwrap();
+    let tools = home.path().join("tools");
+    fs::create_dir(&tools).unwrap();
+    let alternate = tools.join("script");
+    fs::write(&alternate, "printf wrong\n").unwrap();
+    fs::set_permissions(&alternate, fs::Permissions::from_mode(0o755)).unwrap();
+    let local = home.path().join("script");
+    fs::write(&local, "printf '%s' \"$0\"\n").unwrap();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
+    for path in ["script", "./script"] {
+        let out = shell(home.path())
+            .env("PATH", &tools)
+            .arg(path)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(out.stdout, path.as_bytes());
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o000)).unwrap();
+    // Privileged runners may bypass mode bits; test EACCES with a real denial.
+    if let Err(error) = File::open(&local) {
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        for path in ["script", "./script"] {
+            let out = shell(home.path())
+                .env("PATH", &tools)
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(matches!(out.status.code(), Some(1..=125)), "{out:?}");
+            assert!(out.stdout.is_empty(), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("Permission denied"),
+                "{out:?}"
+            );
+        }
+    }
+    fs::remove_file(&local).unwrap();
+    let out = shell(home.path())
+        .env("PATH", tools)
+        .arg("script")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(127), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(!out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn reads_long_lines_from_regular_files_fifos_and_stream_sockets() {
+    let home = tempfile::tempdir().unwrap();
+    let value = "a".repeat(256 * 1024);
+    let source = format!("value={value}\\\nend\nprintf '%s' \"${{#value}}\"\nexit\n");
+    fs::write(home.path().join("regular"), &source).unwrap();
+    symlink("regular", home.path().join("link")).unwrap();
+    let fifo = home.path().join("fifo");
+    let fifo_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), 0o600) }, 0);
+    let pipe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_CLOEXEC)
+        .open(&fifo)
+        .unwrap();
+    let (socket, writer) = UnixStream::pair().unwrap();
+    let socket = std::os::fd::OwnedFd::from(socket);
+    for (arg, writer, stdin) in [
+        ("regular", None, Stdio::null()),
+        ("link", None, Stdio::null()),
+        ("fifo", Some(pipe), Stdio::null()),
+        (
+            "-s",
+            Some(File::from(std::os::fd::OwnedFd::from(writer))),
+            Stdio::from(socket),
+        ),
+    ] {
+        let child = shell(home.path())
+            .arg(arg)
+            .stdin(stdin)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::scope(|scope| {
+            let feeder = writer.map(|mut writer| {
+                scope.spawn(|| {
+                    writer.write_all(source.as_bytes()).unwrap();
+                    // Keep the FIFO open until the whole command has been consumed;
+                    // callers do not need EOF because the source ends with exit.
+                    writer
+                })
+            });
+            let out = child.wait_with_output().unwrap();
+            if let Some(feeder) = feeder {
+                feeder.join().unwrap();
+            }
+            assert_eq!(out.status.code(), Some(0), "{arg}: {out:?}");
+            assert_eq!(
+                out.stdout,
+                (value.len() + 3).to_string().as_bytes(),
+                "{arg}"
+            );
+            assert!(out.stderr.is_empty(), "{arg}: {out:?}");
+        });
+    }
+    let out = shell(home.path()).arg("/dev/null").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn pathname_expansion_and_append_work_past_the_32_bit_offset_boundary() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("large.data");
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let offset = (1 << 32) + 17;
+    file.set_len(offset).unwrap();
+    let out = shell(home.path())
+        .args([
+            "-c",
+            "set -- *.data; printf '%s\\n' \"$@\"; printf end >> \"$1\"",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"large.data\n");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(file.metadata().unwrap().len(), offset + 3);
+    file.seek(SeekFrom::Start(offset)).unwrap();
+    let mut suffix = Vec::new();
+    io::Read::read_to_end(&mut file, &mut suffix).unwrap();
+    assert_eq!(suffix, b"end");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_is_suppressed_for_independent_real_and_effective_id_mismatches() {
+    if unsafe { libc::geteuid() } != 0 {
+        return; // Run this fixture as root in an isolated Linux container.
+    }
+    let home = tempfile::tempdir().unwrap();
+    fs::set_permissions(home.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir(home.path().join(".kward")).unwrap();
+    for (path, label) in [
+        (".kward/zledshrc", "config"),
+        (".zledshrc", "personal"),
+        ("env", "env"),
+    ] {
+        let path = home.path().join(path);
+        fs::write(&path, format!("printf '{label}\\n'\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    for (uid, gid) in [(65534, 65534), (0, 65534), (65534, 0)] {
+        let mut command = shell(home.path());
+        command.env("ENV", "$HOME/env").args([
+            "-ic", "/usr/bin/id -ru; /usr/bin/id -u; /usr/bin/id -rg; /usr/bin/id -g; printf '%s\\n' \"$-\"",
+        ]);
+        // Never run the shell with effective root. Set only child credentials.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setgroups(0, std::ptr::null()) == -1
+                    || libc::setresgid(gid, 65534, 65534) == -1
+                    || libc::setresuid(uid, 65534, 65534) == -1
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let out = command.output().unwrap();
+        let startup = if uid == gid {
+            "config\npersonal\nenv\n"
+        } else {
+            ""
+        };
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!("{startup}{uid}\n65534\n{gid}\n65534\ni\n").as_bytes()
+        );
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn expanded_env_runs_in_the_current_shell_and_bad_startup_does_not_end_it() {
+    let home = tempfile::tempdir().unwrap();
+    let env = home.path().join("env");
+    fs::write(&env, "startup=present\n)\n").unwrap();
+    let out = shell(home.path())
+        .env("ENV", "${HOME}/env")
+        .args(["-ic", "printf '%s' \"${startup-missing}\"; (exit 23)"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(23), "{out:?}");
+    assert_eq!(out.stdout, b"present");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("/env:"),
+        "{out:?}"
+    );
+
+    fs::set_permissions(&env, fs::Permissions::from_mode(0o000)).unwrap();
+    if let Err(error) = File::open(&env) {
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        let out = shell(home.path())
+            .env("ENV", &env)
+            .args(["-ic", "printf ran"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(out.stdout, b"ran");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Permission denied"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn empty_command_string_does_not_inherit_startup_failure_status() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join(".zledshrc"), "false\n").unwrap();
+    let out = shell(home.path()).args(["-ic", ""]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn clean_invocation_uses_working_directory_default_search_path_and_default_prompts() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().canonicalize().unwrap();
+    let source = home.path().join("commands");
+    fs::write(
+        &source,
+        b"if true; then\nprintf '%s\\n' \"$PWD\"\nenv > environment\nfi\nset -x\n: marker\nexit\n",
+    )
+    .unwrap();
+    let out = shell(home.path())
+        .args(["-is"])
+        .stdin(File::open(source).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, format!("{}\n", cwd.display()).as_bytes());
+    assert!(home.path().join("environment").is_file());
+    let stderr = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(stderr.starts_with("$ > "), "{stderr:?}");
+    assert!(stderr.contains("+ : marker\n"), "{stderr:?}");
+}
