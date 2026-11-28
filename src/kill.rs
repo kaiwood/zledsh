@@ -80,3 +80,36 @@ pub(crate) fn send(pid: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
         Err(io::Error::last_os_error())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, parse};
+
+    #[test]
+    fn xsi_shorthand_resolves_signal_numbers_and_keeps_negative_operand_after_double_dash() {
+        for (flag, expected) in [
+            ("-0", 0),
+            ("-1", libc::SIGHUP),
+            ("-2", libc::SIGINT),
+            ("-3", libc::SIGQUIT),
+            ("-6", libc::SIGABRT),
+            ("-9", libc::SIGKILL),
+            ("-14", libc::SIGALRM),
+            ("-15", libc::SIGTERM),
+            ("-tErM", libc::SIGTERM),
+        ] {
+            let args = [flag.into(), "--".into(), "-42".into()];
+            let Action::Send(signal, operands) = parse(&args).unwrap() else {
+                panic!("expected a send action for {flag}");
+            };
+            assert_eq!(signal, expected, "{flag}");
+            assert_eq!(operands, ["-42"], "{flag}");
+        }
+        let args = ["--".into(), "-15".into()];
+        let Action::Send(signal, operands) = parse(&args).unwrap() else {
+            panic!("expected negative process group operand");
+        };
+        assert_eq!(signal, libc::SIGTERM);
+        assert_eq!(operands, ["-15"]);
+    }
+}
