@@ -3599,7 +3599,22 @@ fn direct_name<T: AsRef<OsStr>>(mut argv: &[T]) -> Option<&str> {
 }
 
 pub(crate) fn quote_value(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+    quote_scalar(value.as_bytes())
+}
+
+fn quote_scalar(value: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(value) {
+        return format!("'{}'", text.replace('\'', "'\\''"));
+    }
+
+    use std::fmt::Write as _;
+    let mut quoted = String::from("$'");
+    // Fixed-width octal escapes cannot consume digits from the next byte.
+    for byte in value {
+        write!(quoted, "\\{byte:03o}").expect("writing to a String cannot fail");
+    }
+    quoted.push('\'');
+    quoted
 }
 
 fn valid_name(name: &str) -> bool {
