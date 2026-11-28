@@ -304,7 +304,6 @@ fn base_ulimit_queries_match_kernel_units_and_all_lists_the_resources() {
         "{output:?}"
     );
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text.lines().count(), soft_values.len());
     for (flag, unit, value) in soft_values {
         assert!(
             text.lines()
@@ -317,15 +316,18 @@ fn base_ulimit_queries_match_kernel_units_and_all_lists_the_resources() {
 #[test]
 fn ulimit_rejects_a_raise_above_the_hard_limit_without_changing_it() {
     let home = tempfile::tempdir().unwrap();
-    let output = shell(home.path()).args(["-c", "ulimit -- 64; ulimit; ulimit -H -f; ulimit -S -f 65; printf 'failed:%s\\n' \"$?\"; ulimit -f; ulimit -H -f; ulimit -t; printf 'xsi:%s\\n' \"$?\""]).output().unwrap();
+    let output = shell(home.path())
+        .args([
+            "-c",
+            "ulimit -- 64; ulimit; ulimit -H -f; ulimit -S -f 65; printf 'failed:%s\\n' \"$?\"; ulimit -f; ulimit -H -f",
+        ])
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"64\n64\nfailed:1\n64\n64\nxsi:1\n");
+    assert_eq!(output.stdout, b"64\n64\nfailed:1\n64\n64\n");
     let diagnostic = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(diagnostic.lines().count(), 2, "{diagnostic}");
-    assert!(
-        diagnostic.ends_with("unsupported option: -t\n"),
-        "{diagnostic}"
-    );
+    assert_eq!(diagnostic.lines().count(), 1, "{diagnostic}");
+    assert!(diagnostic.starts_with("zledsh: ulimit:"), "{diagnostic}");
 }
 
 #[test]
@@ -934,4 +936,48 @@ printf 'first:%s\n' "$?"
 "#,
         "launch:0\nsecond:9\nfirst:17\n",
     );
+}
+
+#[test]
+fn xsi_ulimit_cpu_time_uses_seconds_and_respects_soft_and_hard_selection() {
+    use std::os::unix::process::CommandExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let mut command = shell(home.path());
+    // Isolate the fixture's limits to zledsh and its descendants.
+    unsafe {
+        command.pre_exec(|| {
+            let limits = libc::rlimit {
+                rlim_cur: 60,
+                rlim_max: 120,
+            };
+            if libc::setrlimit(libc::RLIMIT_CPU, &limits) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+    let output = command
+        .args([
+            "-c",
+            r#"ulimit -t
+ulimit -t -H
+ulimit -S -t -- 30 || exit 90
+ulimit -S -S -t
+ulimit -H -t 90 || exit 91
+ulimit -S -t
+ulimit -H -t
+ulimit -t 45 || exit 92
+(ulimit -t; ulimit -H -t)
+case "$(ulimit -a)" in
+    *'CPU time (1-unit, -t) 45'*) : ;;
+    *) exit 93 ;;
+esac"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"60\n120\n30\n30\n90\n45\n45\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
 }

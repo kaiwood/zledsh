@@ -6,6 +6,7 @@ const RESOURCES: &[(char, &str, libc::c_int, libc::rlim_t)] = &[
     ('f', "file size", libc::RLIMIT_FSIZE as _, 512),
     ('n', "open files", libc::RLIMIT_NOFILE as _, 1),
     ('s', "stack size", libc::RLIMIT_STACK as _, 1024),
+    ('t', "CPU time", libc::RLIMIT_CPU as _, 1),
     ('v', "address space", libc::RLIMIT_AS as _, 1024),
 ];
 

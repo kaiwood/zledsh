@@ -11,5 +11,5 @@ This is an inventory of shell-facing requirements, not a claim that zledsh or th
 
 ## XSI
 
-- [`ulimit -t`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/ulimit.html) (CPU time) is XSI. The base resource-limit operations are implemented; `-t` remains unsupported.
+- [`ulimit -t`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/ulimit.html) (CPU time) is XSI. `-t` queries and sets soft and hard CPU-time limits in seconds.
 - `NLSPATH` and localized shell diagnostics: defer until there is a message-catalog and locale plan. Track other XSI-marked shell behaviors independently rather than assuming that implementing one option supports the profile.
