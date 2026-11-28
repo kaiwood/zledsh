@@ -5,6 +5,8 @@
 .DS_Store
 *.rs.bk
 /PLAN.md
+/ISSUE-8-COMPLETED.md
+/ISSUE-8-REMAINING.md
 .vscode
 
 install.sh
