@@ -21,6 +21,7 @@ use self::descriptors::{
     read_from, stage, worker_descriptors, write_path,
 };
 
+const DEFAULT_PATH: &str = "/usr/bin:/bin";
 const DEFAULT_IFS: &str = " \t\n";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1145,15 +1146,28 @@ impl<'a> Invocation<'a> {
         pipeline_stage: bool,
     ) {
         let mut bypass_functions = false;
+        let mut standard_path = false;
         while let [prefix, rest @ ..] = argv {
             if prefix != "command" {
                 break;
             }
             bypass_functions = true;
+            let mut rest = rest;
+            if let [flag, remaining @ ..] = rest {
+                if flag == "-p" {
+                    standard_path = true;
+                    rest = remaining;
+                }
+            }
             match rest {
                 [flag, names @ ..] if flag == "-v" || flag == "-V" => {
                     self.status = match text_operands(names) {
-                        Ok(names) => self.describe_commands(&names, flag == "-V", &descriptors),
+                        Ok(names) => self.describe_commands(
+                            &names,
+                            flag == "-V",
+                            standard_path,
+                            &descriptors,
+                        ),
                         Err(error) => {
                             report(&descriptors[2], &error);
                             2
@@ -1164,7 +1178,7 @@ impl<'a> Invocation<'a> {
                 [flag, ..] if flag.as_encoded_bytes().starts_with(b"-") && flag != "--" => {
                     report(
                         &descriptors[2],
-                        "command: expected -v, -V, or a command name",
+                        "command: expected -p, -v, -V, or a command name",
                     );
                     self.status = 2;
                     return;
@@ -1178,11 +1192,11 @@ impl<'a> Invocation<'a> {
             return;
         };
         let Some(name) = name.to_str() else {
-            self.status = self.external(argv, descriptors, pipeline_stage);
+            self.status = self.external(argv, descriptors, pipeline_stage, standard_path);
             return;
         };
         if !is_builtin(name) && (bypass_functions || !self.functions.contains_key(name)) {
-            self.status = self.external(argv, descriptors, pipeline_stage);
+            self.status = self.external(argv, descriptors, pipeline_stage, standard_path);
             return;
         }
         if self.agent_command()
@@ -1708,7 +1722,7 @@ impl<'a> Invocation<'a> {
                     1
                 });
             }
-            _ => self.status = self.external(argv, descriptors, pipeline_stage),
+            _ => self.status = self.external(argv, descriptors, pipeline_stage, standard_path),
         }
     }
 
@@ -2075,8 +2089,18 @@ impl<'a> Invocation<'a> {
             .map_err(|error| error.to_string())
     }
 
-    fn describe_commands(&self, names: &[String], verbose: bool, descriptors: &Descriptors) -> u8 {
-        let path = self.command_path();
+    fn describe_commands(
+        &self,
+        names: &[String],
+        verbose: bool,
+        standard_path: bool,
+        descriptors: &Descriptors,
+    ) -> u8 {
+        let path = if standard_path {
+            OsString::from(DEFAULT_PATH)
+        } else {
+            self.command_path()
+        };
         let mut status = u8::from(names.is_empty());
         for name in names {
             let description = if let Some(alias) = self.aliases.get(name) {
@@ -2210,7 +2234,7 @@ impl<'a> Invocation<'a> {
 
     fn command_path(&self) -> OsString {
         self.variable_os("PATH")
-            .unwrap_or_else(|| OsString::from("/usr/bin:/bin"))
+            .unwrap_or_else(|| OsString::from(DEFAULT_PATH))
     }
 
     fn list_exports(&self, output: &Descriptor) -> Result<(), String> {
@@ -2441,7 +2465,7 @@ impl<'a> Invocation<'a> {
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn run_editor(&mut self, argv: &[String]) -> bool {
-        self.external(argv, inherited_descriptors(), false) == 0
+        self.external(argv, inherited_descriptors(), false, false) == 0
     }
 
     fn commit_exec_redirects(&mut self, redirects: &[Redirect], descriptors: &Descriptors) {
@@ -2479,10 +2503,16 @@ impl<'a> Invocation<'a> {
         argv: &[impl AsRef<OsStr>],
         mut descriptors: Descriptors,
         pipeline_stage: bool,
+        standard_path: bool,
     ) -> u8 {
         let (path, env) = self.execution_environment();
+        let path = if standard_path {
+            OsStr::new(DEFAULT_PATH)
+        } else {
+            &path
+        };
         let name = argv[0].as_ref().to_string_lossy();
-        let exec = match process::Exec::new(argv, &path, env) {
+        let exec = match process::Exec::new(argv, path, env) {
             Ok(exec) => exec,
             Err(error) => {
                 report(&descriptors[2], &format!("{name}: {error}"));

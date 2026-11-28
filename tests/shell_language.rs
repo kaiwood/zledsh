@@ -953,6 +953,29 @@ readonly fixed=old
 }
 
 #[test]
+fn command_p_uses_the_default_lookup_path_without_changing_path() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"PATH=/no-such-zledsh-search-path
+command -p env
+command -p -v env
+printf '%s\n' "$PATH"
+"#;
+    let output = shell(home.path()).args(["-c", source]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.lines()
+            .any(|line| line == "PATH=/no-such-zledsh-search-path")
+    );
+    assert!(
+        text.lines()
+            .any(|line| line == "/usr/bin/env" || line == "/bin/env")
+    );
+    assert!(text.ends_with("/no-such-zledsh-search-path\n"));
+}
+
+#[test]
 fn command_queries_identify_reserved_words_and_absolute_paths() {
     let home = tempfile::tempdir().unwrap();
     let source = r#"alias saved='printf not-run'

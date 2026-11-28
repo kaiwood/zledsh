@@ -79,7 +79,7 @@ Use `set -v` (`set -o verbose`) to echo shell input to stderr as it is read. Use
 
 Verbose input and traces can reveal secrets in terminal scrollback and explicit redirections, even while history is paused. zledsh does not add diagnostic output to history and drops agent output snapshots that overlap its own or its native workers’ diagnostic writes. This does not redact ordinary command output or traces from independently launched shells.
 
-Use `command -v name` to see how a name resolves, or `command -V name` to include its category. Neither form runs the named command.
+Use `command -v name` to see how a name resolves, or `command -V name` to include its category. Neither form runs the named command. `command -p` searches `/usr/bin:/bin` without changing the `PATH` passed to the utility.
 
 Use `times` to report accumulated user and system CPU time for the shell and its completed children.
 
