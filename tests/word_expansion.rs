@@ -26,6 +26,31 @@ fn assert_expansion_bytes(source: &str, args: &[&[u8]], locale: &str, expected: 
     assert_eq!(output.stdout, expected);
 }
 
+// POSIX.1-2024 2.3: blank, comment, operator, and EOF token boundaries.
+#[test]
+fn token_boundaries_distinguish_comments_blanks_operators_and_eof() {
+    assert_expansion(
+        "show \t word#suffix '#quoted' \\#escaped \t # ignored\\\nshow next;show final",
+        &[],
+        "argc=3\n<word#suffix>\n<#quoted>\n<#escaped>\nargc=1\n<next>\nargc=1\n<final>\n",
+    );
+}
+
+// POSIX.1-2024 2.5.1 and 2.6.2: an unbraced positional index is one digit.
+#[test]
+fn multidigit_positional_parameters_require_braces() {
+    assert_expansion(
+        r#"set -- first 2 3 4 5 6 7 8 9 tenth ''
+show "$10" "${10}" "$11" "${11}" "$#"
+f() { show "$#" "$1"; }
+f ''
+show "$#" "${10}"
+"#,
+        &[],
+        "argc=5\n<first0>\n<tenth>\n<first1>\n<>\n<11>\nargc=2\n<1>\n<>\nargc=2\n<11>\n<tenth>\n",
+    );
+}
+
 #[test]
 fn field_splitting_preserves_non_delimiter_bytes() {
     assert_expansion_bytes(
