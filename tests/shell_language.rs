@@ -1544,6 +1544,23 @@ pwd
 }
 
 #[test]
+fn exit_without_operands_in_an_exit_trap_uses_the_pretrap_status() {
+    let home = tempfile::tempdir().unwrap();
+    assert_output(
+        shell(home.path())
+            .args([
+                "-c",
+                r#"trap 'printf once; true; exit; printf unexpected' EXIT; exit 19"#,
+            ])
+            .output()
+            .unwrap(),
+        19,
+        "once",
+        "",
+    );
+}
+
+#[test]
 fn exit_traps_run_in_the_final_environment_and_reset_in_workers() {
     let home = tempfile::tempdir().unwrap();
     let output = shell(home.path())

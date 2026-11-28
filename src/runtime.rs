@@ -186,7 +186,7 @@ pub(crate) struct Invocation<'a> {
     pub exited: bool,
     pub options: ShellOptions,
     traps: crate::traps::Traps,
-    running_trap: bool,
+    status_before_trap: Option<u8>,
     ignore_errexit: bool,
 }
 
@@ -305,7 +305,7 @@ impl<'a> Invocation<'a> {
             exited: false,
             options: ShellOptions::default(),
             traps: crate::traps::Traps::default(),
-            running_trap: false,
+            status_before_trap: None,
             ignore_errexit: false,
         }
     }
@@ -637,7 +637,7 @@ impl<'a> Invocation<'a> {
     }
 
     fn dispatch_traps(&mut self, input: &mut dyn BufRead, descriptors: &Descriptors) {
-        if self.running_trap || self.exited || self.agent_command() {
+        if self.status_before_trap.is_some() || self.exited || self.agent_command() {
             return;
         }
         for signal in crate::traps::take_pending() {
@@ -657,11 +657,11 @@ impl<'a> Invocation<'a> {
         descriptors: &Descriptors,
     ) {
         let status = self.status;
-        self.running_trap = true;
+        self.status_before_trap = Some(status);
         if let Err(error) = self.run_source_with_descriptors(action, input, descriptors) {
             report(&descriptors[2], &format!("trap: {error}"));
         }
-        self.running_trap = false;
+        self.status_before_trap = None;
         if !self.exited {
             self.status = status;
         }
@@ -1395,7 +1395,7 @@ impl<'a> Invocation<'a> {
             }
             "exit" => {
                 let code = match args {
-                    [] => Ok(self.status),
+                    [] => Ok(self.status_before_trap.unwrap_or(self.status)),
                     [arg] => arg
                         .parse::<i64>()
                         .map(|value| value as u8)
