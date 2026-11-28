@@ -896,6 +896,10 @@ impl<'a> Invocation<'a> {
             .unwrap_or_else(|| "C".into())
     }
 
+    fn character_locale(&self) -> Option<crate::locale::Locale> {
+        crate::locale::Locale::new(&self.locale_setting("LC_CTYPE"), "C")
+    }
+
     fn matching_locale(&self) -> Option<crate::locale::Locale> {
         crate::locale::Locale::new(
             &self.locale_setting("LC_CTYPE"),
@@ -2742,7 +2746,7 @@ impl<'a> Invocation<'a> {
         let locale = if ifs.is_empty() || ifs == DEFAULT_IFS.as_bytes() {
             None
         } else {
-            crate::locale::Locale::new(&self.locale_setting("LC_CTYPE"), "C")
+            self.character_locale()
         };
         let delimiters = ifs_delimiters(ifs, locale.as_ref());
         for field in fields {
@@ -3274,7 +3278,11 @@ impl<'a> Invocation<'a> {
                 Part::Length(name) => {
                     let length = self
                         .require_parameter(name, self.parameter_value(name))?
-                        .map_or(0, |value| value.to_string_lossy().chars().count());
+                        .map_or(0, |value| {
+                            let bytes = value.as_bytes();
+                            self.character_locale()
+                                .map_or(bytes.len(), |locale| locale.character_lengths(bytes).len())
+                        });
                     field.push(fragment(length.to_string()));
                 }
                 Part::Variable {

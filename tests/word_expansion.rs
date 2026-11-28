@@ -83,6 +83,25 @@ fn available_locale(candidates: &[&'static str]) -> Option<&'static str> {
     None
 }
 
+// POSIX.1-2024 2.6.2: length is in characters, not UTF-8 units.
+#[test]
+fn parameter_length_uses_the_selected_character_locale() {
+    let Some(latin1) = available_locale(&["en_US.ISO8859-1", "en_US.iso88591"]) else {
+        return;
+    };
+    let Some(utf8) = available_locale(&["en_US.UTF-8", "C.UTF-8"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"value=$1; LC_ALL=$2; show "${#value}" "${#1}"
+LC_ALL=$3; show "${#value}" "${#1}"
+"#,
+        &[b"\xc3\xa9", latin1.as_bytes(), utf8.as_bytes()],
+        "C",
+        b"argc=2\n<2>\n<2>\nargc=2\n<1>\n<1>\n",
+    );
+}
+
 #[test]
 fn field_splitting_uses_native_latin1_ifs() {
     let Some(locale) = available_locale(&["en_US.ISO8859-1", "en_US.iso88591"]) else {
