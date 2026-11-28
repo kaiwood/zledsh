@@ -1151,9 +1151,9 @@ impl<'a> Invocation<'a> {
             }
             bypass_functions = true;
             match rest {
-                [flag, names @ ..] if flag == "-v" => {
+                [flag, names @ ..] if flag == "-v" || flag == "-V" => {
                     self.status = match text_operands(names) {
-                        Ok(names) => self.describe_commands(&names, &descriptors),
+                        Ok(names) => self.describe_commands(&names, flag == "-V", &descriptors),
                         Err(error) => {
                             report(&descriptors[2], &error);
                             2
@@ -1162,7 +1162,10 @@ impl<'a> Invocation<'a> {
                     return;
                 }
                 [flag, ..] if flag.as_encoded_bytes().starts_with(b"-") && flag != "--" => {
-                    report(&descriptors[2], "command: expected -v or a command name");
+                    report(
+                        &descriptors[2],
+                        "command: expected -v, -V, or a command name",
+                    );
                     self.status = 2;
                     return;
                 }
@@ -2072,16 +2075,49 @@ impl<'a> Invocation<'a> {
             .map_err(|error| error.to_string())
     }
 
-    fn describe_commands(&self, names: &[String], descriptors: &Descriptors) -> u8 {
+    fn describe_commands(&self, names: &[String], verbose: bool, descriptors: &Descriptors) -> u8 {
         let path = self.command_path();
         let mut status = u8::from(names.is_empty());
         for name in names {
             let description = if let Some(alias) = self.aliases.get(name) {
-                format!("alias {name}='{}'", alias.replace("'", "'\\''"))
-            } else if is_builtin(name) || self.functions.contains_key(name) {
-                name.clone()
-            } else if let Some(path) = process::find_executable(name, &path) {
-                path.to_string_lossy().into_owned()
+                let value = quote_value(alias);
+                if verbose {
+                    format!("{name} is an alias for {value}")
+                } else {
+                    format!("alias {name}={value}")
+                }
+            } else if syntax::is_reserved_word(name) {
+                if verbose {
+                    format!("{name} is a reserved word")
+                } else {
+                    name.clone()
+                }
+            } else if is_special_builtin(name) {
+                if verbose {
+                    format!("{name} is a special builtin")
+                } else {
+                    name.clone()
+                }
+            } else if self.functions.contains_key(name) {
+                if verbose {
+                    format!("{name} is a shell function")
+                } else {
+                    name.clone()
+                }
+            } else if is_builtin(name) {
+                if verbose {
+                    format!("{name} is a shell builtin")
+                } else {
+                    name.clone()
+                }
+            } else if let Some(path) = process::find_executable(name, &path)
+                .and_then(|path| std::path::absolute(path).ok())
+            {
+                if verbose {
+                    format!("{name} is {}", path.display())
+                } else {
+                    path.to_string_lossy().into_owned()
+                }
             } else {
                 status = 1;
                 continue;

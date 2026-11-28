@@ -441,6 +441,29 @@ fn skip_space(input: &mut Source<'_>) -> ParseResult<()> {
     Ok(())
 }
 
+pub(crate) fn is_reserved_word(word: &str) -> bool {
+    matches!(
+        word,
+        "!" | "{"
+            | "}"
+            | "case"
+            | "do"
+            | "done"
+            | "elif"
+            | "else"
+            | "esac"
+            | "fi"
+            | "for"
+            | "if"
+            | "in"
+            | "then"
+            | "until"
+            | "while"
+            | "[["
+            | "]]"
+    )
+}
+
 fn boundary(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n' | ';' | '<' | '>' | '|' | '&' | ')')
 }

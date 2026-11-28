@@ -953,6 +953,29 @@ readonly fixed=old
 }
 
 #[test]
+fn command_queries_identify_reserved_words_and_absolute_paths() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"alias saved='printf not-run'
+f() { printf unexpected; }
+command -v if ./probe
+command -V if saved f : printf ./probe
+"#;
+    let path = home.path().canonicalize().unwrap();
+    fs::copy("/usr/bin/true", path.join("probe")).unwrap();
+    let probe = path.join("probe");
+    assert_output(
+        shell(&path).args(["-c", source]).output().unwrap(),
+        0,
+        &format!(
+            "if\n{}\nif is a reserved word\nsaved is an alias for 'printf not-run'\nf is a shell function\n: is a special builtin\nprintf is a shell builtin\n./probe is {}\n",
+            probe.display(),
+            probe.display()
+        ),
+        "",
+    );
+}
+
+#[test]
 fn direct_special_builtin_errors_exit_noninteractive_but_command_errors_do_not() {
     let home = tempfile::tempdir().unwrap();
     let error = "zledsh: export: expected a variable name or assignment\n";
