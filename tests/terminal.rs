@@ -184,3 +184,27 @@ fn jobs_p_reports_the_process_group_leader_not_the_last_pipeline_pid() {
     tty.expect("pgid> ");
     tty.finish();
 }
+
+#[test]
+fn bg_resumes_multiple_suspended_jobs_and_continues_after_a_missing_job() {
+    let mut tty = Terminal::start("multi-bg> ", &[], |home| {
+        executable(
+            &home.join("stop"),
+            "kill -s STOP \"$$\"\nprintf '%s' resumed > \"$1\"\nexit \"$2\"\n",
+        );
+    });
+    tty.expect("multi-bg> ");
+    for (file, status) in [("first", 7), ("second", 9)] {
+        tty.send(&format!("./stop {file} {status}\n"));
+        tty.expect("Stopped\r\n");
+        tty.expect("multi-bg> ");
+    }
+    tty.send("bg %1 %99 %2; printf 'bg:%s\\n' \"$?\"; wait %1; printf 'first:%s\\n' \"$?\"; wait %2; printf 'second:%s\\n' \"$?\"\n");
+    tty.expect("zledsh: bg: %99: no matching job\r\n");
+    tty.expect("bg:1\r\nfirst:7\r\nsecond:9\r\n");
+    tty.expect("multi-bg> ");
+    for file in ["first", "second"] {
+        assert_eq!(std::fs::read(tty.home().join(file)).unwrap(), b"resumed");
+    }
+    tty.finish();
+}

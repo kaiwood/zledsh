@@ -1841,8 +1841,18 @@ impl<'a> Invocation<'a> {
                 let jobs = self
                     .foreground
                     .get_or_insert_with(crate::foreground::Foreground::noninteractive);
+                if name == "bg" && !args.is_empty() {
+                    self.status = 0;
+                    for selector in args {
+                        if let Err(error) = jobs.background(Some(selector)) {
+                            report(&descriptors[2], &format!("bg: {selector}: {error}"));
+                            self.status = 1;
+                        }
+                    }
+                    return;
+                }
                 let selector = args.first().map(String::as_str);
-                let result = if matches!(name, "fg" | "bg") && args.len() > 1 {
+                let result = if name == "fg" && args.len() > 1 {
                     Err(io::Error::other("unexpected job arguments"))
                 } else {
                     match name {
