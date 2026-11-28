@@ -170,3 +170,17 @@ fn idle_trap_runs_without_a_keypress_and_preserves_the_draft() {
     tty.expect("signal> ");
     tty.finish();
 }
+
+#[test]
+fn jobs_p_reports_the_process_group_leader_not_the_last_pipeline_pid() {
+    let mut tty = Terminal::start("pgid> ", &[], |_| {});
+    tty.expect("pgid> ");
+    tty.send("/bin/sleep 30 | /bin/cat &\n");
+    tty.expect("pgid> ");
+    tty.send("last=$!; jobs -p -- %1 > group; expected=$(ps -o pgid= -p \"$last\"); set -- $expected; read -r actual < group; if [ \"$actual\" = \"$1\" ] && [ \"$actual\" != \"$last\" ]; then printf 'group-leader-ok\\n'; fi\n");
+    tty.expect("\r\ngroup-leader-ok\r\n");
+    tty.expect("pgid> ");
+    tty.send("kill %1; wait \"$last\"\n");
+    tty.expect("pgid> ");
+    tty.finish();
+}

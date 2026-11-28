@@ -111,7 +111,17 @@ impl Foreground {
         Ok(())
     }
 
-    pub fn listing(&mut self, selectors: &[String]) -> io::Result<String> {
+    pub fn listing(&mut self, args: &[String]) -> io::Result<String> {
+        use std::fmt::Write;
+
+        let (pids_only, selectors) = match args {
+            [option, rest @ ..] if option == "-p" => (true, rest),
+            _ => (false, args),
+        };
+        let selectors = match selectors {
+            [option, rest @ ..] if option == "--" => rest,
+            _ => selectors,
+        };
         self.refresh()?;
         let mut indices = if selectors.is_empty() {
             (0..self.jobs.len())
@@ -126,6 +136,14 @@ impl Foreground {
         let mut output = String::new();
         for &index in &indices {
             let job = &self.jobs[index];
+            if pids_only {
+                let pid = job
+                    .pipeline
+                    .group
+                    .unwrap_or_else(|| job.pipeline.last_pid());
+                writeln!(output, "{pid}").unwrap();
+                continue;
+            }
             let state = if let Some(code) = job.done {
                 done_state(code)
             } else if job.stopped {
@@ -138,6 +156,9 @@ impl Foreground {
                 job.id,
                 job.pipeline.last_pid()
             ));
+        }
+        if pids_only {
+            return Ok(output);
         }
         indices.sort_unstable();
         indices.dedup();
