@@ -1620,3 +1620,30 @@ fn intrinsic_inventory_dispatches_before_path_and_after_functions() {
     }
     check(root, &source, &expected);
 }
+
+#[test]
+fn kill_resolves_job_selectors_only_in_the_live_job_table() {
+    let home = tempfile::tempdir().unwrap();
+    for name in ["alpha-task", "beta-task"] {
+        std::os::unix::fs::symlink("/bin/sleep", home.path().join(name)).unwrap();
+    }
+    check(
+        home.path(),
+        r#"
+set +m
+./alpha-task 15 & first=$!
+./beta-task 15 & second=$!
+command kill -s 0 %1 %- %% %+ %./alpha '%?beta' || exit 91
+if kill -s 0 '%?task' 2>/dev/null; then exit 92; fi
+if kill -s 0 %./missing 2>/dev/null; then exit 93; fi
+if (kill -s 0 '%?beta') 2>/dev/null; then exit 94; fi
+command kill -s TERM %./alpha || exit 95
+wait "$first"; kill -l "$?"
+if kill -s 0 %1 2>/dev/null; then exit 96; fi
+kill -s 0 "$second" || exit 97
+kill -s TERM '%?beta' || exit 98
+wait "$second"; kill -l "$?"
+"#,
+        "TERM\nTERM\n",
+    );
+}

@@ -213,12 +213,15 @@ fn idle_trap_runs_without_a_keypress_and_preserves_the_draft() {
 fn monitored_pipeline_uses_its_last_stage_as_the_job_leader() {
     let mut tty = Terminal::start("pgid> ", &[], |_| {});
     tty.expect("pgid> ");
-    tty.send("/bin/sleep 30 | /bin/cat &\n");
+    tty.send("/bin/sleep 30 | /bin/sleep 30 &\n");
     tty.expect("pgid> ");
     tty.send("last=$!; jobs -p -- %1 > group; expected=$(ps -o pgid= -p \"$last\"); set -- $expected; read -r actual < group; if [ \"$actual\" = \"$1\" ] && [ \"$actual\" = \"$last\" ]; then printf 'group-leader-ok\\n'; fi\n");
     tty.expect("\r\ngroup-leader-ok\r\n");
     tty.expect("pgid> ");
-    tty.send("kill %1; wait \"$last\"\n");
+    // Disabling job control does not change the kind of an existing job.
+    // Both sleepers must be signaled for the pipeline to finish.
+    tty.send("set +m; kill -s TERM %1; wait \"$last\"; kill -l \"$?\"\n");
+    tty.expect("\r\nTERM\r\n");
     tty.expect("pgid> ");
     tty.finish();
 }

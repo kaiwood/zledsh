@@ -321,10 +321,13 @@ impl Foreground {
     pub fn signal_target(&mut self, selector: &str) -> io::Result<libc::pid_t> {
         self.refresh()?;
         let index = self.select(Some(selector), false)?;
-        let pipeline = &self.jobs[index].pipeline;
-        Ok(pipeline
-            .group
-            .map_or_else(|| pipeline.last_pid(), |group| -group))
+        let job = &self.jobs[index];
+        // Non-job-control jobs can have a private group for bookkeeping,
+        // but their job IDs denote a process, not the group.
+        Ok(match (job.monitored, job.pipeline.group) {
+            (true, Some(group)) => -group,
+            _ => job.pipeline.last_pid(),
+        })
     }
 
     pub fn background(&mut self, selector: Option<&str>) -> io::Result<u8> {
@@ -686,6 +689,29 @@ fn cvt(result: libc::c_int) -> io::Result<libc::c_int> {
 mod tests {
     use super::*;
     use crate::process::{Exec, FdAction};
+
+    #[test]
+    fn signal_target_uses_the_job_control_kind_not_just_the_private_group() {
+        let mut jobs = Foreground::noninteractive();
+        for (id, monitor) in [("%1", false), ("%2", true)] {
+            let stage = Stage {
+                exec: Exec::new(&["/bin/sleep", "15"], std::ffi::OsStr::new(""), []).unwrap(),
+                streams: std::array::from_fn(|_| FdAction::Keep),
+                worker_state: None,
+                label: "sleep".into(),
+                missing: Vec::new(),
+                failed: Vec::new(),
+            };
+            jobs.run_background(vec![stage], false, false, monitor)
+                .unwrap();
+            let pid = jobs.last_background.unwrap();
+            assert_eq!(jobs.jobs.last().unwrap().pipeline.group, Some(pid));
+            assert_eq!(
+                jobs.signal_target(id).unwrap(),
+                if monitor { -pid } else { pid }
+            );
+        }
+    }
 
     #[test]
     fn capacity_retains_latest_asynchronous_ids_even_when_statuses_are_complete() {
