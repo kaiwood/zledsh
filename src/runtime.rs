@@ -99,7 +99,11 @@ fn ifs_delimiters<'a>(ifs: &'a [u8], locale: Option<&crate::locale::Locale>) -> 
     }
 }
 
-fn split_field(field: Field, delimiters: &[&[u8]]) -> Vec<Field> {
+fn split_field(
+    field: Field,
+    delimiters: &[&[u8]],
+    locale: Option<&crate::locale::Locale>,
+) -> Vec<Field> {
     // POSIX.1-2024 2.6.5: IFS whitespace can precede a non-whitespace
     // delimiter as part of the same terminator. Only the latter forces a field.
     let mut output = Vec::new();
@@ -114,12 +118,8 @@ fn split_field(field: Field, delimiters: &[&[u8]]) -> Vec<Field> {
             candidate.push(part);
             continue;
         }
-        let mut remaining = part.text.as_slice();
-        while !remaining.is_empty() {
-            let delimiter = delimiters.iter().find(|bytes| remaining.starts_with(bytes));
-            let (bytes, tail) = remaining.split_at(delimiter.map_or(1, |bytes| bytes.len()));
-            remaining = tail;
-            if delimiter.is_none() {
+        for bytes in crate::locale::characters(&part.text, locale) {
+            if !delimiters.contains(&bytes) {
                 if whitespace && !candidate.is_empty() {
                     output.push(std::mem::take(&mut candidate));
                 }
@@ -3137,7 +3137,13 @@ impl<'a> Invocation<'a> {
         let ifs = ifs
             .as_deref()
             .map_or(DEFAULT_IFS.as_bytes(), OsStrExt::as_bytes);
+        let locale = self.character_locale();
         let mut bytes = Vec::new();
+        let mut spans = Vec::new();
+        let mut push = |character: &[u8], escaped| {
+            spans.push((character.len(), escaped));
+            bytes.extend_from_slice(character);
+        };
         let mut line = Vec::new();
         let complete = 'lines: loop {
             line.clear();
@@ -3151,15 +3157,15 @@ impl<'a> Invocation<'a> {
             if line.contains(&0) {
                 return Err("input contains a NUL byte".into());
             }
-            let mut chars = line.iter().copied();
+            let mut chars = crate::locale::characters(&line, locale.as_ref());
             while let Some(ch) = chars.next() {
-                if ch == b'\\' && !raw {
+                if ch == b"\\" && !raw {
                     match chars.next() {
                         Some(escaped) => {
                             if ifs.is_empty() {
-                                bytes.push((ch, true));
+                                push(ch, true);
                             }
-                            bytes.push((escaped, true));
+                            push(escaped, true);
                         }
                         None if terminated => {
                             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -3175,24 +3181,27 @@ impl<'a> Invocation<'a> {
                         }
                         None => {
                             if ifs.is_empty() {
-                                bytes.push((ch, true));
+                                push(ch, true);
                             }
                             break 'lines false;
                         }
                     }
                 } else {
-                    bytes.push((ch, false));
+                    push(ch, false);
                 }
             }
             break terminated;
         };
-        let locale = if ifs.is_empty() || ifs == DEFAULT_IFS.as_bytes() {
-            None
-        } else {
-            self.character_locale()
-        };
         let delimiters = ifs_delimiters(ifs, locale.as_ref());
-        let fields = crate::read_fields::split(&bytes, &delimiters, names.len());
+        let characters = spans
+            .into_iter()
+            .scan(bytes.as_slice(), |tail, (width, escaped)| {
+                let (character, rest) = tail.split_at(width);
+                *tail = rest;
+                Some((character, escaped))
+            })
+            .collect::<Vec<_>>();
+        let fields = crate::read_fields::split(&characters, &delimiters, names.len());
         for (name, value) in names.iter().zip(fields) {
             self.assign_bytes(name, value)?;
         }
@@ -3430,7 +3439,7 @@ impl<'a> Invocation<'a> {
         };
         let delimiters = ifs_delimiters(ifs, locale.as_ref());
         for field in fields {
-            for field in split_field(field, &delimiters) {
+            for field in split_field(field, &delimiters, locale.as_ref()) {
                 if self.options.noglob && !self.agent_command() {
                     output.push(OsString::from_vec(field_bytes(field)));
                     continue;

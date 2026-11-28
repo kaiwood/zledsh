@@ -783,3 +783,39 @@ fn lexical_blank_class_stays_fixed_after_lc_ctype_changes() {
     );
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+#[test]
+fn shift_jis_trail_backslash_is_not_an_ifs_separator_or_read_escape() {
+    let Some(locale) = shift_jis_locale() else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("data"), b"\x83\x5cX\\Y\n\x83\x5c\nlast\n").unwrap();
+    let out = shell(home.path())
+        .env("LC_ALL", locale)
+        .args([
+            "-c",
+            r#"
+IFS='\'
+value=$'\203\134X\134Y'
+set -- $value
+printf '%s:<%s>:<%s>\n' "$#" "$1" "$2"
+{
+    read -r first rest
+    printf 'raw:<%s>:<%s>\n' "$first" "$rest"
+    read first
+    printf 'cooked:<%s>\n' "$first"
+    read last
+    printf 'last:<%s>\n' "$last"
+} < data
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{locale}: {out:?}");
+    assert!(out.stderr.is_empty(), "{locale}: {out:?}");
+    assert_eq!(
+        out.stdout,
+        b"2:<\x83\x5cX>:<Y>\nraw:<\x83\x5cX>:<Y>\ncooked:<\x83\x5c>\nlast:<last>\n"
+    );
+}

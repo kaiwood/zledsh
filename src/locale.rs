@@ -106,6 +106,27 @@ impl Locale {
     }
 }
 
+/// Split native bytes without turning malformed bytes into replacement characters.
+pub(crate) fn characters<'a>(
+    input: &'a [u8],
+    locale: Option<&Locale>,
+) -> impl Iterator<Item = &'a [u8]> {
+    let widths = locale
+        .filter(|_| !input.is_ascii())
+        .map_or_else(Vec::new, |locale| locale.character_lengths(input));
+    widths
+        .into_iter()
+        .chain(std::iter::repeat(1))
+        .scan(input, |tail, width| {
+            if tail.is_empty() {
+                return None;
+            }
+            let (character, rest) = tail.split_at(width.max(1));
+            *tail = rest;
+            Some(character)
+        })
+}
+
 impl Drop for Locale {
     fn drop(&mut self) {
         if !self.0.is_null() {
