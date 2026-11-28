@@ -260,3 +260,82 @@ name"#,
         "alias:function",
     );
 }
+
+#[test]
+fn base_ulimit_queries_match_kernel_units_and_all_lists_the_resources() {
+    let home = tempfile::tempdir().unwrap();
+    let resources = [
+        ('c', libc::RLIMIT_CORE, 512),
+        ('d', libc::RLIMIT_DATA, 1024),
+        ('f', libc::RLIMIT_FSIZE, 512),
+        ('n', libc::RLIMIT_NOFILE, 1),
+        ('s', libc::RLIMIT_STACK, 1024),
+        ('v', libc::RLIMIT_AS, 1024),
+    ];
+    let mut source = String::new();
+    let mut expected = String::new();
+    let mut soft_values = Vec::new();
+    for (flag, resource, unit) in resources {
+        let mut value = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+        // SAFETY: getrlimit initializes the buffer on success.
+        assert_eq!(unsafe { libc::getrlimit(resource, value.as_mut_ptr()) }, 0);
+        let value = unsafe { value.assume_init() };
+        for (mode, raw) in [('S', value.rlim_cur), ('H', value.rlim_max)] {
+            source.push_str(&format!("ulimit -{flag} -{mode}\n"));
+            let value = if raw == libc::RLIM_INFINITY {
+                "unlimited".to_owned()
+            } else {
+                (raw / unit).to_string()
+            };
+            expected.push_str(&format!("{value}\n"));
+            if mode == 'S' {
+                soft_values.push((flag, unit, value));
+            }
+        }
+    }
+    check(home.path(), &source, &expected);
+    let output = shell(home.path())
+        .args(["-c", "ulimit -a"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.lines().count(), soft_values.len());
+    for (flag, unit, value) in soft_values {
+        assert!(
+            text.lines()
+                .any(|line| line.ends_with(&format!("({unit}-unit, -{flag}) {value}"))),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn ulimit_rejects_a_raise_above_the_hard_limit_without_changing_it() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path()).args(["-c", "ulimit -- 64; ulimit; ulimit -H -f; ulimit -S -f 65; printf 'failed:%s\\n' \"$?\"; ulimit -f; ulimit -H -f; ulimit -t; printf 'xsi:%s\\n' \"$?\""]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"64\n64\nfailed:1\n64\n64\nxsi:1\n");
+    let diagnostic = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(diagnostic.lines().count(), 2, "{diagnostic}");
+    assert!(
+        diagnostic.ends_with("unsupported option: -t\n"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn umask_numeric_and_symbolic_query_can_restore_the_permissions() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"umask 027; umask
+saved=$(umask -S); printf '%s\n' "$saved"
+umask u-r,g+w,o+r; umask
+umask "$saved"; umask"#,
+        "0027\nu=rwx,g=rx,o=\n0403\n0027\n",
+    );
+}
