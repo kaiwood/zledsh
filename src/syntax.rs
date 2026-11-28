@@ -130,6 +130,7 @@ struct Source<'a> {
     chars: Peekable<Chars<'a>>,
     offset: usize,
     physical_offset: usize,
+    more_input: bool,
     next_frame: usize,
     aliases: Option<&'a HashMap<String, String>>,
     replacements: Vec<Replacement<'a>>,
@@ -153,6 +154,7 @@ impl<'a> Source<'a> {
             chars: source.chars().peekable(),
             offset: 0,
             physical_offset: 0,
+            more_input: false,
             next_frame: 0,
             aliases: None,
             replacements: Vec::new(),
@@ -411,18 +413,20 @@ pub(crate) struct CaseClause {
 
 #[cfg(test)]
 pub(crate) fn parse(source: &str) -> ParseResult<Script> {
-    parse_with_aliases(source, None)
+    parse_with_aliases(source, None, false)
 }
 
 pub(crate) fn parse_with_aliases(
     source: &str,
     aliases: Option<&HashMap<String, String>>,
+    more_input: bool,
 ) -> ParseResult<Script> {
     if source.as_bytes().contains(&0) {
         return Err("shell source contains a NUL byte".into());
     }
     let mut input = Source::new(source, Some(0));
     input.aliases = aliases;
+    input.more_input = more_input;
     let script = list(&mut input, &[], 0)?;
     input.require_here_documents()?;
     Ok(script)
@@ -570,7 +574,7 @@ fn skip_continuations(input: &mut Source<'_>) -> ParseResult<()> {
         }
         ahead.alias_next = input.alias_next;
         *input = ahead;
-        if input.peek().is_none() {
+        if input.more_input && input.peek().is_none() {
             return Err(ParseError::Incomplete(
                 "expected input after line continuation",
             ));

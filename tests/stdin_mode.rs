@@ -88,6 +88,35 @@ fn quoted_script_words_can_span_physical_lines() {
     assert_eq!(output.stdout, b"line one\nline two");
 }
 
+// POSIX.1-2024 2.2.1: a trailing continuation disappears at EOF too.
+#[test]
+fn trailing_line_continuation_is_removed_at_end_of_input() {
+    let dir = tempfile::tempdir().unwrap();
+    for (source, expected) in [
+        ("printf '%s' jo\\\nined\\\n\\\n", &b"joined"[..]),
+        ("\\\n", &b""[..]),
+    ] {
+        std::fs::write(dir.path().join("script"), source).unwrap();
+        for args in [&["-c", source][..], &["script"], &["-s"]] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+            command
+                .args(args)
+                .current_dir(dir.path())
+                .env_clear()
+                .env("HOME", dir.path());
+            let input = if args == ["-s"] {
+                source.as_bytes()
+            } else {
+                b""
+            };
+            let output = run_with_pipe(&mut command, input);
+            assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+            assert_eq!(output.stdout, expected, "{args:?}: {output:?}");
+            assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        }
+    }
+}
+
 // POSIX.1-2024 2.2.1: a continuation is removed before recognizing operators.
 #[test]
 fn continued_and_or_operators_work_in_each_input_mode() {

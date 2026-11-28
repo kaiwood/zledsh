@@ -354,7 +354,7 @@ fn run_input(
         if count == 0 && source.is_empty() {
             break;
         }
-        match invocation.parse(&source) {
+        match invocation.parse(&source, count != 0) {
             Ok(commands) => invocation.run(&commands, input),
             Err(syntax::ParseError::Incomplete(_)) if count != 0 => continue,
             Err(error) if interactive => {

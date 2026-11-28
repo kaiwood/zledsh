@@ -219,7 +219,7 @@ fn run_shell(
             source.clear();
             continue;
         }
-        let parsed = invocation.parse(&source);
+        let parsed = invocation.parse(&source, true);
         if matches!(parsed, Err(ParseError::Incomplete(_))) {
             continue;
         }
@@ -292,7 +292,7 @@ impl AgentShell<'_, '_> {
             }
             chatgpt::Action::Run(command) | chatgpt::Action::Display(command) => command,
         };
-        let pipeline = match self.invocation.parse(&command) {
+        let pipeline = match self.invocation.parse(&command, false) {
             Ok(script) => match <[syntax::Statement; 1]>::try_from(script) {
                 Ok([syntax::Statement::Pipeline(pipeline)]) => pipeline,
                 _ => return Ok(json!({"error": "expected one zledsh command or pipeline"})),

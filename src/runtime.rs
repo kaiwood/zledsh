@@ -332,8 +332,8 @@ impl<'a> Invocation<'a> {
         }
     }
 
-    pub fn parse(&self, source: &str) -> Result<Script, ParseError> {
-        syntax::parse_with_aliases(source, Some(&self.aliases))
+    pub fn parse(&self, source: &str, more_input: bool) -> Result<Script, ParseError> {
+        syntax::parse_with_aliases(source, Some(&self.aliases), more_input)
     }
 
     pub fn run_source(&mut self, source: &str, input: &mut impl BufRead) -> Result<(), String> {
@@ -348,15 +348,17 @@ impl<'a> Invocation<'a> {
     ) -> Result<(), String> {
         let versions = self.fd_versions;
         let mut pending = String::new();
-        for line in source.split_inclusive('\n') {
+        let mut lines = source.split_inclusive('\n').peekable();
+        while let Some(line) = lines.next() {
+            let more_input = lines.peek().is_some();
             self.verbose_input_to(line, &self.updated_descriptors(descriptors, versions)[2]);
             pending.push_str(line);
-            match self.parse(&pending) {
+            match self.parse(&pending, more_input) {
                 Ok(commands) => {
                     let current = self.updated_descriptors(descriptors, versions);
                     self.run_with_descriptors(&commands, input, &current);
                 }
-                Err(ParseError::Incomplete(_)) => continue,
+                Err(ParseError::Incomplete(_)) if more_input => continue,
                 Err(error) => return Err(error.message().to_owned()),
             }
             if self.exited || self.returned || self.loop_control.is_some() {
@@ -364,12 +366,7 @@ impl<'a> Invocation<'a> {
             }
             pending.clear();
         }
-        if pending.is_empty() {
-            return Ok(());
-        }
-        self.parse(&pending)
-            .map(|_| ())
-            .map_err(|error| error.message().to_owned())
+        Ok(())
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
