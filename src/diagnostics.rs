@@ -1,3 +1,7 @@
+mod catalog;
+
+use std::borrow::Cow;
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
@@ -80,6 +84,30 @@ mod tests {
     }
 }
 
+pub(crate) fn has_utility_catalog(name: &str) -> bool {
+    matches!(
+        name,
+        "alias"
+            | "bg"
+            | "cd"
+            | "command"
+            | "fc"
+            | "fg"
+            | "getopts"
+            | "hash"
+            | "jobs"
+            | "kill"
+            | "printf"
+            | "pwd"
+            | "read"
+            | "type"
+            | "ulimit"
+            | "umask"
+            | "unalias"
+            | "wait"
+    )
+}
+
 /// Core parameter diagnostics. User-supplied expansion messages do not go
 /// through this catalog.
 #[derive(Clone, Copy)]
@@ -91,16 +119,12 @@ pub(crate) enum ParameterMessage {
 }
 
 impl ParameterMessage {
-    pub(crate) fn in_locale(self, locale: &str) -> &'static str {
-        let language = locale
-            .split(['_', '.', '@', '-'])
-            .next()
-            .unwrap_or_default();
-        match (language, self) {
-            ("fr", Self::Unset) => "paramètre non défini",
-            ("fr", Self::UnsetOrNull) => "paramètre non défini ou vide",
-            ("fr", Self::ReadOnly) => "variable en lecture seule",
-            ("fr", Self::CannotAssign) => "impossible d’affecter une valeur à ce paramètre",
+    fn in_locale(self, french: bool) -> &'static str {
+        match (french, self) {
+            (true, Self::Unset) => "paramètre non défini",
+            (true, Self::UnsetOrNull) => "paramètre non défini ou vide",
+            (true, Self::ReadOnly) => "variable en lecture seule",
+            (true, Self::CannotAssign) => "impossible d’affecter une valeur à ce paramètre",
             (_, Self::Unset) => "parameter is unset",
             (_, Self::UnsetOrNull) => "parameter is unset or null",
             (_, Self::ReadOnly) => "read-only variable",
@@ -109,34 +133,87 @@ impl ParameterMessage {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct Messages {
+    locale: String,
+    paths: Option<OsString>,
+    shell: Option<catalog::Catalog>,
     french: bool,
 }
 
 impl Messages {
-    pub(crate) fn new(locale: &str) -> Self {
+    pub(crate) fn new(locale: String, paths: Option<OsString>) -> Self {
+        let paths = paths.filter(|_| catalog::permitted());
+        let shell = paths
+            .as_deref()
+            .and_then(|paths| catalog::Catalog::find(paths, "zledsh", &locale));
         Self {
             french: locale.split(['_', '.', '@', '-']).next() == Some("fr"),
+            locale,
+            paths,
+            shell,
         }
+    }
+
+    fn translation(&self, id: i32) -> Option<&str> {
+        self.shell.as_ref()?.get(id)
+    }
+
+    pub(crate) fn parameter(&self, message: ParameterMessage) -> String {
+        let id = match message {
+            ParameterMessage::Unset => 4,
+            ParameterMessage::UnsetOrNull => 5,
+            ParameterMessage::ReadOnly => 6,
+            ParameterMessage::CannotAssign => 7,
+        };
+        self.translation(id)
+            .unwrap_or_else(|| message.in_locale(self.french))
+            .into()
     }
 
     pub(crate) fn startup() -> Self {
         let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
             .into_iter()
             .find_map(|name| std::env::var(name).ok().filter(|name| !name.is_empty()));
-        Self::new(locale.as_deref().unwrap_or("C"))
+        Self::new(
+            locale.unwrap_or_else(|| "C".into()),
+            std::env::var_os("NLSPATH"),
+        )
     }
 
-    pub(crate) fn render(self, detail: &str) -> String {
-        if self.french {
+    pub(crate) fn render(&self, detail: &str) -> String {
+        if let Some(text) = self
+            .translation(1)
+            .and_then(|text| interpolate(text, detail))
+        {
+            format!("{text}\n")
+        } else if self.french {
             format!("zledsh: erreur : {detail}\n")
         } else {
             format!("zledsh: {detail}\n")
         }
     }
 
-    pub(crate) fn syntax(self, detail: &str) -> std::borrow::Cow<'_, str> {
+    pub(crate) fn utility(&self, name: &str, detail: &str, fallback: &str) -> String {
+        if let Some(text) = self
+            .paths
+            .as_deref()
+            .and_then(|paths| {
+                catalog::Catalog::find(paths, &format!("zledsh-{name}"), &self.locale)
+            })
+            .and_then(|catalog| catalog.get(1).and_then(|text| interpolate(text, detail)))
+        {
+            return format!("{text}\n");
+        }
+        self.render(fallback)
+    }
+
+    pub(crate) fn syntax<'a>(&self, detail: &'a str) -> Cow<'a, str> {
+        if let Some(text) = self
+            .translation(8)
+            .and_then(|text| interpolate(text, detail))
+        {
+            return text.into();
+        }
         if !self.french {
             return detail.into();
         }
@@ -155,17 +232,32 @@ impl Messages {
         }
     }
 
-    pub(crate) fn execution(self, name: &str, missing: bool) -> String {
+    pub(crate) fn execution(&self, name: &str, missing: bool) -> String {
         let message = match (self.french, missing) {
             (true, true) => "commande introuvable",
             (true, false) => "exécution impossible",
             (false, true) => "command not found",
             (false, false) => "cannot execute",
         };
+        let message = self
+            .translation(if missing { 2 } else { 3 })
+            .unwrap_or(message);
         format!("{name}: {message}")
     }
 
-    pub(crate) fn io(self, error: &std::io::Error) -> String {
+    pub(crate) fn io(&self, error: &std::io::Error) -> String {
+        let id = match error.raw_os_error() {
+            Some(libc::ENOENT) => 9,
+            Some(libc::EACCES | libc::EPERM) => 10,
+            Some(libc::EEXIST) => 11,
+            Some(libc::ENOTDIR) => 12,
+            Some(libc::EISDIR) => 13,
+            Some(libc::EBADF) => 14,
+            _ => 0,
+        };
+        if let Some(text) = (id != 0).then(|| self.translation(id)).flatten() {
+            return text.into();
+        }
         if self.french {
             let detail = match error.raw_os_error() {
                 Some(libc::ENOENT) => "fichier ou répertoire introuvable",
@@ -180,4 +272,11 @@ impl Messages {
         }
         error.to_string()
     }
+}
+
+// Catalog text is data, not a printf format or shell code. Keep the original
+// diagnostic detail exactly once, including any script-supplied text.
+fn interpolate(template: &str, detail: &str) -> Option<String> {
+    let (before, after) = template.split_once("{detail}")?;
+    (!after.contains("{detail}")).then(|| format!("{before}{detail}{after}"))
 }

@@ -848,7 +848,7 @@ impl<'a> Invocation<'a> {
                         crate::kill::send(pid, signal).map_err(|error| error.to_string())
                     });
                     if let Err(error) = result {
-                        self.report(&descriptors[2], &format!("kill: {target}: {error}"));
+                        self.report_utility(&descriptors[2], "kill", &format!("{target}: {error}"));
                         self.status = 1;
                     }
                 }
@@ -857,7 +857,7 @@ impl<'a> Invocation<'a> {
             Err(error) => Err(error),
         };
         self.status = if let Err(error) = usage {
-            self.report(&descriptors[2], &format!("kill: {error}"));
+            self.report_utility(&descriptors[2], "kill", &error.to_string());
             1
         } else {
             0
@@ -962,8 +962,20 @@ impl<'a> Invocation<'a> {
         let _ = output.write(&self.messages().render(message));
     }
 
+    fn report_utility(&self, output: &Descriptor, name: &str, detail: &str) {
+        let fallback = if name == "getopts" {
+            format!("{}: {name}: {detail}", self.name)
+        } else {
+            format!("{name}: {detail}")
+        };
+        let _ = output.write(&self.messages().utility(name, detail, &fallback));
+    }
+
     pub(crate) fn messages(&self) -> Messages {
-        Messages::new(&self.locale_setting("LC_MESSAGES"))
+        Messages::new(
+            self.locale_setting("LC_MESSAGES"),
+            self.variable_os("NLSPATH"),
+        )
     }
 
     pub(crate) fn syntax_diagnostic<'b>(&self, detail: &'b str) -> std::borrow::Cow<'b, str> {
@@ -1120,8 +1132,8 @@ impl<'a> Invocation<'a> {
         Ok(None)
     }
 
-    fn parameter_message(&self, message: ParameterMessage) -> &'static str {
-        message.in_locale(&self.locale_setting("LC_MESSAGES"))
+    fn parameter_message(&self, message: ParameterMessage) -> String {
+        self.messages().parameter(message)
     }
 
     fn locale_setting(&self, category: &str) -> String {
@@ -1418,7 +1430,7 @@ impl<'a> Invocation<'a> {
             let (options, operands) = match command_options(rest) {
                 Ok(parsed) => parsed,
                 Err(error) => {
-                    self.report(&descriptors[2], &format!("command: {error}"));
+                    self.report_utility(&descriptors[2], "command", error);
                     self.status = 2;
                     return;
                 }
@@ -1434,7 +1446,8 @@ impl<'a> Invocation<'a> {
                         &descriptors,
                     ),
                     Err(error) => {
-                        self.report(&descriptors[2], &error);
+                        let _ = descriptors[2]
+                            .write(&self.messages().utility("command", &error, &error));
                         2
                     }
                 };
@@ -1512,7 +1525,11 @@ impl<'a> Invocation<'a> {
             match text_operands(args) {
                 Ok(args) => args,
                 Err(error) => {
-                    self.report(&descriptors[2], &format!("{name}: {error}"));
+                    if crate::diagnostics::has_utility_catalog(name) {
+                        self.report_utility(&descriptors[2], name, &error);
+                    } else {
+                        self.report(&descriptors[2], &format!("{name}: {error}"));
+                    }
                     self.status = 2;
                     self.special_builtin_error(!bypass_functions && is_special_builtin(name));
                     return;
@@ -1759,7 +1776,7 @@ impl<'a> Invocation<'a> {
                 self.status = match result {
                     Ok(()) => 0,
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("{name}: {error}"));
+                        self.report_utility(&descriptors[2], name, &error.to_string());
                         1
                     }
                 };
@@ -1782,7 +1799,7 @@ impl<'a> Invocation<'a> {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             "fc" => {
                 if let Err(error) = self.fc(args, input, &descriptors) {
-                    self.report(&descriptors[2], &format!("fc: {error}"));
+                    self.report_utility(&descriptors[2], "fc", &error.to_string());
                     self.status = 1;
                 }
             }
@@ -1792,7 +1809,7 @@ impl<'a> Invocation<'a> {
                     _ => args,
                 };
                 if names.is_empty() {
-                    self.report(&descriptors[2], "type: expected a command name");
+                    self.report_utility(&descriptors[2], "type", "expected a command name");
                     self.status = 1;
                 } else {
                     self.status = self.describe_commands("type", names, true, false, &descriptors);
@@ -1802,7 +1819,7 @@ impl<'a> Invocation<'a> {
                 self.status = match self.hash_commands(args, &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("hash: {error}"));
+                        self.report_utility(&descriptors[2], "hash", &error.to_string());
                         1
                     }
                 };
@@ -1819,7 +1836,7 @@ impl<'a> Invocation<'a> {
                 }) {
                     Ok(()) => 0,
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("ulimit: {error}"));
+                        self.report_utility(&descriptors[2], "ulimit", &error.to_string());
                         1
                     }
                 };
@@ -1843,7 +1860,7 @@ impl<'a> Invocation<'a> {
                 self.status = match umask(args, &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("umask: {error}"));
+                        self.report_utility(&descriptors[2], "umask", &error.to_string());
                         1
                     }
                 };
@@ -1852,7 +1869,7 @@ impl<'a> Invocation<'a> {
                 self.status = match self.getopts(args, &descriptors[2]) {
                     Ok(status) => status,
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("{}: getopts: {error}", self.name));
+                        self.report_utility(&descriptors[2], "getopts", &error);
                         2
                     }
                 };
@@ -2027,7 +2044,7 @@ impl<'a> Invocation<'a> {
             }
             "alias" | "unalias" => {
                 if let Err(error) = self.update_aliases(name, args, &descriptors[1]) {
-                    self.report(&descriptors[2], &format!("{name}: {error}"));
+                    self.report_utility(&descriptors[2], name, &error.to_string());
                     self.status = 1;
                 } else {
                     self.status = 0;
@@ -2039,7 +2056,7 @@ impl<'a> Invocation<'a> {
                 }) {
                     Ok(complete) => u8::from(!complete),
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("read: {error}"));
+                        self.report_utility(&descriptors[2], "read", &error.to_string());
                         2
                     }
                 };
@@ -2060,7 +2077,11 @@ impl<'a> Invocation<'a> {
                 {
                     Ok(()) => 0,
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("{name}: {error}"));
+                        if name == "printf" {
+                            self.report_utility(&descriptors[2], name, &error.to_string());
+                        } else {
+                            self.report(&descriptors[2], &format!("{name}: {error}"));
+                        }
                         1
                     }
                 };
@@ -2072,15 +2093,12 @@ impl<'a> Invocation<'a> {
                     _ => args,
                 };
                 if pipeline_stage && name != "jobs" {
-                    self.report(
-                        &descriptors[2],
-                        &format!("{name}: not available in a pipeline stage"),
-                    );
+                    self.report_utility(&descriptors[2], name, "not available in a pipeline stage");
                     self.status = 1;
                     return;
                 }
                 if matches!(name, "fg" | "bg") && !self.options.monitor.unwrap_or(false) {
-                    self.report(&descriptors[2], &format!("{name}: job control is disabled"));
+                    self.report_utility(&descriptors[2], name, "job control is disabled");
                     self.status = 1;
                     return;
                 }
@@ -2100,10 +2118,14 @@ impl<'a> Invocation<'a> {
                         });
                         if let Err(error) = result {
                             let detail = match selector {
-                                Some(selector) => format!("bg: {selector}: {error}"),
-                                None => format!("bg: {error}"),
+                                Some(selector) => format!("{selector}: {error}"),
+                                None => error.to_string(),
                             };
-                            let _ = descriptors[2].write(&messages.render(&detail));
+                            let _ = descriptors[2].write(&messages.utility(
+                                "bg",
+                                &detail,
+                                &format!("bg: {detail}"),
+                            ));
                             self.status = 1;
                         }
                     }
@@ -2130,7 +2152,7 @@ impl<'a> Invocation<'a> {
                     }
                 };
                 self.status = result.unwrap_or_else(|error| {
-                    self.report(&descriptors[2], &format!("{name}: {error}"));
+                    self.report_utility(&descriptors[2], name, &error.to_string());
                     1
                 });
             }
@@ -2352,7 +2374,11 @@ impl<'a> Invocation<'a> {
             self.run_source_with_descriptors(source, input, descriptors, false, name == "fc");
         self.script_depth -= 1;
         if let Err(error) = result {
-            self.report(&descriptors[2], &format!("{name}: {error}"));
+            if name == "fc" {
+                self.report_utility(&descriptors[2], name, &error);
+            } else {
+                self.report(&descriptors[2], &format!("{name}: {error}"));
+            }
             self.status = 2;
             return false;
         }
@@ -2750,13 +2776,13 @@ impl<'a> Invocation<'a> {
                 }
             } else {
                 if utility == "type" {
-                    self.report(&descriptors[2], &format!("type: {name}: not found"));
+                    self.report_utility(&descriptors[2], "type", &format!("{name}: not found"));
                 }
                 status = 1;
                 continue;
             };
             if let Err(error) = descriptors[1].write(&format!("{description}\n")) {
-                self.report(&descriptors[2], &format!("{utility}: {error}"));
+                self.report_utility(&descriptors[2], utility, &error.to_string());
                 return 1;
             }
         }
@@ -3394,7 +3420,7 @@ impl<'a> Invocation<'a> {
         }
         self.assign_value(name, step.option.to_string())?;
         if let Some(diagnostic) = step.diagnostic {
-            self.report(stderr, &format!("{}: getopts: {diagnostic}", self.name));
+            self.report_utility(stderr, "getopts", &diagnostic);
         }
         Ok(step.status)
     }
@@ -4251,7 +4277,7 @@ impl<'a> Invocation<'a> {
                             };
                             if *operator == ParameterOperator::Error {
                                 let description = if expanded.is_empty() {
-                                    self.parameter_message(ParameterMessage::UnsetOrNull).into()
+                                    self.parameter_message(ParameterMessage::UnsetOrNull)
                                 } else {
                                     String::from_utf8_lossy(&expanded).into_owned()
                                 };
