@@ -1163,3 +1163,75 @@ case esac in "esac") printf quoted;; esac
         );
     }
 }
+
+// POSIX.1-2024 §2.8.1. Run each recoverable-input row in both shell modes.
+#[test]
+fn consequences_of_shell_errors_by_utility_class_and_mode() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir(home.path().join("directory")).unwrap();
+    let cases = [
+        ("syntax", ")", true, true),
+        ("special utility", "shift 1", true, false),
+        ("special via command", "command shift 1", false, false),
+        ("dot read error", ". ./directory", true, false),
+        (
+            "dot read via command",
+            "command . ./directory",
+            false,
+            false,
+        ),
+        ("other utility", "cd ./missing", false, false),
+        ("special redirection", ": < ./missing", true, true),
+        (
+            "compound redirection",
+            "{ printf wrong; } < ./missing",
+            false,
+            true,
+        ),
+        (
+            "function redirection",
+            "f() { printf wrong; } < ./missing; f",
+            false,
+            true,
+        ),
+        ("other redirection", "printf wrong < ./missing", false, true),
+        (
+            "assignment",
+            "readonly fixed=original; fixed=new printf wrong",
+            true,
+            true,
+        ),
+        (
+            "expansion",
+            "unset missing; printf '%s' \"${missing:?required}\"",
+            true,
+            true,
+        ),
+        ("command not found", "./missing", false, true),
+    ];
+    for (label, failure, batch_exits, shell_diagnostic) in cases {
+        for mode in ["-c", "-ic"] {
+            let source = format!("{failure}\nprintf 'continued:%s\\n' \"$?\"\n");
+            let out = shell(home.path()).args([mode, &source]).output().unwrap();
+            let context = format!("{label} {mode}: {out:?}");
+            if mode == "-c" && batch_exits {
+                assert!(out.status.code().is_some_and(|code| code > 0), "{context}");
+                assert!(out.stdout.is_empty(), "{context}");
+            } else {
+                assert_eq!(out.status.code(), Some(0), "{context}");
+                let status = std::str::from_utf8(&out.stdout)
+                    .unwrap()
+                    .strip_prefix("continued:")
+                    .and_then(|rest| rest.strip_suffix('\n'))
+                    .and_then(|rest| rest.parse::<u8>().ok());
+                assert!(status.is_some_and(|code| code != 0), "{context}");
+                if label == "command not found" {
+                    assert_eq!(status, Some(127), "{context}");
+                }
+            }
+            if shell_diagnostic {
+                assert!(out.stderr.starts_with(b"zledsh:"), "{context}");
+            }
+        }
+    }
+}

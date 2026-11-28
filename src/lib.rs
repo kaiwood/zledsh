@@ -277,7 +277,7 @@ fn run_command(
                 Ok(invocation.status)
             } else {
                 invocation
-                    .run_source(source, &mut input)
+                    .run_command_string(source, &mut input)
                     .map(|()| invocation.status)
             };
             Ok(invocation.finish(&mut input, result))
@@ -346,8 +346,7 @@ fn run_input(
                 if let Some((path, _)) = &script {
                     label = format!("{path}: ");
                 }
-                invocation.report_input_error(&format!("{label}{error}"));
-                return Ok(128);
+                return Ok(invocation.command_read_failed(&format!("{label}{error}")));
             }
         };
         invocation.verbose_input(&source[start..]);

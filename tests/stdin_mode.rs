@@ -706,3 +706,23 @@ fn ignoreeof_does_not_reprompt_on_a_closed_interactive_pipe() {
     assert_eq!(output.stdout, b"alive\n");
     assert_eq!(output.stderr, b"ready> ready> ");
 }
+
+// §2.8.1 note 4: a fatal command input read still executes the EXIT trap.
+#[test]
+fn command_stream_read_failure_exits_both_modes_and_runs_exit_trap() {
+    let dir = tempfile::tempdir().unwrap();
+    for mode in ["-s", "-is"] {
+        let out = run_with_pipe(
+            Command::new(env!("CARGO_BIN_EXE_zledsh"))
+                .current_dir(dir.path())
+                .env_clear()
+                .env("HOME", dir.path())
+                .env("PS1", "")
+                .arg(mode),
+            b"trap 'printf \"trap:%s\\n\" \"$?\"' EXIT\nexec < .\nprintf wrong\n",
+        );
+        assert_eq!(out.status.code(), Some(128), "{mode}: {out:?}");
+        assert_eq!(out.stdout, b"trap:128\n", "{mode}: {out:?}");
+        assert!(out.stderr.starts_with(b"zledsh:"), "{mode}: {out:?}");
+    }
+}

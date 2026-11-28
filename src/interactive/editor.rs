@@ -938,6 +938,18 @@ fn wait_for_input(shell: &mut Invocation<'_>) -> io::Result<bool> {
     }
 }
 
+// Preserve the input failure across the editor's other fallible I/O.
+#[derive(Debug)]
+pub(super) struct CommandReadError(io::Error);
+
+impl std::fmt::Display for CommandReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for CommandReadError {}
+
 pub(super) fn read_key_byte(input: &mut impl BufRead) -> io::Result<Option<u8>> {
     let mut byte = [0];
     loop {
@@ -945,7 +957,7 @@ pub(super) fn read_key_byte(input: &mut impl BufRead) -> io::Result<Option<u8>> 
             Ok(0) => return Ok(None),
             Ok(_) => return Ok(Some(byte[0])),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
+            Err(error) => return Err(io::Error::new(error.kind(), CommandReadError(error))),
         }
     }
 }

@@ -17,7 +17,7 @@ use crate::terminal_modes::TTY;
 use crate::transcript::{self, Transcript};
 use crate::{chatgpt, foreground::Foreground};
 
-use self::editor::{EditorTerminal, Line, read_key_byte, write_prompt};
+use self::editor::{CommandReadError, EditorTerminal, Line, read_key_byte, write_prompt};
 
 pub(crate) fn run(
     invocation: &mut Invocation<'_>,
@@ -124,14 +124,25 @@ fn run_shell(
         let primary = source.is_empty();
         let mut input_pending = false;
         if let Some(editor) = &mut editor {
-            let (line, pending) = editor.read_line(
+            let (line, pending) = match editor.read_line(
                 input,
                 &prompt,
                 &mut history,
                 primary,
                 invocation,
                 std::mem::take(&mut pending_draft),
-            )?;
+            ) {
+                Ok(result) => result,
+                Err(error)
+                    if error
+                        .get_ref()
+                        .is_some_and(|cause| cause.is::<CommandReadError>()) =>
+                {
+                    let status = invocation.command_read_failed(&error.to_string());
+                    return Ok(invocation.finish(input, Ok(status)));
+                }
+                Err(error) => return Err(error),
+            };
             input_pending = pending;
             match line {
                 Line::Submitted(line) => source.push_str(&line),
@@ -148,7 +159,14 @@ fn run_shell(
             }
         } else {
             write_prompt(&mut io::stderr().lock(), &prompt)?;
-            if invocation.read_stdin_line(input, &mut source)? == 0 {
+            let count = match invocation.read_stdin_line(input, &mut source) {
+                Ok(count) => count,
+                Err(error) => {
+                    let status = invocation.command_read_failed(&error.to_string());
+                    return Ok(invocation.finish(input, Ok(status)));
+                }
+            };
+            if count == 0 {
                 if terminal && invocation.options.ignoreeof && terminal_input_can_continue() {
                     eprintln!("zledsh: use exit to leave the shell");
                     continue;

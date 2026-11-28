@@ -337,7 +337,20 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn run_source(&mut self, source: &str, input: &mut impl BufRead) -> Result<(), String> {
-        self.run_source_with_descriptors(source, input, &self.persistent_fds.clone())
+        self.run_source_with_descriptors(source, input, &self.persistent_fds.clone(), false)
+    }
+
+    pub fn run_command_string(
+        &mut self,
+        source: &str,
+        input: &mut impl BufRead,
+    ) -> Result<(), String> {
+        self.run_source_with_descriptors(
+            source,
+            input,
+            &self.persistent_fds.clone(),
+            self.options.interactive,
+        )
     }
 
     fn run_source_with_descriptors(
@@ -345,6 +358,7 @@ impl<'a> Invocation<'a> {
         source: &str,
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
+        recover_syntax: bool,
     ) -> Result<(), String> {
         let versions = self.fd_versions;
         let mut pending = String::new();
@@ -359,6 +373,10 @@ impl<'a> Invocation<'a> {
                     self.run_with_descriptors(&commands, input, &current);
                 }
                 Err(ParseError::Incomplete(_)) if more_input => continue,
+                Err(error) if recover_syntax => {
+                    self.report_input_error(error.message());
+                    self.status = 2;
+                }
                 Err(error) => return Err(error.message().to_owned()),
             }
             if self.exited || self.returned || self.loop_control.is_some() {
@@ -681,7 +699,7 @@ impl<'a> Invocation<'a> {
             functions: self.locals.len(),
             sources: self.sourced_depth,
         });
-        if let Err(error) = self.run_source_with_descriptors(action, input, descriptors) {
+        if let Err(error) = self.run_source_with_descriptors(action, input, descriptors, false) {
             report(&descriptors[2], &format!("trap: {error}"));
         }
         self.trap_entry = None;
@@ -839,6 +857,13 @@ impl<'a> Invocation<'a> {
 
     pub fn report_input_error(&self, message: &str) {
         report(&self.persistent_fds[2], message);
+    }
+
+    pub fn command_read_failed(&mut self, message: &str) -> u8 {
+        self.report_input_error(message);
+        // finish() must run the EXIT action, but no pending signal actions.
+        self.exited = true;
+        128
     }
 
     pub fn read_stdin_line(&self, input: &mut dyn BufRead, text: &mut String) -> io::Result<usize> {
@@ -2009,7 +2034,7 @@ impl<'a> Invocation<'a> {
         }
         self.script_depth += 1;
         self.status = 0;
-        let result = self.run_source_with_descriptors(source, input, descriptors);
+        let result = self.run_source_with_descriptors(source, input, descriptors, false);
         self.script_depth -= 1;
         if let Err(error) = result {
             report(&descriptors[2], &format!("{name}: {error}"));
