@@ -2493,3 +2493,34 @@ printf 'after:%s\n' "$scope"
         "",
     );
 }
+
+// POSIX.1-2024 §§2.9.1.4 and 2.15: a special builtin wins over both
+// a same-named function and an executable on PATH.
+#[test]
+fn special_builtin_dispatch_precedes_a_conflicting_path_utility() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let home = tempfile::tempdir().unwrap();
+    symlink("/usr/bin/printf", home.path().join("export")).unwrap();
+    assert!(
+        fs::metadata(home.path().join("export"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o111
+            != 0
+    );
+    assert_output(
+        shell(home.path())
+            .env("PATH", home.path())
+            .args([
+                "-c",
+                "export() { printf unexpected; }; export winner=builtin; /usr/bin/printenv winner",
+            ])
+            .output()
+            .unwrap(),
+        0,
+        "builtin\n",
+        "",
+    );
+}
