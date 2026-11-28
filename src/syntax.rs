@@ -192,7 +192,8 @@ impl<'a> Source<'a> {
             self.chars.next();
             self.physical_offset += ch.len_utf8();
         }
-        if !matches!(ch, ' ' | '\t') {
+        let encoded = self.encoding.transports_bytes();
+        if !(blank(ch, encoded) || encoded && SourceEncoding::trail_marker(ch)) {
             self.alias_next = false;
         }
         self.offset += ch.len_utf8();
