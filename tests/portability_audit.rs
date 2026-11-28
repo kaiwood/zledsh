@@ -131,6 +131,35 @@ printf '%s\n' "${word#?}"
     }
 }
 
+// §2.5.3: a live locale change affects expansion, not source tokenization.
+#[test]
+fn changing_lc_ctype_changes_expansion_without_reinterpreting_utf8_source() {
+    let Some(locale) = installed_utf8_locale() else {
+        eprintln!("no supported UTF-8 LC_CTYPE fixture installed");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("source"),
+        r#"word=é
+printf '%s:%s\n' é "${#word}"
+LC_CTYPE=C
+printf '%s:%s\n' é "${#word}"
+(printf '%s:%s\n' é "${#word}")
+"#,
+    )
+    .unwrap();
+    let out = shell(home.path())
+        .env_remove("LC_ALL")
+        .env("LC_CTYPE", locale)
+        .arg("source")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{locale}: {out:?}");
+    assert_eq!(out.stdout, "é:1\né:2\né:2\n".as_bytes());
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
 #[test]
 fn pathname_order_follows_collation_category() {
     use std::io::Write;
