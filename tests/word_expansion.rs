@@ -101,6 +101,27 @@ fn field_splitting_ignores_invalid_ifs_bytes_without_defaulting_to_whitespace() 
     );
 }
 
+#[test]
+fn field_splitting_selects_lc_all_then_ctype_then_lang() {
+    let Some(latin1) = available_locale(&["en_US.ISO8859-1", "en_US.iso88591"]) else {
+        return;
+    };
+    let Some(utf8) = available_locale(&["en_US.UTF-8", "C.UTF-8"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"IFS=$1; value=$2
+LC_ALL=$3; LC_CTYPE=$4; LANG=$4; show $value
+LC_ALL=; LC_CTYPE=$3; show $value
+unset LC_CTYPE; show $value
+LC_ALL=not_a_zledsh_test_locale; IFS=:; show 'fixed' $value
+"#,
+        &[b"\xe9", b"left\xe9:right", utf8.as_bytes(), latin1.as_bytes()],
+        "C",
+        b"argc=1\n<left\xe9:right>\nargc=1\n<left\xe9:right>\nargc=2\n<left>\n<:right>\nargc=3\n<fixed>\n<left\xe9>\n<right>\n",
+    );
+}
+
 // POSIX.1-2024 Shell Command Language 2.6.5.
 #[test]
 fn default_and_unset_ifs_split_only_unquoted_expansions() {
