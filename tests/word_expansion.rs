@@ -657,3 +657,22 @@ printf '<%s>\n' {03..01..2} {x..z}
     assert_eq!(output.stdout, b"<prea1>\n<prea2>\n<preb1>\n<preb2>\n<prec1>\n<prec2>\n<{q,r}>\n<{e,f}>\n<{literal}>\n<{x,y}>\n<>\n<z>\n<03>\n<01>\n<x>\n<y>\n<z>\n");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+// POSIX.1-2024 §§2.5.2 and 2.6: a selected operator word can retain
+// positional fields, but quotes must prevent other expansions from splitting.
+#[test]
+fn nested_defaults_preserve_only_eligible_field_boundaries() {
+    assert_expansion(
+        r#"
+unset missing absent
+show pre${missing:-${absent:-"$@"}}post
+show "${missing:-$(printf 'x y')}" "$((1 + 2))" "${missing:-{a,b}}"
+set --
+show ${missing:-${absent:-"$@"}}
+show ""${missing:-${absent:-"$@"}}
+show pre${missing:-${absent:-"$@"}}post
+"#,
+        &["first value", "", "last value"],
+        "argc=3\n<prefirst value>\n<>\n<last valuepost>\nargc=3\n<x y>\n<3>\n<{a,b}>\nargc=0\nargc=1\n<>\nargc=1\n<prepost>\n",
+    );
+}
