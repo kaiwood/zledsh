@@ -164,3 +164,26 @@ fn simple_words_and_redirect_productions() {
         ),
     ]);
 }
+
+#[test]
+fn opening_parentheses_delimit_reserved_words_without_blanks() {
+    check(&[
+        ("negated adjacent subshell", "!(false) && printf a", "a"),
+        ("adjacent if and then lists", "if(:);then(printf b);fi", "b"),
+        (
+            "continued keyword and adjacent subshell",
+            "i\\\nf(:); then printf c; fi",
+            "c",
+        ),
+        (
+            "adjacent case pattern",
+            "case first in(first) printf d;;esac",
+            "d",
+        ),
+        (
+            "aliased name next to function parentheses",
+            "alias fn='printf alias'\nfn() { printf body; }\n'fn'",
+            "body",
+        ),
+    ]);
+}

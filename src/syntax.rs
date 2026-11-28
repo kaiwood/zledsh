@@ -205,6 +205,7 @@ impl<'a> Source<'a> {
             let mut after = self.clone();
             let name = take_head(&mut after)?;
             if name.is_empty()
+                || after.peek() == Some(&'(')
                 || !name
                     .chars()
                     .all(|ch| ch.is_ascii_alphanumeric() || "_-.!%,@".contains(ch))
@@ -480,7 +481,7 @@ fn take_head(input: &mut Source<'_>) -> ParseResult<String> {
     let mut text = String::new();
     loop {
         skip_continuations(input)?;
-        let Some(ch) = input.next_if(|&ch| !boundary(ch)) else {
+        let Some(ch) = input.next_if(|&ch| !boundary(ch) && ch != '(') else {
             return Ok(text);
         };
         text.push(ch);
@@ -699,7 +700,7 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
             }
         }
         Statement::Array { name, words, local }
-    } else if let Some(name) = function_header(input) {
+    } else if let Some(name) = function_header(input)? {
         if depth >= 32 {
             return Err("compound commands nested too deeply".into());
         }
@@ -914,18 +915,28 @@ fn array_header(input: &mut Source<'_>) -> Option<(String, bool)> {
     Some((name, local))
 }
 
-fn function_header(input: &mut Source<'_>) -> Option<String> {
+fn function_header(input: &mut Source<'_>) -> ParseResult<Option<String>> {
     let mut ahead = input.clone();
-    let name = continued_name(&mut ahead).ok()??;
+    let Some(name) = continued_name(&mut ahead)? else {
+        return Ok(None);
+    };
     if is_reserved_word(&name) {
-        return None;
+        return Ok(None);
     }
-    skip_space(&mut ahead).ok()?;
-    ahead.next_if_eq(&'(')?;
-    skip_space(&mut ahead).ok()?;
-    ahead.next_if_eq(&')')?;
+    skip_space(&mut ahead)?;
+    if ahead.next_if_eq(&'(').is_none() {
+        return Ok(None);
+    }
+    skip_space(&mut ahead)?;
+    if ahead.next_if_eq(&')').is_none() {
+        return if ahead.peek().is_none() {
+            Err(ParseError::Incomplete("expected ) in function header"))
+        } else {
+            Ok(None)
+        };
+    }
     *input = ahead;
-    Some(name)
+    Ok(Some(name))
 }
 
 fn expect_keyword(
