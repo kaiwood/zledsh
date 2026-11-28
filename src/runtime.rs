@@ -3959,7 +3959,14 @@ impl<'a> Invocation<'a> {
                     let locale = self.matching_locale();
                     let trimmed = match &locale {
                         Some(locale) => {
-                            locale.with(|| pattern.trim(&value, *prefix, *longest, Some(locale)))
+                            // Keep the C/POSIX UTF-8 compatibility policy even
+                            // on hosts whose C locale accepts high bytes.
+                            let boundaries = (!matches!(
+                                self.locale_setting("LC_CTYPE").as_str(),
+                                "C" | "POSIX"
+                            ))
+                            .then_some(locale);
+                            locale.with(|| pattern.trim(&value, *prefix, *longest, boundaries))
                         }
                         None => pattern.trim(&value, *prefix, *longest, None),
                     };
