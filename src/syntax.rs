@@ -963,7 +963,10 @@ fn for_loop(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
         return Err("invalid for variable name".into());
     }
     skip_space(input)?;
-    let words = if head(input)? == "in" {
+    let had_newline = input.peek() == Some(&'\n');
+    skip_newlines(input)?;
+    let explicit_words = head(input)? == "in";
+    let words = if explicit_words {
         take_head(input)?;
         let mut words = Vec::new();
         loop {
@@ -977,13 +980,15 @@ fn for_loop(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     } else {
         None
     };
-    match input.next() {
-        None => return Err(ParseError::Incomplete("expected do in for loop")),
-        Some('\n') => input.read_here_documents()?,
-        Some(';') => {}
-        _ => return Err("expected a separator before do".into()),
+    if explicit_words || (!had_newline && input.peek() == Some(&';')) {
+        match input.next() {
+            None => return Err(ParseError::Incomplete("expected do in for loop")),
+            Some('\n') => input.read_here_documents()?,
+            Some(';') => {}
+            _ => return Err("expected a separator before do".into()),
+        }
+        skip_newlines(input)?;
     }
-    skip_newlines(input)?;
     Ok(Statement::For {
         name,
         words,

@@ -258,6 +258,28 @@ printf '%s' "${word:-$(printf wrong > skipped)}"
 }
 
 // Shell Command Language 2.9.4: loop conditions and control flow.
+// POSIX.1-2024 2.10.2: all four for_clause productions.
+#[test]
+fn for_headers_accept_inline_do_and_linebreak_before_in() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"set -- first second
+for item do printf '%s\n' "$item"; done
+for item
+ do printf '%s\n' "$item"; done
+for item
+ in listed words
+ do printf '%s\n' "$item"; done
+for item
+ in; do printf unexpected; done
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "first\nsecond\nfirst\nsecond\nlisted\nwords\n",
+        "",
+    );
+}
+
 #[test]
 fn loops_keep_state_and_control_nested_iterations() {
     let home = tempfile::tempdir().unwrap();
