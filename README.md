@@ -109,6 +109,8 @@ Use `umask 077` to restrict new files to their owner. `umask -S` shows permitted
 
 `exec program args…` replaces `zledsh` with an external program without changing its process ID. A failed replacement exits a noninteractive shell. With no program, `exec` keeps its redirections in the current shell. If a later redirection fails and the shell stays open, earlier successful redirections still take effect. For example, `exec 3>log` opens a log descriptor, and `exec 3>&-` closes it.
 
+Use `set -o ignoreeof` to keep an interactive terminal session open when you press Ctrl+D at an empty prompt. Leave with `exit`, or restore the default with `set +o ignoreeof`. A closed input pipe or disconnected terminal still ends the session.
+
 Use `jobs -p` to print background job process-group leaders, one per line, or `jobs -p %1` to select one job. For a pipeline, the group leader can be different from `$!`, which identifies its last process.
 
 Use `kill "$pid"` to send `TERM`, `kill -s 0 "$pid"` to check whether you can signal a process without sending a signal, or `kill -s TERM %1` to signal a background job in this shell. Use `kill -l` to list signal names or `kill -l "$?"` immediately after a signal-derived exit status to look up the signal.

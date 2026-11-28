@@ -39,6 +39,18 @@ pub(crate) fn run_without_terminal(
     run_shell(invocation, input, false, None, None, false)
 }
 
+// A canonical terminal can return zero for VEOF without closing the stream.
+// A hung-up terminal cannot accept another command, so do not reprompt there.
+fn terminal_input_can_continue() -> bool {
+    let mut descriptor = libc::pollfd {
+        fd: TTY,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
+    ready >= 0 && descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) == 0
+}
+
 fn run_shell(
     invocation: &mut Invocation<'_>,
     input: &mut impl BufRead,
@@ -128,11 +140,19 @@ fn run_shell(
                     invocation.status = 130;
                     continue;
                 }
-                Line::End => break,
+                Line::EofKey if invocation.options.ignoreeof => {
+                    eprintln!("zledsh: use exit to leave the shell");
+                    continue;
+                }
+                Line::End | Line::EofKey => break,
             }
         } else {
             write_prompt(&mut io::stderr().lock(), &prompt)?;
             if invocation.read_stdin_line(input, &mut source)? == 0 {
+                if terminal && invocation.options.ignoreeof && terminal_input_can_continue() {
+                    eprintln!("zledsh: use exit to leave the shell");
+                    continue;
+                }
                 break;
             }
         }

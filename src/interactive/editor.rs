@@ -74,6 +74,7 @@ impl EditorTerminal {
         match &line {
             Ok(Line::Submitted(_)) => stderr.write_all(b"\n")?,
             Ok(Line::Cancelled) => stderr.write_all(b"^C\n")?,
+            Ok(Line::EofKey) if shell.options.ignoreeof => stderr.write_all(b"\n")?,
             _ => {}
         }
         stderr.flush()?;
@@ -93,6 +94,7 @@ impl Drop for EditorTerminal {
 pub(super) enum Line {
     Submitted(String),
     Cancelled,
+    EofKey,
     End,
 }
 
@@ -295,7 +297,7 @@ fn read_keys(
                 }
                 return Ok(Line::Cancelled);
             }
-            Key::Byte(4) if line.is_empty() => return Ok(Line::End),
+            Key::Byte(4) if line.is_empty() => return Ok(Line::EofKey),
             Key::Byte(4) | Key::Delete if cursor < line.len() => {
                 line.drain(cursor..next_char(&line, cursor));
             }

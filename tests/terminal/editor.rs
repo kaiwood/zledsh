@@ -869,3 +869,21 @@ $ '
     assert!(!output.contains("zledsh:"), "{output:?}");
     tty.finish();
 }
+
+#[test]
+fn ignoreeof_prevents_control_d_from_leaving_the_shell() {
+    for term in ["xterm", "dumb"] {
+        let mut tty = Terminal::start("eof> ", &[("TERM", term)], |_| {});
+        tty.expect("eof> ");
+        tty.send("set -o ignoreeof\n");
+        tty.expect("eof> ");
+        tty.send("\x04");
+        tty.expect("use exit to leave the shell");
+        tty.expect("eof> ");
+        tty.send("printf '%s\\n' alive; set +o ignoreeof\n");
+        tty.expect("\r\nalive\r\n");
+        tty.expect("eof> ");
+        tty.send("\x04");
+        tty.expect("tty restored\r\n");
+    }
+}

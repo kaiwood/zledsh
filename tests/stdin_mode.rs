@@ -571,3 +571,19 @@ fn forced_interactive_shell_ignores_noexec() {
     assert_eq!(output.stdout, b"before\nafter\n");
     assert_eq!(output.stderr, b"ready> ready> ready> ready> ");
 }
+
+#[test]
+fn ignoreeof_does_not_reprompt_on_a_closed_interactive_pipe() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PS1", "ready> ")
+            .args(["-i", "-o", "ignoreeof"]),
+        b"printf 'alive\\n'\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"alive\n");
+    assert_eq!(output.stderr, b"ready> ready> ");
+}
