@@ -1561,7 +1561,25 @@ impl<'a> Invocation<'a> {
             }
             "unset" => {
                 self.status = 0;
-                for name in args.strip_prefix(&[String::from("-v")]).unwrap_or(args) {
+                let (functions, operands) = match args {
+                    [flag, rest @ ..] if flag == "-f" => (true, rest),
+                    [flag, rest @ ..] if flag == "-v" => (false, rest),
+                    _ => (false, args),
+                };
+                let operands = match operands {
+                    [flag, rest @ ..] if flag == "--" => rest,
+                    _ => operands,
+                };
+                for name in operands {
+                    if functions {
+                        if !valid_name(name) {
+                            report(&descriptors[2], "unset: expected a function name");
+                            self.status = 2;
+                            break;
+                        }
+                        self.functions.remove(name);
+                        continue;
+                    }
                     if let Some((array, index)) =
                         name.strip_suffix(']').and_then(|name| name.split_once('['))
                     {

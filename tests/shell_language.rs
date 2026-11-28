@@ -805,6 +805,27 @@ fn export_p_round_trips_native_bytes_to_child_environment() {
 }
 
 #[test]
+fn unset_selects_variable_or_function_without_touching_the_other_namespace() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"dual() { printf '%s\n' function; }
+export dual=variable
+unset -v -- dual missing
+printf '%s\n' "${dual-unset}"
+dual
+dual=retained
+unset -f -- dual missing
+command -v dual || printf '%s\n' removed
+printf '%s\n' "$dual"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "unset\nfunction\nremoved\nretained\n",
+        "",
+    );
+}
+
+#[test]
 fn readonly_preserves_values_across_assignment_unset_and_export() {
     let home = tempfile::tempdir().unwrap();
     let output = shell(home.path())
