@@ -495,17 +495,38 @@ fn at_operator_stop(input: &mut Source<'_>, stops: &[&str]) -> bool {
         || (stops.contains(&";&") && input.clone().take(2).eq([';', '&']))
 }
 
+// A physical continuation does not separate the characters of an operator.
+fn join_operator_tail(input: &mut Source<'_>) -> ParseResult<()> {
+    while input.peek() == Some(&'\\') {
+        let mut ahead = input.clone();
+        ahead.next();
+        if ahead.next_if_eq(&'\n').is_none() {
+            break;
+        }
+        *input = ahead;
+        if input.peek().is_none() {
+            return Err(ParseError::Incomplete(
+                "expected input after line continuation",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn and_or(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     let first = statement(input, depth)?;
     let mut rest = Vec::new();
     loop {
         skip_space(input);
         let mut ahead = input.clone();
-        let on_success = match (ahead.next(), ahead.next()) {
-            (Some('&'), Some('&')) => true,
-            (Some('|'), Some('|')) => false,
-            _ => break,
+        let Some(operator @ ('&' | '|')) = ahead.next() else {
+            break;
         };
+        join_operator_tail(&mut ahead)?;
+        if ahead.next_if_eq(&operator).is_none() {
+            break;
+        }
+        let on_success = operator == '&';
         *input = ahead;
         skip_newlines(input)?;
         if input.peek().is_none() {
@@ -573,7 +594,11 @@ fn pipeline_stage(statement: Statement) -> Command {
 fn pipeline_separator(input: &mut Source<'_>) -> ParseResult<bool> {
     skip_space(input);
     let mut ahead = input.clone();
-    if ahead.next() != Some('|') || ahead.peek() == Some(&'|') {
+    if ahead.next() != Some('|') {
+        return Ok(false);
+    }
+    join_operator_tail(&mut ahead)?;
+    if ahead.peek() == Some(&'|') {
         return Ok(false);
     }
     *input = ahead;

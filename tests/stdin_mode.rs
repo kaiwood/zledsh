@@ -49,6 +49,41 @@ fn quoted_script_words_can_span_physical_lines() {
     assert_eq!(output.stdout, b"line one\nline two");
 }
 
+// POSIX.1-2024 2.2.1: a continuation is removed before recognizing operators.
+#[test]
+fn continued_and_or_operators_work_in_each_input_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = concat!(
+        "false &\\\n& printf wrong\n",
+        "true &\\\n& printf '%s\\n' and\n",
+        "true |\\\n| printf wrong\n",
+        "false |\\\n\\\n| printf '%s\\n' or\n",
+        "printf '%s\\n' pipe |\\\n/bin/cat\n",
+        "exit 17\n",
+    );
+    std::fs::write(dir.path().join("script"), source).unwrap();
+    for args in [&["-c", source][..], &["script"], &["-s"]] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+        command
+            .args(args)
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PATH", "/usr/bin:/bin");
+        let output = run_with_pipe(
+            &mut command,
+            if args == ["-s"] {
+                source.as_bytes()
+            } else {
+                b""
+            },
+        );
+        assert_eq!(output.status.code(), Some(17), "{args:?}: {output:?}");
+        assert_eq!(output.stdout, b"and\nor\npipe\n", "{args:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+    }
+}
+
 // POSIX sh: OPTIONS (-s), OPERANDS (argument), and STDIN.
 #[test]
 fn s_flag_reads_commands_from_stdin_and_treats_operands_as_arguments() {
