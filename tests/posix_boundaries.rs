@@ -565,3 +565,251 @@ wait "$pid"; printf 'parent:%s\n' "$?""#,
         "child:127\nparent:19\n",
     );
 }
+
+#[test]
+fn cdpath_entries_and_last_mode_are_observable() {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    for dir in ["target", "relative/target", "absolute/target", "real/child"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    symlink("real/child", root.join("link")).unwrap();
+    check(
+        &root,
+        r#"CDPATH=":relative:$HOME/absolute"; cd target; printf 'local:%s\n' "$PWD"
+cd "$HOME"; CDPATH="missing:relative:$HOME/absolute"; cd target
+cd "$HOME"; CDPATH="missing:$HOME/absolute:relative"; cd target
+cd "$HOME"; unset CDPATH; cd -LP link; printf 'physical:%s\n' "$PWD"
+cd "$HOME"; cd -PL link; printf 'logical:%s\n' "$PWD""#,
+        &format!(
+            "local:{0}/target\n{0}/relative/target\n{0}/absolute/target\nphysical:{0}/real/child\nlogical:{0}/link\n",
+            root.display()
+        ),
+    );
+}
+
+#[test]
+fn parameter_question_errors_allow_only_the_interactive_shell_to_continue() {
+    let home = tempfile::tempdir().unwrap();
+    for (mode, code, expected) in [
+        ("-c", 2, b"<>\n".as_slice()),
+        ("-ic", 0, b"<>\ncontinued\n".as_slice()),
+    ] {
+        let output = shell(home.path())
+            .args([
+                mode,
+                r#"empty=
+printf '<%s>\n' "${empty?unexpected}"
+printf '%s' "${empty:?required}"
+printf 'continued\n'"#,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert_eq!(output.stdout, expected);
+        assert_eq!(output.stderr, b"zledsh: empty: required\n");
+    }
+}
+
+#[test]
+fn command_v_lists_each_category_and_query_failure_is_not_execution() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    std::os::unix::fs::symlink("/bin/echo", root.join("probe")).unwrap();
+    check(
+        &root,
+        r#"alias a='printf unexpected'
+f() { printf unexpected; }
+command -v a f : printf if ./probe
+command -v zledsh_never_exists || printf 'query:%s\n' "$?"
+command zledsh_never_exists 2>/dev/null || printf 'execute:%s\n' "$?""#,
+        &format!(
+            "alias a='printf unexpected'\nf\n:\nprintf\nif\n{}/probe\nquery:1\nexecute:127\n",
+            root.display()
+        ),
+    );
+}
+
+#[test]
+fn break_two_exits_exactly_two_lexically_enclosing_loops() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"for outer in a b; do
+  for middle in one two; do
+    for inner in x y; do printf '%s:%s:%s\n' "$outer" "$middle" "$inner"; break 2; done
+    printf unexpected
+  done
+  printf 'status:%s\n' "$?"
+done"#,
+        "a:one:x\nstatus:0\nb:one:x\nstatus:0\n",
+    );
+}
+
+#[test]
+fn status_from_a_signaled_utility_differs_from_its_signal_number() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .env("ZLEDSH_BOUNDARY_PROBE", "signal")
+        .args([
+            "-c",
+            r#""$1" invocation_probe --exact --quiet >/dev/null
+printf '%s\n' "$?""#,
+            "fixture",
+        ])
+        .arg(std::env::current_exe().unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{}\n", 128 + libc::SIGTERM)
+    );
+}
+
+#[test]
+fn trap_rejects_unrecognized_and_uncatchable_conditions_and_can_replace_actions() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"trap 'printf wrong' USR1
+trap 'printf replaced' USR1
+kill -s USR1 "$$"
+printf '\n'"#,
+        "replaced\n",
+    );
+    for condition in ["KILL", "STOP", "ZLEDSH_NO_SUCH_SIGNAL"] {
+        let out = shell(home.path())
+            .args(["-c", &format!("command trap '' {condition}")])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{condition}: {out:?}");
+        assert!(out.stdout.is_empty(), "{condition}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(condition),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn cd_rejects_empty_targets_and_missing_default_variables_without_moving() {
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .args([
+            "-c",
+            r#"unset HOME OLDPWD
+cd || printf 'missing-home\n'
+cd - || printf 'missing-oldpwd\n'
+HOME=; cd || printf 'empty-home\n'
+cd '' || printf 'empty-operand\n'
+printf '%s\n' "$PWD""#,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!(
+            "missing-home\nmissing-oldpwd\nempty-home\nempty-operand\n{}\n",
+            home.path().canonicalize().unwrap().display()
+        )
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr).lines().count(), 4);
+}
+
+#[test]
+fn ignored_loop_and_return_contexts_have_documented_nonzero_diagnostics() {
+    let home = tempfile::tempdir().unwrap();
+    for source in [
+        "break",
+        "continue",
+        "for i in x; do break 0; done",
+        "for i in x; do continue nonsense; done",
+        "return",
+        "f() { return invalid; }; f",
+    ] {
+        let out = shell(home.path()).args(["-c", source]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{source}: {out:?}");
+        assert!(
+            out.stdout.is_empty() && !out.stderr.is_empty(),
+            "{source}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn ulimit_unlimited_and_boundaries_follow_the_inherited_hard_limit() {
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .args([
+            "-c",
+            r#"hard=$(ulimit -H -f)
+if [ "$hard" = unlimited ]; then ulimit -S -f unlimited || exit 98; ulimit -S -f; fi
+ulimit -S -f 18446744073709551616 2>/dev/null; printf 'overflow:%s\n' "$?"
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert!(
+        [b"overflow:1\n".as_slice(), b"unlimited\noverflow:1\n"].contains(&out.stdout.as_slice())
+    );
+}
+
+#[test]
+fn pathname_trailing_slash_requires_a_directory_and_double_star_is_not_recursive() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join("tree/one/two")).unwrap();
+    fs::write(home.path().join("tree/leaf"), "").unwrap();
+    fs::write(home.path().join("tree/one/near"), "").unwrap();
+    fs::write(home.path().join("tree/one/two/far"), "").unwrap();
+    check(
+        home.path(),
+        "printf '<%s>\\n' tree/*/ tree/**/near tree/**/far",
+        "<tree/one/>\n<tree/one/near>\n<tree/**/far>\n",
+    );
+}
+
+#[test]
+fn stdin_flushes_a_final_token_but_rejects_unfinished_constructs() {
+    use std::{io::Write, process::Stdio};
+    let home = tempfile::tempdir().unwrap();
+    for (source, status, stdout) in [
+        ("printf '%s' final", 0, b"final".as_slice()),
+        (
+            "if true; then\nprintf '%s' joined\nfi",
+            0,
+            b"joined".as_slice(),
+        ),
+        ("if true; then\nprintf unexpected\n", 2, b"".as_slice()),
+    ] {
+        let mut child = shell(home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(status), "{out:?}");
+        assert_eq!(out.stdout, stdout);
+        assert_eq!(out.stderr.is_empty(), status == 0, "{out:?}");
+    }
+}
+
+#[test]
+fn pipeline_waits_for_an_earlier_stage_before_reporting_completion() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        "{ /bin/sleep 0.1; printf left > marker; } | :; /bin/cat marker",
+        "left",
+    );
+}
