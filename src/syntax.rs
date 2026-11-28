@@ -1546,7 +1546,7 @@ fn parameter_at(
             input.next();
             Part::Name
         }
-        Some(ch) if matches!(ch, '#' | '-') || ch.is_ascii_digit() => Part::Variable {
+        Some(ch) if matches!(ch, '#' | '-' | '$') || ch.is_ascii_digit() => Part::Variable {
             name: input.next().unwrap().to_string(),
             default: None,
             if_empty: false,
@@ -1681,7 +1681,7 @@ fn parameter_at(
 }
 
 fn parameter_name(input: &mut Source<'_>) -> ParseResult<Option<String>> {
-    if let Some(symbol) = input.next_if(|ch| matches!(ch, '-' | '?' | '!')) {
+    if let Some(symbol) = input.next_if(|ch| matches!(ch, '-' | '?' | '!' | '$')) {
         skip_continuations(input)?;
         Ok(Some(symbol.to_string()))
     } else if input.peek().is_some_and(char::is_ascii_digit) {

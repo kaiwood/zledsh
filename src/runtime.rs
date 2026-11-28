@@ -172,6 +172,7 @@ pub(crate) struct Invocation<'a> {
     unset: HashSet<String>,
     substitution_depth: u8,
     inherited_background_pid: Option<libc::pid_t>,
+    shell_pid: u32,
     shell_worker: bool,
     script_depth: u8,
     sourced_depth: u8,
@@ -209,6 +210,7 @@ enum LoopControl {
 // State inherited by both native workers and checked assistant builtin stages.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct WorkerContext {
+    shell_pid: u32,
     args: Vec<Vec<u8>>,
     getopts_offset: usize,
     options: ShellOptions,
@@ -279,6 +281,7 @@ impl<'a> Invocation<'a> {
             unset: HashSet::new(),
             substitution_depth: 0,
             inherited_background_pid: None,
+            shell_pid: std::process::id(),
             shell_worker: false,
             script_depth: 0,
             sourced_depth: 0,
@@ -2868,6 +2871,7 @@ impl<'a> Invocation<'a> {
 
     fn worker_context(&self) -> WorkerContext {
         WorkerContext {
+            shell_pid: self.shell_pid,
             options: self.options,
             trap_snapshot: self.traps.snapshot(),
             directory_stack: self.directory_stack.clone(),
@@ -2883,6 +2887,7 @@ impl<'a> Invocation<'a> {
 
     fn from_worker_context(name: &'a str, context: WorkerContext) -> Self {
         let mut shell = Self::new(name, &context.args);
+        shell.shell_pid = context.shell_pid;
         shell.options = context.options;
         shell.inherit_traps(context.trap_snapshot);
         shell.directory_stack = context.directory_stack;
@@ -3069,6 +3074,8 @@ impl<'a> Invocation<'a> {
             Some(self.options.letters().into())
         } else if name == "#" {
             Some(self.args.len().to_string().into())
+        } else if name == "$" {
+            Some(self.shell_pid.to_string().into())
         } else if name == "?" {
             Some(self.status.to_string().into())
         } else if name == "!" {

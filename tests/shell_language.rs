@@ -67,6 +67,30 @@ exit 17
 }
 
 // Shell Command Language 2.6.2: null and unset tests differ.
+// POSIX.1-2024 2.5.2: native workers retain the invoked shell's PID.
+#[test]
+fn shell_pid_is_stable_in_subshells_substitutions_and_pipeline_stages() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"printf '%s:%s\n' "$$" "${$}"
+(printf '%s\n' "$$")
+printf '%s\n' "$(printf '%s' "${$}")"
+printf '%s\n' "$$" | /bin/cat
+"#;
+    let child = shell(home.path())
+        .args(["-c", source])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    assert_output(
+        child.wait_with_output().unwrap(),
+        0,
+        &format!("{pid}:{pid}\n{pid}\n{pid}\n{pid}\n"),
+        "",
+    );
+}
+
 // POSIX.1-2024 2.5.2 and 2.6.2: special symbols also work in braces.
 #[test]
 fn braced_status_and_background_parameters_match_their_short_forms() {
