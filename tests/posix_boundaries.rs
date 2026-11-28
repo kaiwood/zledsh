@@ -1524,3 +1524,99 @@ printf 'parent:%s:%s\n' "$hidden" "${transient-unset}"
     );
     assert_eq!(fs::read(root.join("sub/log")).unwrap(), b"inherited\n");
 }
+
+#[test]
+fn command_function_takes_precedence_over_the_intrinsic_wrapper() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+command() { printf 'function:<%s>:<%s>\n' "$1" "$2"; }
+command -v command
+command export sample=~
+command -v printf | /bin/cat
+unset -f command
+printf() { /usr/bin/printf 'shadowed\n'; }
+command command printf 'intrinsic\n'
+"#,
+        "function:<-v>:<command>\nfunction:<export>:<sample=~>\nfunction:<-v>:<printf>\nintrinsic\n",
+    );
+}
+
+#[test]
+fn intrinsic_inventory_dispatches_before_path_and_after_functions() {
+    use std::{
+        fmt::Write,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let tools = root.join("tools");
+    fs::create_dir(&tools).unwrap();
+    fs::write(root.join("external"), "exit 88\n").unwrap();
+    fs::set_permissions(root.join("external"), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.join("input"), "value\n").unwrap();
+    fs::write(root.join("sourced"), ":\n").unwrap();
+    let required = [
+        ("alias", "", 0),
+        ("bg", "%1", 1),
+        ("cd", ".", 0),
+        ("command", "-v :", 0),
+        ("fg", "%1", 1),
+        ("getopts", "a option -a", 0),
+        ("hash", "-r", 0),
+        ("jobs", "", 0),
+        ("kill", "-s 0 \"$$\"", 0),
+        ("read", "value < ./input", 0),
+        ("type", ":", 0),
+        ("ulimit", "-f", 0),
+        ("umask", "", 0),
+        ("unalias", "-a", 0),
+        ("wait", "", 0),
+        // UP: the native fc reports an error without interactive history.
+        ("fc", "-l", 1),
+    ];
+    let additional = [
+        ("compgen", "-W alpha -- a", 0),
+        ("complete", "-F lookup tool", 0),
+        ("dirs", "", 0),
+        ("false", "", 1),
+        ("local", "variable", 2),
+        ("popd", "", 1),
+        ("print", "native", 0),
+        ("printf", "native", 0),
+        ("pushd", ".", 0),
+        ("pwd", "", 0),
+        ("source", "./sourced", 0),
+        ("true", "", 0),
+    ];
+    let mut source = String::from("PATH=./tools\n");
+    let mut expected = String::new();
+    for (name, args, code) in required.into_iter().chain(additional) {
+        symlink("../external", tools.join(name)).unwrap();
+        writeln!(source, "command -v {name}").unwrap();
+        writeln!(source, "./tools/{name}; external=$?").unwrap();
+        writeln!(source, "({name} {args}) >/dev/null 2>&1; native=$?").unwrap();
+        writeln!(source, "{name}() {{ return 47; }}").unwrap();
+        writeln!(source, "{name} {args}; overridden=$?").unwrap();
+        // Once command itself is shadowed, the function must be removed before
+        // the intrinsic wrapper can be used again.
+        if name == "command" {
+            writeln!(source, "unset -f {name}").unwrap();
+        }
+        writeln!(
+            source,
+            "(command {name} {args}) >/dev/null 2>&1; wrapped=$?"
+        )
+        .unwrap();
+        writeln!(source, "unset -f {name}").unwrap();
+        writeln!(
+            source,
+            "printf '%s:%s:%s:%s\\n' \"$external\" \"$native\" \"$overridden\" \"$wrapped\""
+        )
+        .unwrap();
+        writeln!(expected, "{name}\n88:{code}:47:{code}").unwrap();
+    }
+    check(root, &source, &expected);
+}

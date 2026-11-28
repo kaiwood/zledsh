@@ -1240,7 +1240,10 @@ impl<'a> Invocation<'a> {
             self.report(&descriptors[2], &error);
             self.status = if self.exited { 2 } else { 1 };
             self.special_builtin_error(direct_special);
-            if !self.exited && !self.agent_command() && direct_name(&argv) == Some("exec") {
+            if !self.exited
+                && !self.agent_command()
+                && direct_name(&argv, self.functions.contains_key("command")) == Some("exec")
+            {
                 self.commit_exec_redirects(&command.redirects[..applied], &descriptors);
             }
             return;
@@ -1341,7 +1344,8 @@ impl<'a> Invocation<'a> {
         let mut bypass_functions = false;
         let mut standard_path = false;
         while let [prefix, rest @ ..] = argv {
-            if prefix != "command" {
+            if prefix != "command" || (!bypass_functions && self.functions.contains_key("command"))
+            {
                 break;
             }
             bypass_functions = true;
@@ -2806,7 +2810,7 @@ impl<'a> Invocation<'a> {
                 return Ok(2);
             }
             if matches!(
-                direct_name(&argv),
+                direct_name(&argv, self.functions.contains_key("command")),
                 Some(
                     "eval"
                         | "exec"
@@ -2830,8 +2834,7 @@ impl<'a> Invocation<'a> {
                 ));
             }
             let name = argv[0].clone();
-            if !is_special_builtin(&name) && self.functions.contains_key(&name) && name != "command"
-            {
+            if !is_special_builtin(&name) && self.functions.contains_key(&name) {
                 return Err(io::Error::other(
                     "shell functions must be submitted by the user",
                 ));
@@ -3322,7 +3325,10 @@ impl<'a> Invocation<'a> {
         let mut fields = Vec::new();
         for word in words {
             if word.assignment
-                && matches!(direct_name(&fields), Some("export" | "local" | "readonly"))
+                && matches!(
+                    direct_name(&fields, self.functions.contains_key("command")),
+                    Some("export" | "local" | "readonly")
+                )
             {
                 fields.extend(
                     self.expand_assignment(word, status)?
@@ -4479,7 +4485,10 @@ fn command_options<T: AsRef<OsStr>>(
     Ok((options, args))
 }
 
-fn direct_name<T: AsRef<OsStr>>(mut argv: &[T]) -> Option<&str> {
+fn direct_name<T: AsRef<OsStr>>(mut argv: &[T], command_shadowed: bool) -> Option<&str> {
+    if command_shadowed && argv.first().is_some_and(|name| name.as_ref() == "command") {
+        return Some("command");
+    }
     while let [name, rest @ ..] = argv {
         let name = name.as_ref().to_str()?;
         if name != "command" {
