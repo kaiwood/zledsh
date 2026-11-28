@@ -36,6 +36,15 @@ fn basic_patterns_expand_and_unmatched_patterns_are_unchanged() {
 }
 
 #[test]
+fn wildcard_widths_distinguish_zero_one_and_many_characters() {
+    assert_paths(
+        &["x", "xa", "xab", "y"],
+        r#"printf '<%s>\n' x* x? x?? xy*"#,
+        "<x>\n<xa>\n<xab>\n<xa>\n<xab>\n<xy*>\n",
+    );
+}
+
+#[test]
 fn only_unquoted_metacharacters_are_active() {
     assert_paths(
         &["x*1.txt", "x?2.txt", "xy3.txt"],

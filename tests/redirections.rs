@@ -76,6 +76,31 @@ fn continued_redirect_operands_allow_indentation() {
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
+// POSIX.1-2024 2.7: descriptor defaults and open/close behavior.
+#[test]
+fn default_redirects_create_truncate_and_close_the_expected_descriptors() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("existing"), b"old longer contents\n").unwrap();
+    let source = r#"printf '%s\n' first > created
+printf '%s\n' short > existing
+/bin/cat < created
+: 8<&- 8<&- 9>&- 9>&-
+printf 'close:%s\n' "$?"
+"#;
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .args(["-c", source])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"first\nclose:0\n");
+    assert!(output.stderr.is_empty());
+    assert_eq!(fs::read(dir.path().join("created")).unwrap(), b"first\n");
+    assert_eq!(fs::read(dir.path().join("existing")).unwrap(), b"short\n");
+}
+
 // Sections 2.7 and 2.9.2: no field splitting on the operand; redirects override pipes.
 #[test]
 fn pipeline_input_can_be_overridden_by_an_explicit_redirect() {

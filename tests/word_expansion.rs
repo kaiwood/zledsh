@@ -38,6 +38,16 @@ fn token_boundaries_distinguish_comments_blanks_operators_and_eof() {
 
 // POSIX.1-2024 2.5.1 and 2.6.2: an unbraced positional index is one digit.
 #[test]
+fn unbraced_expansion_consumes_the_longest_name_even_when_unset() {
+    assert_expansion(
+        r#"short=left; short_suffix=all; digit2=two
+show "$short_suffix" "${short}_suffix" "$digit2" "$digit2missing""#,
+        &[],
+        "argc=4\n<all>\n<left_suffix>\n<two>\n<>\n",
+    );
+}
+
+#[test]
 fn multidigit_positional_parameters_require_braces() {
     assert_expansion(
         r#"set -- first 2 3 4 5 6 7 8 9 tenth ''
