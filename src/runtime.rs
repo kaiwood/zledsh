@@ -1912,6 +1912,7 @@ impl<'a> Invocation<'a> {
                 print(name, value)?;
             }
         }
+        let mut missing = None;
         for arg in args {
             if let Some((name, value)) = arg.split_once('=') {
                 if name.is_empty()
@@ -1922,16 +1923,16 @@ impl<'a> Invocation<'a> {
                     return Err("invalid alias name".into());
                 }
                 self.aliases.insert(name.to_owned(), value.to_owned());
-            } else {
-                print(
-                    arg,
-                    self.aliases
-                        .get(arg)
-                        .ok_or_else(|| format!("{arg}: alias not found"))?,
-                )?;
+            } else if let Some(value) = self.aliases.get(arg) {
+                print(arg, value)?;
+            } else if missing.is_none() {
+                missing = Some(arg);
             }
         }
-        Ok(())
+        match missing {
+            Some(name) => Err(format!("{name}: alias not found")),
+            None => Ok(()),
+        }
     }
 
     fn print_directory(&self, args: &[String], output: &Descriptor) -> Result<(), String> {
