@@ -80,15 +80,18 @@ fn candidates(name: &OsStr, path: &OsStr) -> impl Iterator<Item = PathBuf> {
 }
 
 pub(crate) fn find_executable(name: &str, path: &OsStr) -> Option<PathBuf> {
-    candidates(name.as_ref(), path).find(|path| {
-        path.is_file()
-            && cstring(path.as_os_str()).is_ok_and(|path| unsafe {
-                libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
-            })
-    })
+    candidates(name.as_ref(), path).find(|path| is_executable(path))
+}
+
+pub(crate) fn is_executable(path: &std::path::Path) -> bool {
+    path.is_file()
+        && cstring(path.as_os_str()).is_ok_and(|path| unsafe {
+            libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
+        })
 }
 
 pub(crate) struct Exec {
+    remembered: Option<CString>,
     candidates: Vec<CString>,
     args: ExecVector,
     env: ExecVector,
@@ -111,14 +114,24 @@ impl Exec {
         }))?;
 
         Ok(Self {
+            remembered: None,
             candidates,
             args,
             env,
         })
     }
 
+    pub fn prefer(mut self, path: Option<&OsStr>) -> io::Result<Self> {
+        self.remembered = path.map(cstring).transpose()?;
+        Ok(self)
+    }
+
     // Called after fork; this must not allocate or lock.
     fn invoke(&self) -> io::Error {
+        if let Some(path) = &self.remembered {
+            // If the remembered location no longer runs, retry normal PATH lookup.
+            unsafe { libc::execve(path.as_ptr(), self.args.as_ptr(), self.env.as_ptr()) };
+        }
         let mut error = libc::ENOENT;
         for candidate in &self.candidates {
             unsafe { libc::execve(candidate.as_ptr(), self.args.as_ptr(), self.env.as_ptr()) };

@@ -83,6 +83,8 @@ At startup, `PWD` keeps a valid inherited absolute path (including symlink compo
 
 Use `command -v name` to see how a name resolves, or `command -V name` to include its category. Neither form runs the named command. `command -p` searches `/usr/bin:/bin` without changing the `PATH` passed to the utility.
 
+Use `hash name` to remember an external utility’s location, `hash` to list remembered locations, and `hash -r` to clear them. Changing `PATH` or directories clears the list. If a remembered executable stops working, lookup retries `PATH`.
+
 Use `times` to report accumulated user and system CPU time for the shell and its completed children.
 
 When `exit` or `return` ends a trap action without an explicit status, it uses the status from before the trap began.

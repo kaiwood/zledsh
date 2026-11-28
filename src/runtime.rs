@@ -162,6 +162,7 @@ pub(crate) struct Invocation<'a> {
     fd_versions: [u64; crate::SHELL_FDS],
     variables: HashMap<String, Vec<u8>>,
     arrays: HashMap<String, BTreeMap<usize, String>>,
+    hashed_paths: BTreeMap<String, Vec<u8>>,
     aliases: HashMap<String, String>,
     functions: HashMap<String, Script>,
     completions: HashMap<String, String>,
@@ -214,6 +215,7 @@ enum LoopControl {
 // State inherited by both native workers and checked assistant builtin stages.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct WorkerContext {
+    hashed_paths: BTreeMap<String, Vec<u8>>,
     shell_pid: u32,
     args: Vec<Vec<u8>>,
     getopts_offset: usize,
@@ -287,6 +289,7 @@ impl<'a> Invocation<'a> {
             fd_versions: [0; crate::SHELL_FDS],
             variables,
             arrays: HashMap::new(),
+            hashed_paths: BTreeMap::new(),
             aliases: HashMap::new(),
             functions: HashMap::new(),
             completions: HashMap::new(),
@@ -1218,6 +1221,7 @@ impl<'a> Invocation<'a> {
                     | "set"
                     | "readonly"
                     | "umask"
+                    | "hash"
                     | "ulimit"
                     | "fc"
                     | "pushd"
@@ -1488,6 +1492,15 @@ impl<'a> Invocation<'a> {
                     }
                 };
             }
+            "hash" => {
+                self.status = match self.hash_commands(args, &descriptors[1]) {
+                    Ok(()) => 0,
+                    Err(error) => {
+                        report(&descriptors[2], &format!("hash: {error}"));
+                        1
+                    }
+                };
+            }
             "ulimit" => {
                 self.status = match crate::ulimit::run(args).and_then(|output| {
                     if output.is_empty() {
@@ -1636,6 +1649,9 @@ impl<'a> Invocation<'a> {
                     }
                     if name == "OPTIND" {
                         self.getopts_offset = 0;
+                    }
+                    if name == "PATH" {
+                        self.hashed_paths.clear();
                     }
                     self.arrays.remove(name);
                     self.variables.remove(name);
@@ -1791,6 +1807,9 @@ impl<'a> Invocation<'a> {
 
     fn restore_variables(&mut self, variables: HashMap<String, SavedVariable>) {
         for (name, saved) in variables {
+            if name == "PATH" {
+                self.hashed_paths.clear();
+            }
             if let Some(offset) = saved.getopts_offset {
                 self.getopts_offset = offset;
             }
@@ -2061,6 +2080,7 @@ impl<'a> Invocation<'a> {
             Some(crate::directory::normalize(&previous.join(&path)).map_err(chdir_error)?)
         };
         std::env::set_current_dir(logical.as_deref().unwrap_or(&path)).map_err(chdir_error)?;
+        self.hashed_paths.clear();
         self.assign_bytes("OLDPWD", previous.into_os_string().into_vec())?;
         self.exported.insert("OLDPWD".into());
         let current = match logical.map_or_else(std::env::current_dir, Ok) {
@@ -2156,6 +2176,57 @@ impl<'a> Invocation<'a> {
             .map_err(|error| error.to_string())
     }
 
+    fn remembered_path(&self, name: &OsStr, standard_path: bool) -> Option<&OsStr> {
+        if standard_path || self.agent_command() {
+            return None;
+        }
+        self.hashed_paths
+            .get(name.to_str()?)
+            .map(|path| OsStr::from_bytes(path))
+    }
+
+    fn hash_commands(&mut self, args: &[String], output: &Descriptor) -> Result<(), String> {
+        if args == ["-r"] {
+            self.hashed_paths.clear();
+            return Ok(());
+        }
+        let args = match args {
+            [flag, rest @ ..] if flag == "--" => rest,
+            _ => args,
+        };
+        if args.is_empty() {
+            for (name, path) in &self.hashed_paths {
+                if !is_builtin(name) && !self.functions.contains_key(name) {
+                    output
+                        .write_bytes(path)
+                        .and_then(|()| output.write("\n"))
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+            return Ok(());
+        }
+        let path = self.command_path();
+        let mut missing = None;
+        for name in args {
+            if is_builtin(name) || self.functions.contains_key(name) {
+                continue;
+            }
+            match process::find_executable(name, &path)
+                .and_then(|path| std::path::absolute(path).ok())
+            {
+                Some(path) if !name.contains('/') => {
+                    self.hashed_paths
+                        .insert(name.clone(), path.into_os_string().into_vec());
+                }
+                _ => {
+                    self.hashed_paths.remove(name);
+                    missing.get_or_insert(name);
+                }
+            }
+        }
+        missing.map_or(Ok(()), |name| Err(format!("{name}: command not found")))
+    }
+
     fn describe_commands(
         &self,
         names: &[String],
@@ -2201,8 +2272,15 @@ impl<'a> Invocation<'a> {
                 } else {
                     name.clone()
                 }
-            } else if let Some(path) = process::find_executable(name, &path)
-                .and_then(|path| std::path::absolute(path).ok())
+            } else if let Some(path) = self
+                .remembered_path(OsStr::new(name), standard_path)
+                .map(std::path::Path::new)
+                .filter(|path| process::is_executable(path))
+                .map(std::path::Path::to_owned)
+                .or_else(|| {
+                    process::find_executable(name, &path)
+                        .and_then(|path| std::path::absolute(path).ok())
+                })
             {
                 if verbose {
                     format!("{name} is {}", path.display())
@@ -2440,6 +2518,7 @@ impl<'a> Invocation<'a> {
                         | "set"
                         | "readonly"
                         | "umask"
+                        | "hash"
                         | "ulimit"
                         | "fc"
                         | "pushd"
@@ -2561,6 +2640,7 @@ impl<'a> Invocation<'a> {
         };
         let name = argv[0].to_string_lossy();
         let error = match process::Exec::new(argv, path, env)
+            .and_then(|exec| exec.prefer(self.remembered_path(&argv[0], standard_path)))
             .and_then(|exec| stage(exec, &name, descriptors))
         {
             Ok(stage) => process::replace(&stage),
@@ -2589,7 +2669,9 @@ impl<'a> Invocation<'a> {
             &path
         };
         let name = argv[0].as_ref().to_string_lossy();
-        let exec = match process::Exec::new(argv, path, env) {
+        let exec = match process::Exec::new(argv, path, env)
+            .and_then(|exec| exec.prefer(self.remembered_path(argv[0].as_ref(), standard_path)))
+        {
             Ok(exec) => exec,
             Err(error) => {
                 report(&descriptors[2], &format!("{name}: {error}"));
@@ -2828,6 +2910,9 @@ impl<'a> Invocation<'a> {
 
     fn assign_bytes(&mut self, name: &str, value: Vec<u8>) -> Result<(), String> {
         self.ensure_writable(name)?;
+        if name == "PATH" {
+            self.hashed_paths.clear();
+        }
         if name == "OPTIND" {
             self.getopts_offset = 0;
         }
@@ -3067,6 +3152,7 @@ impl<'a> Invocation<'a> {
 
     fn worker_context(&self) -> WorkerContext {
         WorkerContext {
+            hashed_paths: self.hashed_paths.clone(),
             shell_pid: self.shell_pid,
             options: self.options,
             trap_snapshot: self.traps.snapshot(),
@@ -3083,6 +3169,7 @@ impl<'a> Invocation<'a> {
 
     fn from_worker_context(name: &'a str, context: WorkerContext) -> Self {
         let mut shell = Self::new(name, &context.args);
+        shell.hashed_paths = context.hashed_paths;
         shell.shell_pid = context.shell_pid;
         shell.options = context.options;
         shell.inherit_traps(context.trap_snapshot);
@@ -3813,6 +3900,7 @@ pub(crate) const BUILTINS: &[&str] = &[
     "return",
     "complete",
     "compgen",
+    "hash",
     "ulimit",
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     "fc",

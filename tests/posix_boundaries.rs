@@ -823,3 +823,36 @@ fn standard_search_path_applies_to_exec_without_changing_the_environment() {
         "/missing\n",
     );
 }
+
+#[test]
+fn hash_remembers_paths_and_retries_stale_entries_including_in_workers() {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    for dir in ["first", "second"] {
+        fs::create_dir(home.path().join(dir)).unwrap();
+    }
+    symlink("/bin/echo", home.path().join("second/probe")).unwrap();
+    let root = home.path().canonicalize().unwrap();
+    check(
+        &root,
+        r#"PATH=first:second
+hash probe printf
+/bin/ln -s /usr/bin/printf first/probe || exit 91
+probe 'remembered\n'
+hash
+command -v probe
+probe 'pipeline\n' | /bin/cat
+/bin/rm second/probe || exit 92
+probe 'recovered\n'
+PATH=first:second
+hash
+hash probe
+hash
+hash -r
+hash"#,
+        &format!(
+            "remembered\\n\n{0}/second/probe\n{0}/second/probe\npipeline\\n\nrecovered\n{0}/first/probe\n",
+            root.display()
+        ),
+    );
+}
