@@ -1,0 +1,262 @@
+//! Focused boundary checks for the Issue 8 shell audit.
+use std::{fs, path::Path, process::Command};
+
+fn shell(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+    command
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C");
+    command
+}
+
+fn check(home: &Path, source: &str, expected: &str) {
+    let output = shell(home).args(["-c", source]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, expected.as_bytes());
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn quote_removal_preserves_literal_and_expansion_produced_quotes() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"value="'quoted'"; printf '<%s>\n' "$value" $value "|&;<>()" '$`\"' "'" ' ' $'\t\n'"#,
+        "<'quoted'>\n<'quoted'>\n<|&;<>()>\n<$`\\\">\n<'>\n< >\n<\t\n>\n",
+    );
+}
+
+#[test]
+fn and_or_and_sequential_lists_report_the_last_executed_status() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"false; (exit 7); printf '%s\n' "$?"
+(exit 8) && printf unexpected
+printf '%s\n' "$?"
+true &&
+ (exit 9)
+printf '%s\n' "$?"
+true || printf unexpected; printf '%s\n' "$?"
+false ||
+ (exit 10)
+printf '%s\n' "$?"
+false && printf unexpected || printf recovered
+true || printf unexpected && printf ':left\n'"#,
+        "7\n8\n9\n0\n10\nrecovered:left\n",
+    );
+}
+
+#[test]
+fn for_expands_initial_words_once_and_preserves_implicit_positionals() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"value='a b'
+for item in $value; do printf '<%s>' "$item"; value=changed; done
+set -- 'left right' ''
+for item; do printf '<%s>' "$item"; set -- replaced; done"#,
+        "<a><b><left right><>",
+    );
+}
+
+#[test]
+fn case_subject_is_not_split_and_pattern_quotes_remain_significant() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("a b"), "").unwrap();
+    let source = r#"value='a *'; pattern='a *'
+case $value in a) printf wrong;; a\ \*) printf literal;; esac
+case 'a b' in "$pattern") printf wrong;; $pattern) printf ':pattern';; esac
+case '*' in $(printf '%s' '\*')) printf ':escaped';; esac"#;
+    check(home.path(), source, "literal:pattern:escaped");
+}
+
+#[test]
+fn path_entries_use_current_relative_and_default_lookup() {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir(home.path().join("tools")).unwrap();
+    symlink("/bin/echo", home.path().join("probe")).unwrap();
+    symlink("/bin/echo", home.path().join("tools/other")).unwrap();
+    check(
+        home.path(),
+        "PATH=missing:; probe current; PATH=tools; other relative; PATH=missing; ./probe explicit; unset PATH; env | /usr/bin/grep '^HOME='",
+        &format!(
+            "current\nrelative\nexplicit\nHOME={}\n",
+            home.path().display()
+        ),
+    );
+}
+
+#[test]
+fn invocation_probe() {
+    match std::env::var("ZLEDSH_BOUNDARY_PROBE").as_deref() {
+        Ok("arguments") => {
+            let mut args = std::env::args();
+            println!("probe-name:<{}>", args.next().unwrap());
+            for arg in args.skip(3) {
+                println!("probe-arg:<{arg}>");
+            }
+        }
+        Ok("signal") => {
+            // SAFETY: restore the default action and signal this test process only.
+            unsafe {
+                libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                libc::raise(libc::SIGTERM);
+            }
+            panic!("SIGTERM did not terminate the probe");
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn exec_replaces_name_argument_vector_and_wait_status() {
+    use std::os::unix::{fs::symlink, process::ExitStatusExt};
+    let home = tempfile::tempdir().unwrap();
+    symlink(std::env::current_exe().unwrap(), home.path().join("probe")).unwrap();
+    let output = shell(home.path())
+        .args(["-c", "PATH=.; probe invocation_probe --exact --nocapture 'two words' ''; ./probe invocation_probe --exact --nocapture direct"])
+        .env("ZLEDSH_BOUNDARY_PROBE", "arguments")
+        .output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("probe-"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "probe-name:<probe>",
+            "probe-arg:<two words>",
+            "probe-arg:<>",
+            "probe-name:<./probe>",
+            "probe-arg:<direct>"
+        ]
+    );
+    let output = shell(home.path())
+        .args(["-c", "exec ./probe invocation_probe --exact --quiet"])
+        .env("ZLEDSH_BOUNDARY_PROBE", "signal")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.signal(), Some(libc::SIGTERM), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn cd_updates_home_and_previous_directory_and_prints_only_the_return_path() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
+    check(
+        &root,
+        r#"cd child; printf '%s:%s\n' "$PWD" "$OLDPWD"
+cd; printf '%s:%s\n' "$PWD" "$OLDPWD"
+cd -; printf '%s:%s\n' "$PWD" "$OLDPWD""#,
+        &format!(
+            "{child}:{root}\n{root}:{child}\n{child}\n{child}:{root}\n",
+            child = child.display(),
+            root = root.display()
+        ),
+    );
+}
+
+#[test]
+fn quoted_and_spaced_numbers_are_arguments_not_redirect_prefixes() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"printf '<%s>' '2'>quoted
+printf '<%s>' 3 >spaced
+printf '%s' adjacent 4>numbered >&4
+/bin/cat quoted spaced numbered"#,
+        "<2><3>adjacent",
+    );
+}
+
+#[test]
+fn syntax_expansion_and_assignment_fail_at_their_distinct_boundaries() {
+    let home = tempfile::tempdir().unwrap();
+    for (source, diagnostic) in [
+        ("printf unexpected; )", "expected"),
+        (
+            "printf unexpected \"${missing:?required}\"",
+            "missing: required",
+        ),
+        (
+            "readonly fixed=old; fixed=new; printf unexpected",
+            "fixed: read-only",
+        ),
+    ] {
+        let output = shell(home.path()).args(["-c", source]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{source}: {output:?}");
+        assert!(output.stdout.is_empty(), "{source}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{source}: {output:?}"
+        );
+    }
+}
+
+#[test]
+fn command_bypasses_a_function_and_leaves_the_definition_intact() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        "printf() { /usr/bin/printf function; }; command printf builtin; printf ignored",
+        "builtinfunction",
+    );
+}
+
+#[test]
+fn last_status_reports_initial_pipeline_async_and_trap_results() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"printf 'initial:%s\n' "$?"
+(exit 9) | (exit 11); printf 'pipeline:%s\n' "$?"
+(exit 13) && : &
+printf 'async:%s\n' "$?"
+wait "$!"; printf 'wait:%s\n' "$?"
+trap 'printf "trap:%s\n" "$?"; true' EXIT
+(exit 0)"#,
+        "initial:0\npipeline:11\nasync:0\nwait:13\ntrap:0\n",
+    );
+}
+
+#[test]
+fn exec_errors_distinguish_missing_and_nonexecutable_programs() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("blocked"), b"not executable\n").unwrap();
+    for (name, status) in [("./missing", 127), ("./blocked", 126)] {
+        let output = shell(home.path())
+            .args(["-c", &format!("exec {name}; printf unexpected")])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).starts_with(&format!("zledsh: exec: {name}:")),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn unalias_visibility_changes_after_the_complete_command() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"name() { printf function; }
+alias name='printf alias:'
+unalias name; name
+name"#,
+        "alias:function",
+    );
+}
