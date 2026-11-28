@@ -458,3 +458,110 @@ fn raw_arithmetic_constants_cover_signed_long_width() {
         "9223372036854775807\n63\n9223372036854775807\n-9223372036854775808\n",
     );
 }
+
+#[test]
+fn alias_lookup_respects_quotes_reserved_words_and_recursive_frames() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"word() { printf function; }
+alias word='printf alias' if='printf wrong' direct='direct' left='right' right='left'
+direct() { printf direct; }
+left() { printf indirect; }
+if true; then word; fi
+'word'
+wo\rd
+direct
+left"#,
+        "aliasfunctionfunctiondirectindirect",
+    );
+}
+
+#[test]
+fn alias_queries_quote_values_for_replay_and_report_invalid_names() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args([
+            "-c",
+            r#"alias demo="printf '%s' literal"
+alias demo
+alias 'bad/name=no' || printf 'invalid\n'
+alias missing || printf 'missing\n'
+alias demo"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let definition = stdout.lines().next().unwrap();
+    assert_eq!(
+        stdout,
+        format!("{definition}\ninvalid\nmissing\n{definition}\n")
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid alias name"));
+    check(home.path(), &format!("alias {definition}\ndemo"), "literal");
+}
+
+#[test]
+fn readonly_and_export_replay_respect_existing_destination_values() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        "readonly fixed=saved omitted; readonly -p > ro; export exposed=saved absent; export -p > ex",
+        "",
+    );
+    check(
+        home.path(),
+        r#". ./ro; printf '%s:%s\n' "$fixed" "${omitted-unset}""#,
+        "saved:unset\n",
+    );
+    check(
+        home.path(),
+        r#"absent=intervening; . ./ex; /usr/bin/printenv absent"#,
+        "intervening\n",
+    );
+    for (listing, name) in [("ro", "fixed"), ("ex", "exposed")] {
+        let source = format!(
+            "readonly {name}=destination; ( . ./{listing} ); printf '%s:%s' \"$?\" \"${name}\""
+        );
+        let out = shell(home.path()).args(["-c", &source]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"2:destination");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("read-only variable"));
+    }
+}
+
+#[test]
+fn invocation_plus_and_minus_options_update_flags_and_pipeline_status() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args([
+            "-Cfu",
+            "+fu",
+            "-o",
+            "pipefail",
+            "+o",
+            "pipefail",
+            "-c",
+            "printf '%s\\n' \"$-\"; false | true",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert_eq!(output.stdout, b"C\n");
+}
+
+#[test]
+fn wait_process_ids_are_not_known_in_a_subshell() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"(exit 19) & pid=$!
+(wait "$pid"); printf 'child:%s\n' "$?"
+wait "$pid"; printf 'parent:%s\n' "$?""#,
+        "child:127\nparent:19\n",
+    );
+}
