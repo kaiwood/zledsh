@@ -279,6 +279,35 @@ fn missing_named_script_fails_without_reading_stdin_as_commands() {
 // POSIX sh: OPTIONS (-i) and Shell Language 2.8.1 (interactive syntax errors).
 // POSIX.1-2024 sh EXIT STATUS: a command-stream read failure is 128.
 #[test]
+fn script_source_rejects_nul_and_invalid_utf8_before_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    for (bytes, status, diagnostic) in [
+        (
+            b"printf 'bad\0value'\n".as_slice(),
+            2,
+            "shell source contains a NUL byte",
+        ),
+        (b"printf 'bad\xffvalue'\n".as_slice(), 128, "UTF-8"),
+    ] {
+        let path = dir.path().join("input");
+        std::fs::write(&path, bytes).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
 fn unrecoverable_command_stream_read_error_returns_128() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("unreadable-script")).unwrap();

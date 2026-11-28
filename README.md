@@ -224,7 +224,7 @@ A local provider must support filter requests: it receives `{"mode":"filter","in
 
 ## Current limits
 
-`zledsh` is not a drop-in replacement for POSIX `sh` or Bash. It does not claim POSIX conformance. Some operations still require UTF-8; locale selection is implemented for shell pattern matching, pathname ordering, word splitting, and `read` field splitting, not for the parser, regular expressions, or diagnostics. Alias replacements inside `$(...)` can introduce here-documents, but cannot supply the closing delimiter. There is no automatic fallback for executable text without a shebang.
+`zledsh` is not a drop-in replacement for POSIX `sh` or Bash. It does not claim POSIX conformance. Shell source must be UTF-8 without literal NUL bytes; scalar values can contain non-UTF-8 bytes. Locale selection is implemented for shell pattern matching, pathname ordering, word splitting, and `read` field splitting, not for the parser, regular expressions, or diagnostics. Alias replacements inside `$(...)` can introduce here-documents, but cannot supply the closing delimiter. There is no automatic fallback for executable text without a shebang.
 
 Shell startup files are loaded only for interactive invocations and are skipped when real and effective user or group IDs differ. Named scripts are opened from the supplied path, not searched for on `PATH`.
 

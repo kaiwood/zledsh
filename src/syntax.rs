@@ -417,6 +417,9 @@ pub(crate) fn parse_with_aliases(
     source: &str,
     aliases: Option<&HashMap<String, String>>,
 ) -> ParseResult<Script> {
+    if source.as_bytes().contains(&0) {
+        return Err("shell source contains a NUL byte".into());
+    }
     let mut input = Source::new(source, Some(0));
     input.aliases = aliases;
     let script = list(&mut input, &[], 0)?;
