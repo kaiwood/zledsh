@@ -1184,7 +1184,10 @@ fn here_delimiter(input: &mut Source<'_>) -> ParseResult<(String, bool)> {
             },
             '$' if input.next_if_eq(&'\'').is_some() => {
                 quoted = true;
-                text.push_str(&decode_dollar_quote(&dollar_quoted(input)?)?);
+                let bytes = decode_dollar_quote(&dollar_quoted(input)?)?;
+                let delimiter = std::str::from_utf8(&bytes)
+                    .map_err(|_| "dollar-single quote result is not UTF-8")?;
+                text.push_str(delimiter);
             }
             '#' if text.is_empty() && !quoted => break,
             ch => text.push(ch),
@@ -1321,7 +1324,7 @@ fn dollar_quoted(input: &mut Source<'_>) -> ParseResult<String> {
     Err(ParseError::Incomplete("unclosed dollar-single quote"))
 }
 
-pub(crate) fn decode_dollar_quote(text: &str) -> Result<String, &'static str> {
+pub(crate) fn decode_dollar_quote(text: &str) -> Result<Vec<u8>, &'static str> {
     let mut input = text.bytes().peekable();
     let mut result = Vec::with_capacity(text.len());
     while let Some(byte) = input.next() {
@@ -1384,7 +1387,7 @@ pub(crate) fn decode_dollar_quote(text: &str) -> Result<String, &'static str> {
         }
         result.push(byte);
     }
-    String::from_utf8(result).map_err(|_| "dollar-single quote result is not UTF-8")
+    Ok(result)
 }
 
 fn double_quoted(input: &mut Source<'_>, word: &mut Word, depth: usize) -> ParseResult<()> {

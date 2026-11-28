@@ -3108,9 +3108,10 @@ impl<'a> Invocation<'a> {
                         Origin::Literal
                     },
                 }),
-                Part::DollarQuoted(text) => {
-                    field.push(protected(&syntax::decode_dollar_quote(text)?))
-                }
+                Part::DollarQuoted(text) => field.push(Fragment {
+                    text: syntax::decode_dollar_quote(text)?,
+                    origin: Origin::Quoted,
+                }),
                 Part::Tilde {
                     login,
                     assignment_only,

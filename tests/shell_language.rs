@@ -26,6 +26,23 @@ fn assert_output_bytes(output: Output, status: i32, stdout: &[u8], stderr: &str)
     assert_eq!(output.stderr, stderr.as_bytes());
 }
 
+#[test]
+fn dollar_quotes_preserve_native_bytes_and_escape_boundaries() {
+    let home = tempfile::tempdir().unwrap();
+    assert_output_bytes(
+        shell(home.path())
+            .args([
+                "-c",
+                r#"printf '<%s>' $'\377' pre$'\3777'$'\001'post $'' $'keep\000discard'"#,
+            ])
+            .output()
+            .unwrap(),
+        0,
+        b"<\xff><pre\xff7\x01post><><keep>",
+        "",
+    );
+}
+
 // sh OPTIONS (-c), STDIN, and Shell Command Language 2.7.
 #[test]
 fn command_status_streams_arguments_and_side_effects() {
