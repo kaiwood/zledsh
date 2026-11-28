@@ -1698,3 +1698,44 @@ wait "$second"; printf 'consumed-second:%s\n' "$?"
         "subshell:127\nsubstitution:127\nasync:127\nmissing:127\nprefix:17\nsubstring:29\nconsumed-first:127\nconsumed-second:127\n",
     );
 }
+
+#[test]
+fn job_id_substring_preserves_trailing_nonblank_whitespace_in_command() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        "run_task() { return 19; }\nrun_task marker\u{000b} &\nwait $'%?marker\\v'; printf '%s\\n' \"$?\"\n",
+        "19\n",
+    );
+}
+
+#[test]
+fn portable_names_are_distinct_from_alias_names_and_inherited_environment_keys() {
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .env("_A9", "inherited")
+        .env("9A", "not a name")
+        .env("dash-name", "not a name")
+        .env("é", "not a name")
+        .args([
+            "-c",
+            r#"
+printf '%s\n' "$_A9"
+_A9=variable
+_A9() { printf '%s\n' "$_A9"; }
+_A9
+alias dash-name='printf alias'
+dash-name
+set > vars
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"inherited\nvariable\nalias");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let vars = fs::read_to_string(home.path().join("vars")).unwrap();
+    for key in ["9A=", "dash-name=", "é="] {
+        assert!(!vars.lines().any(|line| line.starts_with(key)), "{vars}");
+    }
+}

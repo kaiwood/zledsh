@@ -36,6 +36,16 @@ fn token_boundaries_distinguish_comments_blanks_operators_and_eof() {
     );
 }
 
+// XBD 3.45 and 3.413: lexical blanks are not the POSIX space class.
+#[test]
+fn nonblank_whitespace_is_word_data_and_default_ifs_does_not_split_it() {
+    assert_expansion(
+        "show a\t b\u{000b}c\u{000c}d\re\nshow $1",
+        &["a b\u{000b}c\u{000c}d\re"],
+        "argc=2\n<a>\n<b\u{000b}c\u{000c}d\re>\nargc=2\n<a>\n<b\u{000b}c\u{000c}d\re>\n",
+    );
+}
+
 // POSIX.1-2024 2.5.1 and 2.6.2: an unbraced positional index is one digit.
 #[test]
 fn unbraced_expansion_consumes_the_longest_name_even_when_unset() {

@@ -346,6 +346,24 @@ fn named_job_selectors_wait_for_independent_asynchronous_lists() {
     assert_eq!(selected.trim(), expected);
     let first = std::fs::read_to_string(tty.home().join("expected-first")).unwrap();
     assert_ne!(first, expected);
+    tty.send(
+        "jobs -p -- %% %+ %- %1 %2 '%?7' '%./alpha-task 9' > forms; printf 'forms-checked\\n'\n",
+    );
+    tty.expect("\r\nforms-checked\r\n");
+    tty.expect("select-name> ");
+    let forms = std::fs::read_to_string(tty.home().join("forms")).unwrap();
+    assert_eq!(
+        forms.lines().collect::<Vec<_>>(),
+        [
+            expected.as_str(),
+            &expected,
+            &first,
+            &first,
+            &expected,
+            &first,
+            &expected
+        ]
+    );
     for (file, group) in [("group-7", first.as_str()), ("group-9", expected.as_str())] {
         let observed = pty::until(|| {
             std::fs::read_to_string(tty.home().join(file))
