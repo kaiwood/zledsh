@@ -17,8 +17,12 @@ fn shell(home: &Path) -> Command {
 }
 
 fn assert_output(output: Output, status: i32, stdout: &str, stderr: &str) {
+    assert_output_bytes(output, status, stdout.as_bytes(), stderr);
+}
+
+fn assert_output_bytes(output: Output, status: i32, stdout: &[u8], stderr: &str) {
     assert_eq!(output.status.code(), Some(status), "{output:?}");
-    assert_eq!(output.stdout, stdout.as_bytes());
+    assert_eq!(output.stdout, stdout);
     assert_eq!(output.stderr, stderr.as_bytes());
 }
 
