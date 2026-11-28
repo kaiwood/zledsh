@@ -387,6 +387,22 @@ printf '<%s>\n' "$next"
     assert_eq!(output.stderr, b"zledsh: read: fixed: read-only variable\n");
 }
 
+#[test]
+fn read_single_name_keeps_the_unsplit_inner_delimiters() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .args(["-c", r#"IFS=' :'; read field; printf '<%s>' "$field""#]),
+        b" \t :left : :right:  \n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"<\t :left : :right:>");
+    assert!(output.stderr.is_empty());
+}
+
 // POSIX.1-2024 read DESCRIPTION: empty IFS bypasses field processing.
 #[test]
 fn read_with_empty_ifs_keeps_backslashes_except_line_continuations() {
