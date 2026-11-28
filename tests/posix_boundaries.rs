@@ -1113,3 +1113,18 @@ kill -l"#,
         b"zledsh: kill: invalid: invalid process ID\n"
     );
 }
+
+// POSIX.1-2024 trap: use the inherited listing before the first change,
+// without keeping the parent's caught action active in the subshell.
+#[test]
+fn trap_substitutions_list_inherited_actions_until_the_first_change() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+trap 'printf parent-exit' EXIT
+printf '<%s>\n' "$(trap -p EXIT)" "$( :; trap -p EXIT )" "$(trap - EXIT; trap -p EXIT)"
+"#,
+        "<trap -- 'printf parent-exit' EXIT>\n<trap -- 'printf parent-exit' EXIT>\n<trap -- '-' EXIT>\nparent-exit",
+    );
+}
