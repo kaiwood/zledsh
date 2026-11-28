@@ -9,6 +9,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::process::Stdio;
 use std::rc::Rc;
 
+use crate::diagnostics::ParameterMessage;
 use crate::{options::ShellOptions, process};
 
 use crate::syntax::{
@@ -149,6 +150,7 @@ fn split_field(field: Field, delimiters: &[&[u8]]) -> Vec<Field> {
 }
 
 pub(crate) struct Invocation<'a> {
+    pub(crate) source_encoding: crate::locale::SourceEncoding,
     pub diagnostic_marker: Option<std::path::PathBuf>,
     directory_stack: Vec<String>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -221,6 +223,7 @@ enum LoopControl {
 // State inherited by both native workers and checked assistant builtin stages.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct WorkerContext {
+    source_encoding: crate::locale::SourceEncoding,
     arg0: Vec<u8>,
     hashed_paths: BTreeMap<String, Vec<u8>>,
     shell_pid: u32,
@@ -288,6 +291,7 @@ impl<'a> Invocation<'a> {
             variables.insert("PWD".into(), pwd.into_os_string().into_vec());
         }
         Self {
+            source_encoding: crate::locale::SourceEncoding::startup(),
             diagnostic_marker: None,
             directory_stack: Vec::new(),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -333,7 +337,12 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn parse(&self, source: &str, more_input: bool) -> Result<Script, ParseError> {
-        syntax::parse_with_aliases(source, Some(&self.aliases), more_input)
+        syntax::parse_with_aliases(
+            source,
+            Some(&self.aliases),
+            more_input,
+            self.source_encoding,
+        )
     }
 
     pub fn run_source(&mut self, source: &str, input: &mut impl BufRead) -> Result<(), String> {
@@ -699,7 +708,11 @@ impl<'a> Invocation<'a> {
             functions: self.locals.len(),
             sources: self.sourced_depth,
         });
-        if let Err(error) = self.run_source_with_descriptors(action, input, descriptors, false) {
+        let encoded = self
+            .source_encoding
+            .encode(action.as_bytes())
+            .expect("UTF-8 trap argument");
+        if let Err(error) = self.run_source_with_descriptors(&encoded, input, descriptors, false) {
             report(&descriptors[2], &format!("trap: {error}"));
         }
         self.trap_entry = None;
@@ -847,12 +860,14 @@ impl<'a> Invocation<'a> {
 
     fn verbose_input_to(&self, text: &str, stderr: &Descriptor) {
         if self.options.verbose && !text.is_empty() {
-            self.write_diagnostic(stderr, text);
+            self.write_diagnostic(stderr, &self.source_encoding.decode(text));
         }
     }
 
-    fn write_diagnostic(&self, stderr: &Descriptor, text: &str) {
-        let _ = crate::diagnostics::write(self.diagnostic_marker.as_deref(), || stderr.write(text));
+    fn write_diagnostic(&self, stderr: &Descriptor, text: &[u8]) {
+        let _ = crate::diagnostics::write(self.diagnostic_marker.as_deref(), || {
+            stderr.write_bytes(text)
+        });
     }
 
     pub fn report_input_error(&self, message: &str) {
@@ -868,13 +883,14 @@ impl<'a> Invocation<'a> {
 
     pub fn read_stdin_line(&self, input: &mut dyn BufRead, text: &mut String) -> io::Result<usize> {
         if matches!(self.persistent_fds[0], Descriptor::Inherited(0)) {
-            return input.read_line(text);
+            return self.source_encoding.read_line(input, text);
         }
         if matches!(self.persistent_fds[0], Descriptor::Closed) {
             return Ok(0);
         }
         let fd = self.persistent_fds[0].duplicate()?;
-        BufReader::with_capacity(1, File::from(fd)).read_line(text)
+        self.source_encoding
+            .read_line(&mut BufReader::with_capacity(1, File::from(fd)), text)
     }
 
     fn run_tested_list(
@@ -997,6 +1013,10 @@ impl<'a> Invocation<'a> {
             }
         }
         Ok(None)
+    }
+
+    fn parameter_message(&self, message: ParameterMessage) -> &'static str {
+        message.in_locale(&self.locale_setting("LC_MESSAGES"))
     }
 
     fn locale_setting(&self, category: &str) -> String {
@@ -1241,7 +1261,7 @@ impl<'a> Invocation<'a> {
             }
         }
         trace.push('\n');
-        self.write_diagnostic(stderr, &trace);
+        self.write_diagnostic(stderr, trace.as_bytes());
     }
 
     fn execute_argv(
@@ -1450,7 +1470,12 @@ impl<'a> Invocation<'a> {
                 }
             }
             "eval" => {
-                if !self.run_nested(name, &args.join(" "), input, &descriptors) {
+                let text = args.join(" ");
+                let encoded = self
+                    .source_encoding
+                    .encode(text.as_bytes())
+                    .expect("UTF-8 eval arguments");
+                if !self.run_nested(name, &encoded, input, &descriptors) {
                     self.special_builtin_error(direct_special);
                 }
             }
@@ -2080,6 +2105,8 @@ impl<'a> Invocation<'a> {
             };
         }
         let print = |name: &str, value: &str| {
+            let decoded = self.source_encoding.decode(value);
+            let value = String::from_utf8_lossy(&decoded);
             output
                 .write(&format!("{name}='{}'\n", value.replace('\'', "'\\''")))
                 .map_err(|error| error.to_string())
@@ -2101,7 +2128,11 @@ impl<'a> Invocation<'a> {
                 {
                     return Err("invalid alias name".into());
                 }
-                self.aliases.insert(name.to_owned(), value.to_owned());
+                let encoded = self
+                    .source_encoding
+                    .encode(value.as_bytes())
+                    .expect("UTF-8 alias argument");
+                self.aliases.insert(name.to_owned(), encoded.into_owned());
             } else if let Some(value) = self.aliases.get(arg) {
                 print(arg, value)?;
             } else if missing.is_none() {
@@ -2125,8 +2156,13 @@ impl<'a> Invocation<'a> {
                     if file.metadata()?.is_dir() {
                         continue;
                     }
-                    let mut source = String::new();
-                    file.read_to_string(&mut source)?;
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes)?;
+                    let source = self
+                        .source_encoding
+                        .encode(&bytes)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+                        .into_owned();
                     return Ok((candidate, source));
                 }
             }
@@ -2134,7 +2170,13 @@ impl<'a> Invocation<'a> {
                 return Err(io::Error::from(io::ErrorKind::NotFound));
             }
         }
-        std::fs::read_to_string(path).map(|source| (path.into(), source))
+        let bytes = std::fs::read(path)?;
+        let source = self
+            .source_encoding
+            .encode(&bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+            .into_owned();
+        Ok((path.into(), source))
     }
 
     fn print_directory(&self, args: &[String], output: &Descriptor) -> Result<(), String> {
@@ -2363,7 +2405,7 @@ impl<'a> Invocation<'a> {
         let mut status = u8::from(names.is_empty());
         for name in names {
             let description = if let Some(alias) = self.aliases.get(name) {
-                let value = quote_value(alias);
+                let value = quote_scalar(&self.source_encoding.decode(alias));
                 if verbose {
                     format!("{name} is an alias for {value}")
                 } else {
@@ -3022,7 +3064,10 @@ impl<'a> Invocation<'a> {
 
     fn ensure_writable(&self, name: &str) -> Result<(), String> {
         if self.readonly.contains(name) {
-            Err(format!("{name}: read-only variable"))
+            Err(format!(
+                "{name}: {}",
+                self.parameter_message(ParameterMessage::ReadOnly)
+            ))
         } else {
             Ok(())
         }
@@ -3067,14 +3112,25 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn parameter_text(&mut self, value: &str) -> Result<String, String> {
-        self.expand(&crate::syntax::parameter_text(value)?, &mut None)
+        let source = self
+            .source_encoding
+            .encode(value.as_bytes())
+            .expect("UTF-8 parameter text");
+        self.expand(&crate::syntax::parameter_text(&source)?, &mut None)
             .map(|fields| fields.join(" "))
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn expand_prompt(&mut self, value: &str) -> Result<String, String> {
-        self.expand(&syntax::here_word(value)?, &mut None)
-            .map(|fields| fields.join(" "))
+        let source = self
+            .source_encoding
+            .encode(value.as_bytes())
+            .expect("UTF-8 prompt text");
+        self.expand(
+            &syntax::here_word(&source, self.source_encoding)?,
+            &mut None,
+        )
+        .map(|fields| fields.join(" "))
     }
 
     fn expand_words(
@@ -3276,6 +3332,7 @@ impl<'a> Invocation<'a> {
 
     fn worker_context(&self) -> WorkerContext {
         WorkerContext {
+            source_encoding: self.source_encoding,
             arg0: self.arg0.clone(),
             hashed_paths: self.hashed_paths.clone(),
             shell_pid: self.shell_pid,
@@ -3294,6 +3351,7 @@ impl<'a> Invocation<'a> {
 
     fn from_worker_context(name: &'a str, context: WorkerContext) -> Self {
         let mut shell = Self::new(name, &context.args);
+        shell.source_encoding = context.source_encoding;
         shell.arg0 = context.arg0;
         shell.hashed_paths = context.hashed_paths;
         shell.shell_pid = context.shell_pid;
@@ -3463,7 +3521,10 @@ impl<'a> Invocation<'a> {
             } else {
                 let value = self.variable_os(name);
                 if self.options.nounset && value.is_none() {
-                    unset = Some(format!("{name}: parameter is unset"));
+                    unset = Some(format!(
+                        "{name}: {}",
+                        self.parameter_message(ParameterMessage::Unset)
+                    ));
                     return Err("unset arithmetic parameter");
                 }
                 value
@@ -3502,7 +3563,8 @@ impl<'a> Invocation<'a> {
 
     fn require_parameter<T>(&mut self, name: &str, value: Option<T>) -> Result<Option<T>, String> {
         if self.options.nounset && value.is_none() {
-            return Err(self.parameter_error(format!("{name}: parameter is unset")));
+            let message = self.parameter_message(ParameterMessage::Unset);
+            return Err(self.parameter_error(format!("{name}: {message}")));
         }
         Ok(value)
     }
@@ -3549,15 +3611,16 @@ impl<'a> Invocation<'a> {
             };
             match &part.kind {
                 Part::Literal(text) => field.push(Fragment {
-                    text: text.as_bytes().to_vec(),
+                    text: self.source_encoding.decode(text).into_owned(),
                     origin: if part.quoted {
                         Origin::Quoted
                     } else {
                         Origin::Literal
                     },
                 }),
+                Part::Verbatim(text) => field.push(protected(text)),
                 Part::DollarQuoted(text) => field.push(Fragment {
-                    text: syntax::decode_dollar_quote(text)?,
+                    text: syntax::decode_dollar_quote(&self.source_encoding.decode(text))?,
                     origin: Origin::Quoted,
                 }),
                 Part::Tilde {
@@ -3728,16 +3791,16 @@ impl<'a> Invocation<'a> {
                             };
                             if *operator == ParameterOperator::Error {
                                 let description = if expanded.is_empty() {
-                                    "parameter is unset or null".into()
+                                    self.parameter_message(ParameterMessage::UnsetOrNull).into()
                                 } else {
                                     String::from_utf8_lossy(&expanded).into_owned()
                                 };
                                 return Err(self.parameter_error(format!("{name}: {description}")));
                             }
                             if !valid_name(name) {
-                                return Err(self.parameter_error(format!(
-                                    "{name}: cannot assign to this parameter"
-                                )));
+                                let message =
+                                    self.parameter_message(ParameterMessage::CannotAssign);
+                                return Err(self.parameter_error(format!("{name}: {message}")));
                             }
                             if let Err(error) = self.assign_bytes(name, expanded.clone()) {
                                 return Err(self.parameter_error(error));
@@ -3812,11 +3875,12 @@ impl<'a> Invocation<'a> {
                     let expanded;
                     let text = if document.expand {
                         expanded = self
-                            .expand_bytes(&syntax::here_word(&text)?, status)?
+                            .expand_bytes(&syntax::here_word(&text, self.source_encoding)?, status)?
                             .join(&b' ');
                         expanded.as_slice()
                     } else {
-                        text.as_bytes()
+                        expanded = self.source_encoding.decode(&text).into_owned();
+                        expanded.as_slice()
                     };
                     descriptors[*fd] = here_input(text, false)?;
                     continue;

@@ -1,4 +1,5 @@
 #include <stddef.h>
+#include <stdlib.h>
 #include <wchar.h>
 
 /* Keep the platform's opaque mbstate_t in C. Zero marks a malformed byte. */
@@ -18,4 +19,8 @@ size_t zledsh_character_lengths(const char *input, size_t len, size_t *lengths) 
         len -= width;
     }
     return count;
+}
+
+size_t zledsh_max_character_width(void) {
+    return MB_CUR_MAX;
 }

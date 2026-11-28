@@ -265,19 +265,22 @@ fn run_command(
             Ok(0)
         }
         Some("-c") => {
-            let source = option.to_str().ok_or("-c command must be UTF-8")?;
             process::enable_blocking_stdin().map_err(|error| error.to_string())?;
             let name = args.next().unwrap_or(name);
             let display_name = name.to_string_lossy();
             let args = positional_args(args);
             let mut invocation = runtime::Invocation::new(&display_name, &args).with_arg0(&name);
             invocation.options = options;
+            let source = invocation
+                .source_encoding
+                .encode(option.as_encoded_bytes())
+                .map_err(|_| "-c command must be UTF-8")?;
             load_forced_startup(options.interactive, &mut invocation, &mut input);
             let result = if invocation.exited {
                 Ok(invocation.status)
             } else {
                 invocation
-                    .run_command_string(source, &mut input)
+                    .run_command_string(&source, &mut input)
                     .map(|()| invocation.status)
             };
             Ok(invocation.finish(&mut input, result))
@@ -336,7 +339,7 @@ fn run_input(
     while !invocation.exited {
         let start = source.len();
         let read = match &mut script {
-            Some((_, script)) => script.read_line(&mut source),
+            Some((_, script)) => invocation.source_encoding.read_line(script, &mut source),
             None => invocation.read_stdin_line(input, &mut source),
         };
         let count = match read {

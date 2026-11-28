@@ -563,3 +563,94 @@ fn native_script_paths_work_with_named_input_and_enoexec() {
         assert!(output.stderr.is_empty(), "{output:?}");
     }
 }
+
+#[test]
+fn legacy_source_bytes_follow_startup_lc_ctype_across_input_modes_and_workers() {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Stdio;
+
+    let locale = ["en_US.ISO8859-1", "en_US.iso88591"]
+        .into_iter()
+        .find(|name| {
+            let name = std::ffi::CString::new(*name).unwrap();
+            let handle = unsafe {
+                libc::newlocale(libc::LC_CTYPE_MASK, name.as_ptr(), std::ptr::null_mut())
+            };
+            if handle.is_null() {
+                return false;
+            }
+            unsafe { libc::freelocale(handle) };
+            true
+        });
+    let Some(locale) = locale else {
+        eprintln!("no ISO-8859-1 LC_CTYPE fixture installed");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let source = b"word=caf\xe9\nprintf '%s:%s\\n' \"$word\" \"${#word}\"\nexport LC_CTYPE=C\nprintf '%s:%s\\n' caf\xe9 \"$(printf '%s' caf\xe9)\"\n. ./sourced\n/bin/cat <<$'\\351'\nbody:\xe9\n\xe9\n";
+    fs::write(home.path().join("script"), source).unwrap();
+    fs::write(home.path().join("sourced"), b"printf '%s\\n' $'caf\xe9'\n").unwrap();
+    for mode in ["command", "file", "stdin"] {
+        let mut cmd = shell(home.path());
+        cmd.env("LC_CTYPE", locale)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        match mode {
+            "command" => {
+                cmd.arg("-c").arg(std::ffi::OsStr::from_bytes(source));
+            }
+            "file" => {
+                cmd.arg("script");
+            }
+            _ => {
+                cmd.arg("-s").stdin(Stdio::piped());
+            }
+        }
+        let mut child = cmd.spawn().unwrap();
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(source).unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{mode} {locale}: {out:?}");
+        assert_eq!(
+            out.stdout, b"caf\xe9:4\ncaf\xe9:caf\xe9\ncaf\xe9\nbody:\xe9\n",
+            "{mode}: {out:?}"
+        );
+        assert!(out.stderr.is_empty(), "{mode}: {out:?}");
+    }
+}
+
+#[test]
+fn lc_messages_localizes_parameter_diagnostics_without_translating_user_text() {
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .env("LANG", "fr_FR.UTF-8")
+        .args([
+            "-ic",
+            concat!(
+                "set -u\n",
+                "printf '%s' \"$missing\"\n",
+                "LC_MESSAGES=C\n",
+                "printf '%s' \"${missing:?}\"\n",
+                "LC_ALL=fr_CA.UTF-8\n",
+                "readonly fixed=before; fixed=after\n",
+                "printf '%s' \"${missing:?parameter is unset}\"\n",
+                "printf '%s' \"$fixed\"\n",
+            ),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"before");
+    assert_eq!(
+        out.stderr,
+        concat!(
+            "zledsh: missing: paramètre non défini\n",
+            "zledsh: missing: parameter is unset or null\n",
+            "zledsh: fixed: variable en lecture seule\n",
+            "zledsh: missing: parameter is unset\n",
+        )
+        .as_bytes()
+    );
+}

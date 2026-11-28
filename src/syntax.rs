@@ -65,7 +65,7 @@ pub(crate) struct WordPart {
 impl Word {
     pub(crate) fn literal(text: String) -> Self {
         let mut word = Self::default();
-        word.push(Part::Literal(text), true);
+        word.push(Part::Verbatim(text), true);
         word
     }
 
@@ -77,6 +77,7 @@ impl Word {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Part {
     Literal(String),
+    Verbatim(String),
     DollarQuoted(String),
     Tilde {
         login: String,
@@ -131,6 +132,7 @@ struct Source<'a> {
     offset: usize,
     physical_offset: usize,
     more_input: bool,
+    encoding: crate::locale::SourceEncoding,
     next_frame: usize,
     aliases: Option<&'a HashMap<String, String>>,
     replacements: Vec<Replacement<'a>>,
@@ -155,6 +157,7 @@ impl<'a> Source<'a> {
             offset: 0,
             physical_offset: 0,
             more_input: false,
+            encoding: Default::default(),
             next_frame: 0,
             aliases: None,
             replacements: Vec::new(),
@@ -413,13 +416,14 @@ pub(crate) struct CaseClause {
 
 #[cfg(test)]
 pub(crate) fn parse(source: &str) -> ParseResult<Script> {
-    parse_with_aliases(source, None, false)
+    parse_with_aliases(source, None, false, Default::default())
 }
 
 pub(crate) fn parse_with_aliases(
     source: &str,
     aliases: Option<&HashMap<String, String>>,
     more_input: bool,
+    encoding: crate::locale::SourceEncoding,
 ) -> ParseResult<Script> {
     if source.as_bytes().contains(&0) {
         return Err("shell source contains a NUL byte".into());
@@ -427,6 +431,7 @@ pub(crate) fn parse_with_aliases(
     let mut input = Source::new(source, Some(0));
     input.aliases = aliases;
     input.more_input = more_input;
+    input.encoding = encoding;
     let script = list(&mut input, &[], 0)?;
     input.require_here_documents()?;
     Ok(script)
@@ -1298,10 +1303,13 @@ fn here_delimiter(input: &mut Source<'_>) -> ParseResult<(String, bool)> {
             },
             '$' if input.next_if_eq(&'\'').is_some() => {
                 quoted = true;
-                let bytes = decode_dollar_quote(&dollar_quoted(input)?)?;
-                let delimiter = std::str::from_utf8(&bytes)
+                let raw = dollar_quoted(input)?;
+                let bytes = decode_dollar_quote(&input.encoding.decode(&raw))?;
+                let delimiter = input
+                    .encoding
+                    .encode(&bytes)
                     .map_err(|_| "dollar-single quote result is not UTF-8")?;
-                text.push_str(delimiter);
+                text.push_str(&delimiter);
             }
             '#' if text.is_empty() && !quoted => break,
             ch => text.push(ch),
@@ -1435,8 +1443,8 @@ fn dollar_quoted(input: &mut Source<'_>) -> ParseResult<String> {
     Err(ParseError::Incomplete("unclosed dollar-single quote"))
 }
 
-pub(crate) fn decode_dollar_quote(text: &str) -> Result<Vec<u8>, &'static str> {
-    let mut input = text.bytes().peekable();
+pub(crate) fn decode_dollar_quote(text: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let mut input = text.iter().copied().peekable();
     let mut result = Vec::with_capacity(text.len());
     while let Some(byte) = input.next() {
         let byte = if byte == b'\\' {
@@ -1525,16 +1533,24 @@ fn double_quoted(input: &mut Source<'_>, word: &mut Word, depth: usize) -> Parse
 }
 
 pub(crate) fn parameter_text(value: &str) -> Result<Word, String> {
-    expansion_text(value, None)
+    expansion_text(value, None, Default::default())
 }
 
-pub(crate) fn here_word(value: &str) -> Result<Word, String> {
-    expansion_text(value, Some(0))
+pub(crate) fn here_word(
+    value: &str,
+    encoding: crate::locale::SourceEncoding,
+) -> Result<Word, String> {
+    expansion_text(value, Some(0), encoding)
 }
 
-fn expansion_text(value: &str, substitutions: Option<usize>) -> Result<Word, String> {
+fn expansion_text(
+    value: &str,
+    substitutions: Option<usize>,
+    encoding: crate::locale::SourceEncoding,
+) -> Result<Word, String> {
     let mut word = Word::default();
     let mut input = Source::new(value, substitutions);
+    input.encoding = encoding;
     while let Some(ch) = input.next() {
         match ch {
             '$' => parameter_at(&mut input, &mut word, false, 0)
@@ -1817,6 +1833,7 @@ fn backquoted(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseRes
         match ch {
             '`' => {
                 let mut nested = Source::new(&source, Some(depth + 1));
+                nested.encoding = input.encoding;
                 list(&mut nested, &[], 0)?;
                 nested.require_here_documents()?;
                 word.push(Part::Substitution(source), quoted);

@@ -79,3 +79,32 @@ mod tests {
         drop(inherited);
     }
 }
+
+/// Core parameter diagnostics. User-supplied expansion messages do not go
+/// through this catalog.
+#[derive(Clone, Copy)]
+pub(crate) enum ParameterMessage {
+    Unset,
+    UnsetOrNull,
+    ReadOnly,
+    CannotAssign,
+}
+
+impl ParameterMessage {
+    pub(crate) fn in_locale(self, locale: &str) -> &'static str {
+        let language = locale
+            .split(['_', '.', '@', '-'])
+            .next()
+            .unwrap_or_default();
+        match (language, self) {
+            ("fr", Self::Unset) => "paramètre non défini",
+            ("fr", Self::UnsetOrNull) => "paramètre non défini ou vide",
+            ("fr", Self::ReadOnly) => "variable en lecture seule",
+            ("fr", Self::CannotAssign) => "impossible d’affecter une valeur à ce paramètre",
+            (_, Self::Unset) => "parameter is unset",
+            (_, Self::UnsetOrNull) => "parameter is unset or null",
+            (_, Self::ReadOnly) => "read-only variable",
+            (_, Self::CannotAssign) => "cannot assign to this parameter",
+        }
+    }
+}

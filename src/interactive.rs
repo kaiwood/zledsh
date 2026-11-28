@@ -145,7 +145,12 @@ fn run_shell(
             };
             input_pending = pending;
             match line {
-                Line::Submitted(line) => source.push_str(&line),
+                Line::Submitted(line) => source.push_str(
+                    &invocation
+                        .source_encoding
+                        .encode(line.as_bytes())
+                        .expect("UTF-8 editor input"),
+                ),
                 Line::Cancelled => {
                     source.clear();
                     invocation.status = 130;
@@ -268,10 +273,12 @@ fn run_shell(
             Some(capture) => capture.finish()?.filter(|_| !invocation.listed_history),
             None => None,
         };
-        history.record(&source);
+        let source_bytes = invocation.source_encoding.decode(&source);
+        let history_source = String::from_utf8_lossy(&source_bytes);
+        history.record(&history_source);
         if record_context {
             last_command = Some(LastCommand {
-                source: source.trim_end_matches('\n').to_owned(),
+                source: history_source.trim_end_matches('\n').to_owned(),
                 output,
                 status: invocation.status,
             });
@@ -517,7 +524,13 @@ fn load_zledshrc(invocation: &mut Invocation<'_>, input: &mut impl BufRead) {
 }
 
 fn load_rc(path: &Path, invocation: &mut Invocation<'_>, input: &mut impl BufRead) {
-    match fs::read_to_string(path) {
+    match fs::read(path).and_then(|bytes| {
+        invocation
+            .source_encoding
+            .encode(&bytes)
+            .map(|source| source.into_owned())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }) {
         Ok(source) => {
             if let Err(error) = invocation.run_source(&source, input) {
                 eprintln!("zledsh: {}: {error}", path.display());
