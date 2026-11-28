@@ -76,6 +76,62 @@ printf 'exec-redirection\n' >&4
 }
 
 #[test]
+fn unset_removes_values_and_export_attributes_from_special_variables() {
+    let home = tempfile::tempdir().unwrap();
+    let out = run(
+        home.path(),
+        "-c",
+        r#"
+export PATH PWD OLDPWD=/previous LINENO=42 PS1='one> ' PS2='two> ' PS4='trace> '
+unset -v HOME PATH PWD OLDPWD LINENO PS1 PS2 PS4 || exit 1
+printf '%s\n' "${HOME-unset}:${PATH-unset}:${PWD-unset}:${OLDPWD-unset}:${LINENO-unset}:${PS1-unset}:${PS2-unset}:${PS4-unset}"
+for name in HOME PATH PWD OLDPWD LINENO PS1 PS2 PS4; do
+    if /usr/bin/printenv "$name"; then exit 2; fi
+done
+HOME=reassigned
+printf 'shell:%s\n' "$HOME"
+if /usr/bin/printenv HOME; then exit 3; fi
+export HOME
+/usr/bin/printenv HOME
+"#,
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"unset:unset:unset:unset:unset:unset:unset:unset\nshell:reassigned\nreassigned\n"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn getopts_restarts_a_partially_read_cluster_after_unset_optind() {
+    let home = tempfile::tempdir().unwrap();
+    // Restarting on an unset OPTIND is zledsh behavior; POSIX specifies
+    // setting OPTIND to 1 as the portable way to restart.
+    let out = run(
+        home.path(),
+        "-c",
+        r#"
+set -- -ab
+getopts ab opt
+printf 'first:%s:%s\n' "$?" "$opt"
+unset OPTIND
+printf 'index:%s\n' "${OPTIND-unset}"
+getopts ab opt
+printf 'restart:%s:%s\n' "$?" "$opt"
+getopts ab opt
+printf 'next:%s:%s\n' "$?" "$opt"
+"#,
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"first:0:a\nindex:unset\nrestart:0:a\nnext:0:b\n"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
 fn all_special_builtins_obey_success_stream_and_status_contracts() {
     let home = tempfile::tempdir().unwrap();
     fs::write(home.path().join("source"), "printf 'sourced\\n'; false\n").unwrap();

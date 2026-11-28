@@ -9,7 +9,7 @@ This inventory uses the individual utility clauses in [POSIX.1-2024 §2.15](http
 - **`export`** and **`readonly`** take `-p` to print reusable declarations; otherwise they take variable names or assignments and write no output. `-p` does not take operands. Invalid operands, attempts to change readonly values, and listing write errors return nonzero when execution continues.
 - **`set`** supports `-` and `+` option forms, grouped short flags, and a named option after `-o` or `+o`. Bare `-o` lists options; bare `+o` prints commands to restore them. `set --` clears positional parameters if none follow, and bare `set` lists variables. Obsolescent `-h` records the option without speeding up lookup.
 - **`trap`** takes `-p` and optional conditions to print reusable commands. Without `-p`, an unsigned numeric first operand starts a list of conditions to reset; `-` is also a reset action. An invalid condition is diagnosed and returns nonzero, but does not abort the shell.
-- **`unset`** takes `-v` for variables or `-f` for functions. Unsetting an absent name succeeds; a readonly variable is an error. Without an option, zledsh unsets a variable only. Do not rely on behavior that the individual variable's specification leaves unspecified after unsetting it.
+- **`unset`** takes `-v` for variables or `-f` for functions. Unsetting an absent name succeeds; a readonly variable is an error. Without an option, zledsh unsets a variable only. Unsetting a variable removes its value and export attribute: assigning it again does not by itself re-export it unless `set -a` is active.
 
 ## Utilities without an option delimiter
 
@@ -20,4 +20,14 @@ This inventory uses the individual utility clauses in [POSIX.1-2024 §2.15](http
 - **`shift`** takes an optional unsigned count (default 1) and produces no output. An invalid or excessive count is diagnosed; zledsh chooses to exit for a direct noninteractive error.
 - **`times`** takes no operands and prints two pairs of CPU time values. A write error returns nonzero if execution continues.
 
-`tests/special_builtins.rs` exercises success, output streams, option forms, documented error cases, and representative interactive versus noninteractive and `command`-wrapped behavior. It does not assign required results to unspecified cases.
+## Unsetting shell variables
+
+POSIX does not give [`unset`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#unset) a list of exempt special variables. The individual features specify what happens when they next use an unset variable:
+
+- **`IFS`:** Unsetting it restores default whitespace splitting for expansions and `read` without assigning a value to `IFS`. Use `IFS=` instead to disable splitting.
+- **`HOME`, `PWD`, and `OLDPWD`:** Bare `~` with `HOME` unset, `cd` or `pwd` after changing `PWD`, and `cd -` after changing `OLDPWD` do not have portable results. Set `HOME` if you use bare `~`, and let the shell maintain `PWD` and `OLDPWD`.
+- **`OPTIND`:** zledsh clears the `getopts` cursor on `unset OPTIND`, so the next call starts at the first argument. Use `OPTIND=1` to restart parsing in portable scripts.
+- **`PATH` and prompts:** zledsh falls back to `/usr/bin:/bin` for lookup and uses default prompt or trace prefixes when `PS1`, `PS2`, or `PS4` is unset. Those fallbacks do not set or export the variables.
+- **`LINENO` (UP):** POSIX permits the special meaning to be lost after unsetting or reassigning it. zledsh currently treats `LINENO` as an ordinary scalar; automatic line numbering is tracked separately.
+
+`tests/special_builtins.rs` exercises success, output streams, option forms, documented error cases, and representative interactive versus noninteractive and `command`-wrapped behavior. It also tests that unset variables disappear from the shell and child environments, and separately tests the zledsh-specific `OPTIND` reset.
