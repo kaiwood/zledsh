@@ -981,3 +981,31 @@ esac"#,
     assert_eq!(output.stdout, b"60\n120\n30\n30\n90\n45\n45\n");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+#[test]
+fn trap_numeric_conditions_follow_xsi_mapping_and_invalid_conditions_warn() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args([
+            "-c",
+            r#"trap 1 2 3 6 9 14 15 || exit 90
+for condition in 1 2 3 6 9 14 15; do
+    trap -p "$condition" || exit 91
+done
+trap - 999
+printf 'numeric:%s\n' "$?"
+trap -p NOT_A_SIGNAL
+printf 'named:%s\n' "$?""#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"trap -- '-' HUP\ntrap -- '-' INT\ntrap -- '-' QUIT\ntrap -- '-' ABRT\ntrap -- '-' KILL\ntrap -- '-' ALRM\ntrap -- '-' TERM\nnumeric:2\nnamed:2\n"
+    );
+    assert_eq!(
+        output.stderr,
+        b"zledsh: trap: unknown or unsupported condition: 999\nzledsh: trap: unknown or unsupported condition: NOT_A_SIGNAL\n"
+    );
+}

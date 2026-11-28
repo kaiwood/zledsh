@@ -43,11 +43,13 @@ const SIGNALS: &[(&str, libc::c_int)] = &[
     ("HUP", libc::SIGHUP),
     ("ILL", libc::SIGILL),
     ("INT", libc::SIGINT),
+    ("KILL", libc::SIGKILL),
     ("PIPE", libc::SIGPIPE),
     ("POLL", libc::SIGIO),
     ("PROF", libc::SIGPROF),
     ("QUIT", libc::SIGQUIT),
     ("SEGV", libc::SIGSEGV),
+    ("STOP", libc::SIGSTOP),
     ("SYS", libc::SIGSYS),
     ("TERM", libc::SIGTERM),
     ("TRAP", libc::SIGTRAP),
@@ -121,6 +123,21 @@ impl Traps {
     }
 
     pub fn set(&mut self, signal: libc::c_int, value: &str, interactive: bool) -> io::Result<()> {
+        if matches!(signal, libc::SIGKILL | libc::SIGSTOP) {
+            return if value == "-" {
+                Ok(())
+            } else {
+                let name = if signal == libc::SIGKILL {
+                    "KILL"
+                } else {
+                    "STOP"
+                };
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name} cannot be trapped"),
+                ))
+            };
+        }
         if signal != 0 {
             let original = match self.original.get(&signal) {
                 Some(old) => *old,

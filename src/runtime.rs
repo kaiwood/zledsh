@@ -191,6 +191,11 @@ pub(crate) struct Invocation<'a> {
     ignore_errexit: bool,
 }
 
+enum TrapError {
+    InvalidCondition(String),
+    Utility(String),
+}
+
 struct TrapEntry {
     status: u8,
     functions: usize,
@@ -700,7 +705,7 @@ impl<'a> Invocation<'a> {
         self.status
     }
 
-    fn trap(&mut self, args: &[String], output: &Descriptor) -> Result<(), String> {
+    fn trap(&mut self, args: &[String], output: &Descriptor) -> Result<(), TrapError> {
         let (defaults, args) = match args {
             [flag, rest @ ..] if flag == "-p" => (true, rest),
             _ => (false, args),
@@ -710,11 +715,12 @@ impl<'a> Invocation<'a> {
             let conditions = args
                 .iter()
                 .map(|name| crate::traps::condition(name))
-                .collect::<Result<Vec<_>, _>>()?;
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(TrapError::InvalidCondition)?;
             for (name, action) in self.traps.listing(defaults, &conditions) {
                 output
                     .write(&format!("trap -- {} {name}\n", quote_value(&action)))
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| TrapError::Utility(error.to_string()))?;
             }
             return Ok(());
         }
@@ -725,12 +731,15 @@ impl<'a> Invocation<'a> {
                 (args[0].as_str(), &args[1..])
             };
         if names.is_empty() {
-            return Err("expected an action and at least one condition".into());
+            return Err(TrapError::Utility(
+                "expected an action and at least one condition".into(),
+            ));
         }
         let conditions = names
             .iter()
             .map(|name| crate::traps::condition(name))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(TrapError::InvalidCondition)?;
         self.traps.inherited = None;
         for signal in conditions {
             self.traps
@@ -739,7 +748,7 @@ impl<'a> Invocation<'a> {
                     action,
                     self.options.interactive && !self.shell_worker,
                 )
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| TrapError::Utility(error.to_string()))?;
         }
         Ok(())
     }
@@ -1469,7 +1478,11 @@ impl<'a> Invocation<'a> {
             "trap" => {
                 self.status = match self.trap(args, &descriptors[1]) {
                     Ok(()) => 0,
-                    Err(error) => {
+                    Err(TrapError::InvalidCondition(warning)) => {
+                        report(&descriptors[2], &format!("trap: {warning}"));
+                        2
+                    }
+                    Err(TrapError::Utility(error)) => {
                         report(&descriptors[2], &format!("trap: {error}"));
                         self.special_builtin_error(direct_special);
                         2
