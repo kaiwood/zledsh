@@ -1359,6 +1359,27 @@ wait
 
 // POSIX.1-2024 2.2.1, 2.3.1, and 2.4: a continuation is not quoting.
 #[test]
+fn continued_assignment_and_io_number_keep_their_token_classes() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"va\
+r\
+='two words'
+printf '<%s>\n' "$var" >&2
+printf '%s\n' output 1\
+>&2
+printf '<%s>\n' 1\
+ >record
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "",
+        "<two words>\noutput\n",
+    );
+    assert_eq!(fs::read(home.path().join("record")).unwrap(), b"<1>\n");
+}
+
+#[test]
 fn continued_reserved_words_and_alias_names_use_logical_tokens() {
     let home = tempfile::tempdir().unwrap();
     let source = r#"alias say='printf "<%s>\n" ' item='expanded'

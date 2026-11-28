@@ -1131,6 +1131,7 @@ fn redirect(input: &mut Source<'_>) -> ParseResult<Option<Redirect>> {
     let mut digits = String::new();
     while let Some(digit) = ahead.next_if(char::is_ascii_digit) {
         digits.push(digit);
+        skip_continuations(&mut ahead)?;
     }
     let operator = match ahead.next() {
         Some(operator @ ('<' | '>')) => operator,
@@ -1260,7 +1261,23 @@ fn here_delimiter(input: &mut Source<'_>) -> ParseResult<(String, bool)> {
 
 fn word(input: &mut Source<'_>) -> ParseResult<Word> {
     let mut ahead = input.clone();
-    let assignment = variable_name(&mut ahead).is_some() && ahead.next_if_eq(&'=').is_some();
+    let assignment = if ahead
+        .next_if(|ch| ch.is_ascii_alphabetic() || *ch == '_')
+        .is_some()
+    {
+        loop {
+            skip_continuations(&mut ahead)?;
+            if ahead
+                .next_if(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .is_none()
+            {
+                break;
+            }
+        }
+        ahead.next_if_eq(&'=').is_some()
+    } else {
+        false
+    };
     let mut word = Word {
         assignment,
         bare: true,
