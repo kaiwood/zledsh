@@ -210,7 +210,21 @@ fn read_keys(
     echo.flush()?;
     let mut line = draft.into_bytes();
     let mut cursor = line.len();
-    while let Some(mut key) = read_key(input, shell)? {
+    let mut vi = shell.options.vi.then(ViMode::default);
+    let mut pending_vi_byte = None;
+    loop {
+        let next = match pending_vi_byte.take() {
+            Some(byte) => Some(Key::Byte(byte)),
+            None => read_key(input, shell)?,
+        };
+        let Some(mut key) = next else { break };
+        if let Key::EscapeThen(byte) = key {
+            pending_vi_byte = Some(byte);
+            key = Key::Escape;
+        }
+        if let Some(mode) = &mut vi {
+            key = mode.translate(key, input, cooked)?;
+        }
         if let Some(before) = before_edit.take().filter(|(text, _)| *text != line) {
             undo.push_back(before);
             if undo.len() > 32 {
@@ -324,6 +338,15 @@ fn read_keys(
                     false,
                 );
             }
+            Key::ClearLine => {
+                line.clear();
+                cursor = 0;
+            }
+            Key::Literal(byte) if byte != 0 => {
+                line.insert(cursor, byte);
+                cursor += 1;
+            }
+            Key::Bell => echo.write_all(b"\x07")?,
             Key::Byte(31) => {
                 let Some(previous) = undo.pop_back() else {
                     continue;
@@ -541,6 +564,9 @@ fn read_keys(
             }
             _ => continue,
         }
+        if vi.as_ref().is_some_and(|mode| mode.command) && cursor == line.len() {
+            cursor = previous_char(&line, cursor);
+        }
         screen.draw(echo, &line, cursor, None)?;
         echo.flush()?;
     }
@@ -569,6 +595,11 @@ enum Key {
     YankPop,
     LastArgument,
     ExternalEdit,
+    Escape,
+    EscapeThen(u8),
+    ClearLine,
+    Literal(u8),
+    Bell,
     Ignored,
     Trap,
 }
@@ -578,7 +609,7 @@ impl Key {
         matches!(self,
             Self::Byte(b' '..=b'~' | 128..=255 | b'\t' | 4 | 8 | 11 | 18 | 19 | 21 | 23 | 25 | 127)
             | Self::Delete | Self::Paste | Self::KillWord | Self::BackwardKillWord | Self::YankPop | Self::BackTab
-            | Self::LastArgument | Self::ExternalEdit
+            | Self::LastArgument | Self::ExternalEdit | Self::ClearLine | Self::Literal(_)
         )
     }
 }
@@ -593,7 +624,9 @@ fn read_key(input: &mut impl BufRead, shell: &mut Invocation<'_>) -> io::Result<
         }));
     }
     match read_key_byte(input)? {
+        Some(27) if shell.options.vi => read_vi_escape(input).map(Some),
         Some(27) => read_escape(input).map(Some),
+        Some(24) if shell.options.vi => Ok(Some(Key::Bell)),
         Some(24) => Ok(Some(if read_key_byte(input)? == Some(5) {
             Key::ExternalEdit
         } else {
@@ -601,6 +634,77 @@ fn read_key(input: &mut impl BufRead, shell: &mut Invocation<'_>) -> io::Result<
         })),
         byte => Ok(byte.map(Key::Byte)),
     }
+}
+
+#[derive(Default)]
+struct ViMode {
+    command: bool,
+}
+
+impl ViMode {
+    fn translate(
+        &mut self,
+        key: Key,
+        input: &mut impl BufRead,
+        cooked: &libc::termios,
+    ) -> io::Result<Key> {
+        let result = match key {
+            Key::Byte(byte) if byte == cooked.c_cc[libc::VINTR] && byte != 0 => Key::Byte(3),
+            Key::Trap | Key::Byte(3 | b'\n' | b'\r' | 12) => key,
+            Key::Escape if !self.command => {
+                self.command = true;
+                Key::Left
+            }
+            key if !self.command => match key {
+                Key::Byte(byte) if byte == cooked.c_cc[libc::VERASE] => Key::Byte(127),
+                Key::Byte(byte) if byte == cooked.c_cc[libc::VKILL] => Key::ClearLine,
+                Key::Byte(byte) if byte == cooked.c_cc[libc::VEOF] => Key::Byte(4),
+                Key::Byte(22) => read_key_byte(input)?.map_or(Key::Bell, Key::Literal),
+                Key::Byte(b' '..=b'~' | 128..=255 | 23) | Key::Paste => key,
+                Key::Byte(b'\t') => Key::Literal(b'\t'),
+                _ => Key::Bell,
+            },
+            Key::Byte(byte @ (b'i' | b'I' | b'a' | b'A')) => {
+                self.command = false;
+                match byte {
+                    b'I' => Key::Home,
+                    b'a' => Key::Right,
+                    b'A' => Key::End,
+                    _ => Key::Ignored,
+                }
+            }
+            Key::Byte(b'h') => Key::Left,
+            Key::Byte(b'l' | b' ') => Key::Right,
+            Key::Byte(b'0') => Key::Home,
+            Key::Byte(b'$') => Key::End,
+            Key::Byte(b'w') => Key::NextWord,
+            Key::Byte(b'b') => Key::PreviousWord,
+            Key::Byte(b'x') => Key::Delete,
+            Key::Byte(b'u') => Key::Byte(31),
+            Key::Escape => Key::Ignored,
+            _ => Key::Bell,
+        };
+        Ok(result)
+    }
+}
+
+// A standalone Escape switches modes. Leave a following command byte
+// unread, but continue to recognize CSI sequences such as bracketed paste.
+fn read_vi_escape(input: &mut impl BufRead) -> io::Result<Key> {
+    let mut fd = libc::pollfd {
+        fd: TTY,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    if unsafe { libc::poll(&mut fd, 1, 25) } > 0 && fd.revents & libc::POLLIN != 0 {
+        if input.fill_buf()?.first() == Some(&b'[') {
+            return read_escape(input);
+        }
+        if let Some(byte) = read_key_byte(input)? {
+            return Ok(Key::EscapeThen(byte));
+        }
+    }
+    Ok(Key::Escape)
 }
 
 fn edit_draft(shell: &mut Invocation<'_>, draft: &[u8]) -> io::Result<Option<Vec<u8>>> {

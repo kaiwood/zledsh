@@ -1028,3 +1028,35 @@ fn ps1_history_number_tracks_shared_file_at_the_next_primary_prompt() {
     reader.finish();
     writer.finish();
 }
+
+#[test]
+fn vi_option_switches_editing_modes_and_resets_to_insert_after_submit() {
+    let mut tty = Terminal::start("vi-option> ", &[], |_| {});
+    tty.expect("vi-option> ");
+    tty.send("set -o vi; set -o > options\n");
+    tty.expect("vi-option> ");
+    assert!(
+        fs::read_to_string(tty.home().join("options"))
+            .unwrap()
+            .lines()
+            .any(|line| line == "vi on")
+    );
+    tty.send("printf '%s\\n' goodx\x1bx\n");
+    tty.expect("\r\ngood\r\n");
+    tty.expect("vi-option> ");
+    tty.send("printf '%s\\n' fresh\n");
+    tty.expect("\r\nfresh\r\n");
+    tty.expect("vi-option> ");
+    tty.send("set +o vi; set +o > restored\n");
+    tty.expect("vi-option> ");
+    assert!(
+        fs::read_to_string(tty.home().join("restored"))
+            .unwrap()
+            .lines()
+            .any(|line| line == "set +o vi")
+    );
+    tty.send("printf '%s\\n' bad\x15printf '%s\\n' ordinary\n");
+    tty.expect("\r\nordinary\r\n");
+    tty.expect("vi-option> ");
+    tty.finish();
+}

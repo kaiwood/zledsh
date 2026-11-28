@@ -63,7 +63,6 @@ fn run_shell(
     session: Option<Arc<chatgpt::Session>>,
     terminal: bool,
 ) -> io::Result<u8> {
-    invocation.options.monitor.get_or_insert(terminal);
     if terminal {
         invocation.foreground = Some(Foreground::new()?);
     }
@@ -181,8 +180,7 @@ fn run_shell(
             }
         } else {
             write_prompt(&mut io::stderr().lock(), &prompt)?;
-            if terminal
-                && invocation.options.notify
+            if invocation.options.notify
                 && invocation.options.monitor.unwrap_or(false)
                 && invocation.reads_inherited_stdin()
                 && editor::wait_for_input(invocation)?
@@ -540,6 +538,7 @@ pub(crate) fn load_startup(
     input: &mut impl BufRead,
 ) -> io::Result<()> {
     invocation.options.interactive = true;
+    invocation.options.monitor.get_or_insert(true);
     invocation.start_interactive_signals()?;
     // Do not run user startup files if real and effective IDs differ.
     if !matching_identity() {

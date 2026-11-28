@@ -325,7 +325,7 @@ fn startup_is_suppressed_for_independent_real_and_effective_id_mismatches() {
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         assert_eq!(
             out.stdout,
-            format!("{startup}{uid}\n65534\n{gid}\n65534\ni\n").as_bytes()
+            format!("{startup}{uid}\n65534\n{gid}\n65534\nim\n").as_bytes()
         );
         assert!(out.stderr.is_empty(), "{out:?}");
     }
@@ -595,4 +595,25 @@ printf 'still:%s\n' "${LINENO-absent}"
         out.stdout,
         b"unset:absent\nparent:3\nworker:manual\nstill:absent\n"
     );
+}
+
+#[test]
+fn monitor_and_notify_named_and_short_options_share_state() {
+    let home = tempfile::tempdir().unwrap();
+    let script = r#"
+printf '%s\n' "$-"
+set -o monitor; set -o notify; printf '%s\n' "$-"
+set +m; set +b; printf '%s\n' "$-"
+set -mb; set +o monitor; set +o notify; printf '%s\n' "$-"
+"#;
+    for (args, expected) in [
+        (vec!["-c", script], "\nbm\n\n\n"),
+        (vec!["-ic", script], "im\nbim\ni\ni\n"),
+        (vec!["-b", "+m", "-ic", script], "bi\nbim\ni\ni\n"),
+    ] {
+        let out = shell(home.path()).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(out.stdout, expected.as_bytes());
+    }
 }

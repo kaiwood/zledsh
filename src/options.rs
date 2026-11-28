@@ -3,6 +3,7 @@ pub(crate) struct ShellOptions {
     pub interactive: bool,
     pub monitor: Option<bool>,
     pub notify: bool,
+    pub vi: bool,
     pub allexport: bool,
     pub errexit: bool,
     pub pipefail: bool,
@@ -24,6 +25,7 @@ impl ShellOptions {
             "allexport" => self.allexport = enabled,
             "monitor" => self.monitor = Some(enabled),
             "notify" => self.notify = enabled,
+            "vi" => self.vi = enabled,
             "errexit" => self.errexit = enabled,
             "pipefail" => self.pipefail = enabled,
             "globstar" => self.globstar = enabled,
@@ -57,6 +59,7 @@ impl ShellOptions {
             ("pipefail", self.pipefail),
             ("promptsubst", self.promptsubst),
             ("verbose", self.verbose),
+            ("vi", self.vi),
             ("xtrace", self.xtrace),
         ]
         .into_iter()

@@ -673,3 +673,18 @@ fn interactive_signal_dispositions_cover_editing_and_foreground_execution() {
     tty.expect("signal-policy> ");
     tty.finish();
 }
+
+#[test]
+fn notify_does_not_report_completion_asynchronously_without_monitor() {
+    let mut tty = Terminal::start("unmonitored> ", &[("TERM", "dumb")], |_| {});
+    tty.expect("unmonitored> ");
+    tty.send("set -o notify; set +o monitor; /bin/sleep 0.1 & pid=$!; /bin/sleep 0.4; printf 'foreground-finished\\n'\n");
+    let before = tty.expect("\r\nforeground-finished\r\n");
+    assert!(!before.contains("Done /bin/sleep"), "{before:?}");
+    tty.expect("Done /bin/sleep 0.1");
+    tty.expect("unmonitored> ");
+    tty.send("wait \"$pid\"; printf 'wait:%s\\n' \"$?\"\n");
+    tty.expect("\r\nwait:0\r\n");
+    tty.expect("unmonitored> ");
+    tty.finish();
+}
