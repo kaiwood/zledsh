@@ -109,7 +109,7 @@ Use `[[ -f $file && $file == *.rs ]]` for conditions without field splitting or 
 
 Use `printf '%s\n' done >> run.log` to append without replacing the log. `<>file` opens or creates `file` for reading and writing without truncating it. `>|file` explicitly replaces the contents; it currently behaves like `>file` because `noclobber` is not implemented yet.
 
-Command arguments expand before redirects open files, so a `$(...)` in an argument sees the original contents of a file the command redirects to. Redirections are applied left to right: `tool >run.log 2>&1` sends both streams to the log, while `tool 2>&1 >run.log` leaves errors on the original stdout. Use `tool 3<input 0<&3` to copy fd 3 onto stdin, or `tool 3>&-` to close fd 3 for that command. These changes don't affect later commands. Redirect a whole group with `{ list; } >file` or `( list ) >file`. Redirects on a function definition are opened on each call, not at definition time.
+Command arguments expand before redirects open files, so a `$(...)` in an argument sees the original contents of a file the command redirects to. Redirections are applied left to right: `tool >run.log 2>&1` sends both streams to the log, while `tool 2>&1 >run.log` leaves errors on the original stdout. Use `tool 3<input 0<&3` to copy fd 3 onto stdin, or `tool 3>&-` to close fd 3 for that command. These changes don't affect later commands. Redirect a whole group with `{ list; } >file` or `( list ) >file`. Redirects on a function definition are opened on each call, not at definition time. A function body can be any POSIX compound command, such as a brace group, subshell, `if`, or `case`.
 
 Pass inline input to a command with a here-document:
 

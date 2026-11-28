@@ -314,6 +314,37 @@ printf ':%s:%s' "$value" "$?"
 }
 
 // zledsh extension: local scope. Positional parameters and return: 2.9.5.
+// POSIX.1-2024 2.9.5: a function body can be any standard compound command.
+#[test]
+fn functions_accept_compound_bodies_and_defer_their_redirections() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"value=parent
+isolated() (value=child; printf '<%s:%s>\n' "$0" "$1")
+choose() if true; then printf '%s\n' "$1"; fi >"$destination"
+select_word() case $1 in word) printf '%s\n' matched;; esac
+iterate() for item do printf '%s\n' "$item"; done
+printf '%s\n' "$?"
+[ ! -e record ] || exit 98
+destination=record
+choose first
+choose second
+isolated arg
+select_word word
+iterate one two
+printf '%s:%s\n' "$value" "$1"
+"#;
+    assert_output(
+        shell(home.path())
+            .args(["-c", source, "fixture", "original"])
+            .output()
+            .unwrap(),
+        0,
+        "0\n<fixture:arg>\nmatched\none\ntwo\nparent:original\n",
+        "",
+    );
+    assert_eq!(fs::read(home.path().join("record")).unwrap(), b"second\n");
+}
+
 #[test]
 fn functions_restore_locals_and_arguments() {
     let home = tempfile::tempdir().unwrap();

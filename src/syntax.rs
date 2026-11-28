@@ -657,34 +657,8 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         input.next();
         input.next();
         Statement::Arithmetic(arithmetic_word(input, 0)?)
-    } else if input.next_if_eq(&'(').is_some() {
-        if depth >= 32 {
-            return Err("compound commands nested too deeply".into());
-        }
-        let body = list(input, &[")"], depth + 1)?;
-        input
-            .next_if_eq(&')')
-            .ok_or(ParseError::Incomplete("expected ) after subshell"))?;
-        Statement::Subshell(require_list(body, "empty subshell")?)
-    } else if matches!(
-        name.as_str(),
-        "if" | "for" | "while" | "until" | "case" | "{"
-    ) {
-        if depth >= 32 {
-            return Err("compound commands nested too deeply".into());
-        }
-        take_head(input)?;
-        match name.as_str() {
-            "if" => conditional(input, depth + 1)?,
-            "for" => for_loop(input, depth + 1)?,
-            "case" => case_statement(input, depth + 1)?,
-            "{" => {
-                let body = list(input, &["}"], depth + 1)?;
-                expect_keyword(input, "}", "expected } after group")?;
-                Statement::Group(require_list(body, "empty group")?)
-            }
-            _ => while_loop(input, depth + 1, name == "until")?,
-        }
+    } else if let Some(compound) = standard_compound(input, &name, depth)? {
+        compound
     } else if let Some((name, local)) = array_header(input) {
         let mut words = Vec::new();
         loop {
@@ -704,25 +678,63 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
             return Err("compound commands nested too deeply".into());
         }
         skip_newlines(input)?;
-        expect_keyword(input, "{", "expected { after function header")?;
-        let body = list(input, &["}"], depth + 1)?;
-        expect_keyword(input, "}", "expected } after function body")?;
+        input.expand_aliases(true)?;
+        let head = head(input)?;
+        let body = standard_compound(input, &head, depth + 1)?.ok_or_else(|| {
+            if input.peek().is_none() {
+                ParseError::Incomplete("expected compound command after function header")
+            } else {
+                "expected compound command after function header".into()
+            }
+        })?;
         Statement::Function {
             name,
-            body: require_list(body, "empty function body")?,
+            body: vec![compound_redirects(input, body)?],
         }
     } else {
         Statement::Pipeline(vec![simple_command(input)?])
     };
     let statement = match statement {
-        Statement::Pipeline(_) | Statement::Array { .. } => statement,
-        Statement::Function { name, body } => Statement::Function {
-            name,
-            body: vec![compound_redirects(input, Statement::Group(body))?],
-        },
+        Statement::Pipeline(_) | Statement::Array { .. } | Statement::Function { .. } => statement,
         compound => compound_redirects(input, compound)?,
     };
     Ok(statement)
+}
+
+fn standard_compound(
+    input: &mut Source<'_>,
+    name: &str,
+    depth: usize,
+) -> ParseResult<Option<Statement>> {
+    let command = if input.next_if_eq(&'(').is_some() {
+        if depth >= 32 {
+            return Err("compound commands nested too deeply".into());
+        }
+        let body = list(input, &[")"], depth + 1)?;
+        input
+            .next_if_eq(&')')
+            .ok_or(ParseError::Incomplete("expected ) after subshell"))?;
+        Statement::Subshell(require_list(body, "empty subshell")?)
+    } else if matches!(name, "if" | "for" | "while" | "until" | "case" | "{") {
+        if depth >= 32 {
+            return Err("compound commands nested too deeply".into());
+        }
+        take_head(input)?;
+        match name {
+            "if" => conditional(input, depth + 1)?,
+            "for" => for_loop(input, depth + 1)?,
+            "case" => case_statement(input, depth + 1)?,
+            "{" => {
+                let body = list(input, &["}"], depth + 1)?;
+                expect_keyword(input, "}", "expected } after group")?;
+                Statement::Group(require_list(body, "empty group")?)
+            }
+            _ => while_loop(input, depth + 1, name == "until")?,
+        }
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(command))
 }
 
 fn condition_operator(input: &mut Source<'_>, operator: &str) -> bool {
