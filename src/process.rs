@@ -503,6 +503,12 @@ impl Pipeline {
         Ok((job, gate.1))
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn detach(&mut self) {
+        // The shell is exiting. Leave these asynchronous children running.
+        self.children.clear();
+    }
+
     pub fn resumed(&mut self) {
         for (_, member) in &mut self.children {
             if matches!(member, Member::Stopped(_)) {

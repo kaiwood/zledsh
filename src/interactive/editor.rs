@@ -928,7 +928,7 @@ fn wait_for_input(shell: &mut Invocation<'_>) -> io::Result<bool> {
         match unsafe { libc::poll(&mut fd, 1, 100) } {
             0 => {
                 if let Some(jobs) = &mut shell.foreground {
-                    jobs.refresh()?;
+                    jobs.notify(shell.options.notify && shell.options.monitor.unwrap_or(false))?;
                 }
             }
             -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,

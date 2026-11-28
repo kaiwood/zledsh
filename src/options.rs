@@ -1,6 +1,8 @@
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ShellOptions {
     pub interactive: bool,
+    pub monitor: Option<bool>,
+    pub notify: bool,
     pub allexport: bool,
     pub errexit: bool,
     pub pipefail: bool,
@@ -19,6 +21,8 @@ impl ShellOptions {
     pub fn set_named(&mut self, name: &str, enabled: bool) -> Result<(), String> {
         match name {
             "allexport" => self.allexport = enabled,
+            "monitor" => self.monitor = Some(enabled),
+            "notify" => self.notify = enabled,
             "errexit" => self.errexit = enabled,
             "pipefail" => self.pipefail = enabled,
             "globstar" => self.globstar = enabled,
@@ -41,6 +45,8 @@ impl ShellOptions {
             ("errexit", self.errexit),
             ("globstar", self.globstar),
             ("ignoreeof", self.ignoreeof),
+            ("monitor", self.monitor.unwrap_or(false)),
+            ("notify", self.notify),
             ("noclobber", self.noclobber),
             ("noexec", self.noexec),
             ("noglob", self.noglob),
@@ -56,6 +62,8 @@ impl ShellOptions {
     pub fn set_short(&mut self, letter: char, enabled: bool) -> Result<(), String> {
         match letter {
             'x' => self.xtrace = enabled,
+            'm' => self.monitor = Some(enabled),
+            'b' => self.notify = enabled,
             'v' => self.verbose = enabled,
             'a' => self.allexport = enabled,
             'e' => self.errexit = enabled,
@@ -81,6 +89,9 @@ impl ShellOptions {
         if self.allexport {
             letters.push('a');
         }
+        if self.notify {
+            letters.push('b');
+        }
         if self.errexit {
             letters.push('e');
         }
@@ -89,6 +100,9 @@ impl ShellOptions {
         }
         if self.interactive {
             letters.push('i');
+        }
+        if self.monitor.unwrap_or(false) {
+            letters.push('m');
         }
         if self.noexec {
             letters.push('n');

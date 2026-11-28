@@ -1235,3 +1235,137 @@ fn consequences_of_shell_errors_by_utility_class_and_mode() {
         }
     }
 }
+
+#[test]
+fn lookup_distinguishes_functions_intrinsics_and_first_path_hit() {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    for directory in ["first", "second"] {
+        fs::create_dir(home.path().join(directory)).unwrap();
+    }
+    for name in ["cd", "printf", "export", "ordinary"] {
+        symlink("/bin/echo", home.path().join("first").join(name)).unwrap();
+    }
+    symlink("/usr/bin/false", home.path().join("second/ordinary")).unwrap();
+    check(
+        home.path(),
+        r#"PATH=./first:./second
+printf() { command printf 'function\n'; }
+ordinary() { command printf 'ordinary function\n'; }
+printf
+command printf 'intrinsic\n'
+ordinary
+command ordinary first-hit
+cd .
+export value=kept
+command printf '%s\n' "$value"
+PATH=./second:./first
+command ordinary unexpected
+command printf '%s\n' "$?"
+./first/printf slash-bypasses-intrinsic
+"#,
+        "function\nintrinsic\nordinary function\nfirst-hit\nkept\n1\nslash-bypasses-intrinsic\n",
+    );
+}
+
+#[test]
+fn function_headers_require_an_unquoted_name_and_compound_body() {
+    let home = tempfile::tempdir().unwrap();
+    for invalid in ["'fn'", "f\"n\"", "f\\n", "2fn", "one-two", "a.b", "$name"] {
+        let source = format!("{invalid}() {{ : > wrong; }}; : > wrong");
+        let out = shell(home.path()).args(["-c", &source]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{source}: {out:?}");
+        assert!(
+            out.stdout.is_empty() && !out.stderr.is_empty(),
+            "{source}: {out:?}"
+        );
+        assert!(!home.path().join("wrong").exists());
+    }
+    for source in ["name(x) { :; }", "name() : > wrong"] {
+        let out = shell(home.path()).args(["-c", source]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{source}: {out:?}");
+        assert!(
+            out.stdout.is_empty() && !out.stderr.is_empty(),
+            "{source}: {out:?}"
+        );
+        assert!(!home.path().join("wrong").exists());
+    }
+    check(
+        home.path(),
+        "_name2 ()\n{ printf '%s' \"$1\"; }\n_name2 valid",
+        "valid",
+    );
+}
+
+#[test]
+fn external_children_cannot_read_or_write_misdirected_standard_descriptors() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("input"), b"preserved\n").unwrap();
+    // /bin/sh is a child-side probe, not a fallback for the shell under test.
+    check(
+        home.path(),
+        r#"/bin/sh -c 'read value 2>/dev/null && exit 9; exit 0' 0>output
+printf 'stdin:%s\n' "$?"
+/bin/sh -c 'printf wrong && exit 9; exit 1' 1<input 2>/dev/null
+printf 'stdout:%s\n' "$?"
+/bin/sh -c '/bin/echo wrong >&2 && exit 9; exit 1' 2<input
+printf 'stderr:%s\n' "$?"
+/bin/sh -c 'read value 2>/dev/null && exit 9; exit 0' 0<&-
+printf 'closed stdin:%s\n' "$?"
+/bin/sh -c ':' 1>&- 2>&-
+printf 'closed outputs:%s\n' "$?"
+"#,
+        "stdin:0\nstdout:1\nstderr:1\nclosed stdin:0\nclosed outputs:0\n",
+    );
+    assert_eq!(fs::read(home.path().join("input")).unwrap(), b"preserved\n");
+    assert_eq!(fs::read(home.path().join("output")).unwrap(), b"");
+}
+
+#[test]
+fn asynchronous_list_outlives_the_shell_without_delaying_exit() {
+    use std::time::{Duration, Instant};
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .args([
+            "-c",
+            "{ /bin/sleep 0.2; printf reached > finished; } >/dev/null 2>&1 & exit 7",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        if fs::read(home.path().join("finished")).is_ok_and(|bytes| bytes == b"reached") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("asynchronous command did not finish after shell exit");
+}
+
+#[test]
+fn monitor_controls_initial_async_stdin_for_pipelines_and_lists() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("input"), b"input\n").unwrap();
+    for (flag, expected) in [("-m", b"input\n".as_slice()), ("+m", b"".as_slice())] {
+        for list in [
+            "/bin/cat > captured & wait \"$!\"",
+            "true && /bin/cat > captured & wait \"$!\"",
+        ] {
+            let out = shell(home.path())
+                .args([flag, "-c", list])
+                .stdin(fs::File::open(home.path().join("input")).unwrap())
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(0), "{flag} {list}: {out:?}");
+            assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+            assert_eq!(fs::read(home.path().join("captured")).unwrap(), expected);
+        }
+    }
+    check(
+        home.path(),
+        r#"value=$(exit 9 & wait "$!"; printf '%s' "$?"); printf '%s' "$value""#,
+        "9",
+    );
+}

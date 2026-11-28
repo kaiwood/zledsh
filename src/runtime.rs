@@ -739,6 +739,10 @@ impl<'a> Invocation<'a> {
             self.run_trap_action(&action, input, &self.persistent_fds.clone());
             self.exited = true;
         }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(foreground) = &mut self.foreground {
+            foreground.detach_background();
+        }
         self.status
     }
 
@@ -1918,7 +1922,10 @@ impl<'a> Invocation<'a> {
                     Err(io::Error::other("unexpected job arguments"))
                 } else {
                     match name {
-                        "fg" => jobs.resume(selector),
+                        "fg" => jobs.resume(
+                            selector,
+                            self.options.notify && self.options.monitor.unwrap_or(false),
+                        ),
                         "bg" => jobs.background(selector),
                         "wait" => jobs.wait_background(args),
                         _ => jobs
@@ -2613,20 +2620,16 @@ impl<'a> Invocation<'a> {
                 "background jobs are not supported on this platform",
             ));
         }
-        if background && self.substitution_depth != 0 {
-            return Err(io::Error::other(
-                "background jobs are not supported in command substitution",
-            ));
-        }
         if background && self.agent_command() {
             return Err(io::Error::other("agent cannot start background jobs"));
         }
         let agent_env = self.agent_command().then(|| self.execution_environment());
-        let mut stdin = if background || agent_env.is_some() {
-            Descriptor::File(Rc::new(File::open("/dev/null")?))
-        } else {
-            original[0].clone()
-        };
+        let mut stdin =
+            if (background && !self.options.monitor.unwrap_or(false)) || agent_env.is_some() {
+                Descriptor::File(Rc::new(File::open("/dev/null")?))
+            } else {
+                original[0].clone()
+            };
         let mut stages = Vec::new();
         for (index, command) in commands.iter().enumerate() {
             let (stdout, next_stdin) = if index + 1 == commands.len() {
@@ -2758,13 +2761,10 @@ impl<'a> Invocation<'a> {
         if self.agent_command() {
             return Err(io::Error::other("agent cannot start background jobs"));
         }
-        if self.substitution_depth != 0 {
-            return Err(io::Error::other(
-                "background jobs are not supported in shell workers",
-            ));
-        }
         let mut descriptors = original.clone();
-        descriptors[0] = Descriptor::File(Rc::new(File::open("/dev/null")?));
+        if !self.options.monitor.unwrap_or(false) {
+            descriptors[0] = Descriptor::File(Rc::new(File::open("/dev/null")?));
+        }
         let worker = self.subshell_stage(std::slice::from_ref(statement), &descriptors)?;
         self.start_stages(vec![worker], true)
     }
@@ -2777,10 +2777,21 @@ impl<'a> Invocation<'a> {
                 return self
                     .foreground
                     .get_or_insert_with(crate::foreground::Foreground::noninteractive)
-                    .run_background(stages, self.options.pipefail);
+                    .run_background(
+                        stages,
+                        self.options.pipefail,
+                        self.options.interactive && !self.shell_worker,
+                    );
             }
-            if let Some(tty) = self.foreground.as_mut().filter(|tty| tty.has_terminal()) {
-                return tty.run_pipeline(stages, self.options.pipefail, agent_command);
+            if self.options.monitor.unwrap_or(false) {
+                if let Some(tty) = self.foreground.as_mut().filter(|tty| tty.has_terminal()) {
+                    return tty.run_pipeline(
+                        stages,
+                        self.options.pipefail,
+                        agent_command,
+                        self.options.notify,
+                    );
+                }
             }
         }
         let (mut job, gate) = process::Pipeline::start(stages, false, self.options.pipefail)?;

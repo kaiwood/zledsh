@@ -63,6 +63,7 @@ fn run_shell(
     session: Option<Arc<chatgpt::Session>>,
     terminal: bool,
 ) -> io::Result<u8> {
+    invocation.options.monitor.get_or_insert(terminal);
     if terminal {
         invocation.foreground = Some(Foreground::new()?);
     }
@@ -118,7 +119,7 @@ fn run_shell(
     let mut conversation = chatgpt::Conversation::default();
     while !invocation.exited {
         if let Some(foreground) = &mut invocation.foreground {
-            foreground.notify()?;
+            foreground.notify(true)?;
         }
         let mut prompt = crate::prompt::render(invocation, !source.is_empty(), history.next);
         if history.paused {

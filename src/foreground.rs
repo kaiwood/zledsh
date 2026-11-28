@@ -66,13 +66,19 @@ impl Foreground {
         Ok(())
     }
 
-    pub fn run_background(&mut self, stages: Vec<Stage>, pipefail: bool) -> io::Result<u8> {
+    pub fn run_background(
+        &mut self,
+        stages: Vec<Stage>,
+        pipefail: bool,
+        interactive: bool,
+    ) -> io::Result<u8> {
         self.refresh()?;
         let (pipeline, gate) = Pipeline::start(stages, true, pipefail)?;
         let pid = pipeline.last_pid();
         let id = self.add(pipeline, None);
+        self.jobs.last_mut().unwrap().asynchronous = true;
         self.last_background = Some(pid);
-        if self.has_terminal() {
+        if interactive {
             eprintln!("[{id}] {pid}");
         }
         drop(gate);
@@ -88,14 +94,15 @@ impl Foreground {
             stopped: modes.is_some(),
             done: None,
             notified: false,
+            asynchronous: false,
             modes,
         });
         id
     }
 
-    pub fn notify(&mut self) -> io::Result<()> {
+    pub fn notify(&mut self, interactive: bool) -> io::Result<()> {
         self.refresh()?;
-        if self.has_terminal() {
+        if interactive {
             for job in &mut self.jobs {
                 if let Some(code) = job.done.filter(|_| !job.notified) {
                     eprintln!(
@@ -109,6 +116,17 @@ impl Foreground {
             }
         }
         Ok(())
+    }
+
+    pub fn detach_background(&mut self) {
+        self.jobs.retain_mut(|job| {
+            if job.asynchronous && !job.stopped {
+                job.pipeline.detach();
+                false
+            } else {
+                true
+            }
+        });
     }
 
     pub fn listing(&mut self, args: &[String]) -> io::Result<String> {
@@ -359,6 +377,7 @@ impl Foreground {
         stages: Vec<Stage>,
         pipefail: bool,
         cancel_on_stop: bool,
+        notify: bool,
     ) -> io::Result<u8> {
         let terminal = self.terminal()?;
         let (job, gate) = Pipeline::start(stages, true, pipefail)?;
@@ -367,10 +386,10 @@ impl Foreground {
             return Err(error);
         }
         drop(gate);
-        self.wait(job, terminal, cancel_on_stop)
+        self.wait(job, terminal, cancel_on_stop, notify)
     }
 
-    pub fn resume(&mut self, selector: Option<&str>) -> io::Result<u8> {
+    pub fn resume(&mut self, selector: Option<&str>, notify: bool) -> io::Result<u8> {
         self.refresh()?;
         let terminal = self.terminal()?;
         let index = self.select(selector, false)?;
@@ -382,7 +401,7 @@ impl Foreground {
         if job.stopped {
             job.resume()?;
         }
-        self.wait(job.pipeline, terminal, false)
+        self.wait(job.pipeline, terminal, false, notify)
     }
 
     fn wait(
@@ -390,8 +409,20 @@ impl Foreground {
         mut job: Pipeline,
         terminal: ShellTerminal,
         cancel_on_stop: bool,
+        notify: bool,
     ) -> io::Result<u8> {
-        match job.wait()? {
+        let outcome = if notify {
+            loop {
+                self.notify(true)?;
+                if let Some(outcome) = job.poll()? {
+                    break outcome;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        } else {
+            job.wait()?
+        };
+        match outcome {
             Outcome::Stopped(code) if cancel_on_stop => {
                 drop(job);
                 terminal.restore()?;
@@ -454,6 +485,7 @@ struct Job {
     stopped: bool,
     done: Option<u8>,
     notified: bool,
+    asynchronous: bool,
 }
 
 impl Job {
@@ -478,5 +510,37 @@ fn cvt(result: libc::c_int) -> io::Result<libc::c_int> {
         Err(io::Error::last_os_error())
     } else {
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::{Exec, FdAction};
+
+    #[test]
+    fn capacity_retains_latest_asynchronous_ids_even_when_statuses_are_complete() {
+        let mut jobs = Foreground::noninteractive();
+        // Exercise the production eviction path without spawning CHILD_MAX processes.
+        jobs.retained_statuses = 2;
+        let mut pids = Vec::new();
+        for _ in 0..3 {
+            let stage = Stage {
+                exec: Exec::new(&["/usr/bin/false"], std::ffi::OsStr::new(""), []).unwrap(),
+                streams: std::array::from_fn(|_| FdAction::Keep),
+                worker_state: None,
+                missing: Vec::new(),
+                failed: Vec::new(),
+            };
+            assert_eq!(jobs.run_background(vec![stage], false, false).unwrap(), 0);
+            pids.push(jobs.last_background.unwrap().to_string());
+            jobs.jobs.last_mut().unwrap().pipeline.wait().unwrap();
+        }
+        assert_eq!(jobs.wait_background(&pids[..1]).unwrap(), 127);
+        assert_eq!(jobs.last_background.unwrap().to_string(), pids[2]);
+        assert_eq!(jobs.wait_background(&pids[1..2]).unwrap(), 1);
+        assert_eq!(jobs.wait_background(&pids[2..]).unwrap(), 1);
+        assert_eq!(jobs.wait_background(&pids[2..]).unwrap(), 127);
+        assert_eq!(jobs.last_background.unwrap().to_string(), pids[2]);
     }
 }
