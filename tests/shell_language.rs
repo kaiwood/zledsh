@@ -314,6 +314,28 @@ for item
     );
 }
 
+// POSIX.1-2024 break/continue: an excessive level targets the outermost loop.
+#[test]
+fn loop_control_clamps_excessive_levels_to_the_outermost_loop() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"for x in a b; do
+    for y in inner; do printf '%s\n' "$x"; continue 999999999999999999999999999999; done
+    printf unexpected
+ done
+for x in c d; do
+    while true; do printf '%s\n' "$x"; break 99; done
+    printf unexpected
+ done
+printf 'done:%s\n' "$?"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "a\nb\nc\ndone:0\n",
+        "",
+    );
+}
+
 #[test]
 fn loops_keep_state_and_control_nested_iterations() {
     let home = tempfile::tempdir().unwrap();

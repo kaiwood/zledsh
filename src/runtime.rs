@@ -1259,10 +1259,18 @@ impl<'a> Invocation<'a> {
             "break" | "continue" => {
                 let count = match args {
                     [] => Some(1),
-                    [arg] => arg.parse::<usize>().ok().filter(|&n| n > 0),
+                    [arg] if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_digit()) => {
+                        let count = arg.bytes().fold(0usize, |value, byte| {
+                            value
+                                .saturating_mul(10)
+                                .saturating_add(usize::from(byte - b'0'))
+                        });
+                        (count != 0).then_some(count)
+                    }
                     _ => None,
                 };
-                if let Some(levels) = count.filter(|&n| n <= self.loop_depth) {
+                if let Some(levels) = count.filter(|_| self.loop_depth != 0) {
+                    let levels = levels.min(self.loop_depth);
                     self.loop_control = Some(if name == "break" {
                         LoopControl::Break(levels)
                     } else {
