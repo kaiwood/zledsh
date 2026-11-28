@@ -513,6 +513,31 @@ fn set_listing_preserves_empty_values_and_trailing_whitespace() {
     );
 }
 
+#[test]
+fn set_listing_does_not_execute_literal_shell_syntax() {
+    let dir = tempfile::tempdir().unwrap();
+    let value = r#"'"\$(printf unexpected > marker); `printf surprise` *"#;
+    assert_output(
+        shell(dir.path())
+            .args(["-c", "LIST_LITERAL=$1; set > saved", "set-test", value])
+            .output()
+            .unwrap(),
+        0,
+        "",
+        "",
+    );
+    assert_output(
+        shell(dir.path())
+            .args(["-c", r#". ./saved; printf '%s' "$LIST_LITERAL""#])
+            .output()
+            .unwrap(),
+        0,
+        value,
+        "",
+    );
+    assert!(!dir.path().join("marker").exists());
+}
+
 // POSIX.1-2024 export -p: the listing can be used as shell input.
 #[test]
 fn export_p_round_trips_set_and_unset_exports() {
