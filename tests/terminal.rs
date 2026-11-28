@@ -71,6 +71,44 @@ fn stopped_job_can_run_in_background_and_return_to_foreground() {
     tty.finish();
 }
 
+// POSIX.1-2024 §2.5.2: bg, but not fg, updates $! after resuming a job.
+#[test]
+fn last_background_pid_tracks_bg_but_not_fg() {
+    let mut tty = Terminal::start("pid> ", &[], |home| {
+        executable(
+            &home.join("stop"),
+            "#!/bin/sh\nprintf '%s' \"$$\" > \"$1\"\nkill -STOP \"$$\"\nexit \"$2\"\n",
+        );
+    });
+    tty.expect("pid> ");
+    tty.send("/bin/sleep 30 &\n");
+    tty.expect("pid> ");
+    tty.send("before=$!; printf '%s' \"$before\" > before\n");
+    tty.expect("pid> ");
+    tty.send(": | ./stop bg-pid 19\n");
+    tty.expect("Stopped\r\n");
+    tty.expect("pid> ");
+    tty.send("bg; printf '%s:%s:%s' \"$?\" \"$!\" \"${!}\" > after-bg; wait \"$!\"; printf '%s' \"$?\" > waited\n");
+    tty.expect("pid> ");
+
+    let read = |path: &str| std::fs::read_to_string(tty.home().join(path)).unwrap();
+    let bg = read("bg-pid");
+    assert_ne!(bg, read("before"));
+    assert_eq!(read("after-bg"), format!("0:{bg}:{bg}"));
+    assert_eq!(read("waited"), "19");
+
+    tty.send("./stop fg-pid 23\n");
+    tty.expect("Stopped\r\n");
+    tty.expect("pid> ");
+    tty.send("fg; printf '%s:%s' \"$?\" \"$!\" > after-fg; kill \"$before\"; wait \"$before\"\n");
+    tty.expect("pid> ");
+    assert_eq!(
+        std::fs::read_to_string(tty.home().join("after-fg")).unwrap(),
+        format!("23:{bg}")
+    );
+    tty.finish();
+}
+
 #[test]
 fn foreground_child_inherits_descriptor_nine() {
     let mut tty = Terminal::start("fd> ", &[], |_| {});

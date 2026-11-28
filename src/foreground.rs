@@ -214,6 +214,7 @@ impl Foreground {
         let job = &mut self.jobs[index];
         if job.stopped {
             job.resume()?;
+            self.last_background = Some(job.pipeline.last_pid());
         }
         Ok(0)
     }
