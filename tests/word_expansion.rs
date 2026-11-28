@@ -1,6 +1,11 @@
-use std::process::Command;
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt, process::Command};
 
 fn assert_expansion(source: &str, args: &[&str], expected: &str) {
+    let args: Vec<_> = args.iter().map(|arg| arg.as_bytes()).collect();
+    assert_expansion_bytes(source, &args, "C", expected.as_bytes());
+}
+
+fn assert_expansion_bytes(source: &str, args: &[&[u8]], locale: &str, expected: &[u8]) {
     let dir = tempfile::tempdir().unwrap();
     let script = format!(
         "show() {{ printf 'argc=%s\\n' \"$#\"; for arg; do printf '<%s>\\n' \"$arg\"; done; }}\n{source}"
@@ -10,15 +15,15 @@ fn assert_expansion(source: &str, args: &[&str], expected: &str) {
         .env_clear()
         .env("HOME", dir.path())
         .env("PATH", "/usr/bin:/bin")
-        .env("LC_ALL", "C")
+        .env("LC_ALL", locale)
         .env("IFS", ":") // An invoked shell must initialize its own IFS (2.5.3).
         .args(["-c", &script, "expansion-test"])
-        .args(args)
+        .args(args.iter().map(|arg| OsStr::from_bytes(arg)))
         .output()
         .unwrap();
     assert!(output.status.success(), "{:?}", output);
     assert!(output.stderr.is_empty(), "{:?}", output);
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    assert_eq!(output.stdout, expected);
 }
 
 // POSIX.1-2024 Shell Command Language 2.6.5.
