@@ -26,6 +26,16 @@ fn assert_expansion_bytes(source: &str, args: &[&[u8]], locale: &str, expected: 
     assert_eq!(output.stdout, expected);
 }
 
+#[test]
+fn field_splitting_preserves_non_delimiter_bytes() {
+    assert_expansion_bytes(
+        "IFS=:; value=$1; show $value",
+        &[b"\xff:left\x80:\xfe"],
+        "C",
+        b"argc=3\n<\xff>\n<left\x80>\n<\xfe>\n",
+    );
+}
+
 // POSIX.1-2024 Shell Command Language 2.6.5.
 #[test]
 fn default_and_unset_ifs_split_only_unquoted_expansions() {
