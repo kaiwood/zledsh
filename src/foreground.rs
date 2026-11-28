@@ -69,7 +69,12 @@ impl Foreground {
     fn poll_jobs(&mut self) -> io::Result<()> {
         for job in &mut self.jobs {
             if job.done.is_none() {
-                match job.pipeline.poll()? {
+                let outcome = if job.monitored {
+                    job.pipeline.poll_foreground()?
+                } else {
+                    job.pipeline.poll()?
+                };
+                match outcome {
                     Some(Outcome::Exited { code, .. }) => {
                         job.done = Some(code);
                         job.stopped = false;
@@ -111,7 +116,9 @@ impl Foreground {
         let (pipeline, gate) = Pipeline::start_background(stages, pipefail, monitor)?;
         let pid = pipeline.last_pid();
         let id = self.add(pipeline, None, label);
-        self.jobs.last_mut().unwrap().asynchronous = true;
+        let job = self.jobs.last_mut().unwrap();
+        job.asynchronous = true;
+        job.monitored = monitor;
         self.last_background = Some(pid);
         if interactive {
             eprintln!("[{id}] {pid}");
@@ -132,6 +139,7 @@ impl Foreground {
             stop_notice: false,
             label,
             asynchronous: false,
+            monitored: modes.is_some(),
             modes,
         });
         id
@@ -576,6 +584,7 @@ struct Job {
     stop_notice: bool,
     label: String,
     asynchronous: bool,
+    monitored: bool,
 }
 
 impl Job {

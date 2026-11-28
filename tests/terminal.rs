@@ -444,3 +444,20 @@ fn foregrounding_removes_the_old_job_number_and_waitable_pid() {
     tty.expect("fg-id> ");
     tty.finish();
 }
+
+#[test]
+fn monitored_background_pipeline_notifies_when_one_member_stops() {
+    let mut tty = Terminal::start("stop-bg> ", &[("TERM", "dumb")], |home| {
+        executable(
+            &home.join("stop-stage"),
+            "kill -s STOP \"$$\"\nprintf 'continued\\n'\n",
+        );
+    });
+    tty.expect("stop-bg> ");
+    tty.send("set -b; ./stop-stage | /bin/cat &\n");
+    tty.expect("[1] Stopped ./stop-stage");
+    tty.send("fg %1\n");
+    tty.expect("\r\ncontinued\r\n");
+    tty.expect("stop-bg> ");
+    tty.finish();
+}
