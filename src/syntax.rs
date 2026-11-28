@@ -198,17 +198,16 @@ impl<'a> Source<'a> {
             return Ok(());
         };
         loop {
-            skip_space(self);
+            skip_space(self)?;
             if !command_position && !std::mem::take(&mut self.alias_next) {
                 return Ok(());
             }
             let mut after = self.clone();
-            let name: String = std::iter::from_fn(|| {
-                after.next_if(|ch| ch.is_ascii_alphanumeric() || "_-.!%,@".contains(*ch))
-            })
-            .collect();
+            let name = take_head(&mut after)?;
             if name.is_empty()
-                || after.peek().is_some_and(|&ch| !boundary(ch))
+                || !name
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || "_-.!%,@".contains(ch))
                 || matches!(
                     name.as_str(),
                     "!" | "if"
@@ -237,8 +236,7 @@ impl<'a> Source<'a> {
             if self.replacements.len() >= 64 {
                 return Err("alias substitution nested too deeply".into());
             }
-            // Only consume the name, leaving the parent frame active for recursion checks.
-            self.by_ref().take(name.len()).for_each(drop);
+            *self = after;
             self.replacements.push(Replacement {
                 id: self.next_frame,
                 name,
@@ -426,14 +424,15 @@ pub(crate) fn parse_with_aliases(
     Ok(script)
 }
 
-fn skip_space(input: &mut Source<'_>) {
-    while let Some(&ch) = input.peek() {
-        match ch {
-            ' ' | '\t' => {
+fn skip_space(input: &mut Source<'_>) -> ParseResult<()> {
+    loop {
+        skip_continuations(input)?;
+        match input.peek() {
+            Some(' ' | '\t') => {
                 input.next();
             }
-            '#' => while input.next_if(|&ch| ch != '\n').is_some() {},
-            _ => break,
+            Some('#') => while input.next_if(|&ch| ch != '\n').is_some() {},
+            _ => return Ok(()),
         }
     }
 }
@@ -442,15 +441,30 @@ fn boundary(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n' | ';' | '<' | '>' | '|' | '&' | ')')
 }
 
-fn head(input: &Source<'_>) -> String {
-    input.clone().take_while(|&ch| !boundary(ch)).collect()
+fn head(input: &Source<'_>) -> ParseResult<String> {
+    take_head(&mut input.clone())
+}
+
+// Retain quoting characters so a quoted spelling cannot become a keyword or alias.
+fn take_head(input: &mut Source<'_>) -> ParseResult<String> {
+    let mut text = String::new();
+    loop {
+        skip_continuations(input)?;
+        let Some(ch) = input.next_if(|&ch| !boundary(ch)) else {
+            return Ok(text);
+        };
+        text.push(ch);
+        if ch == '\\' {
+            text.extend(input.next());
+        }
+    }
 }
 
 fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Script> {
     let mut script = Vec::new();
     loop {
         input.expand_aliases(true)?;
-        skip_space(input);
+        skip_space(input)?;
         if input.next_if_eq(&'\n').is_some() {
             input.read_here_documents()?;
             continue;
@@ -461,12 +475,12 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
         if at_operator_stop(input, stops)? {
             break;
         }
-        let name = head(input);
+        let name = head(input)?;
         if stops.contains(&name.as_str()) {
             break;
         }
         let mut statement = and_or(input, depth)?;
-        skip_space(input);
+        skip_space(input)?;
         if at_operator_stop(input, stops)? {
             script.push(statement);
             break;
@@ -505,7 +519,7 @@ fn case_terminator(input: &mut Source<'_>) -> ParseResult<Option<&'static str>> 
     if ahead.next_if_eq(&';').is_none() {
         return Ok(None);
     }
-    join_operator_tail(&mut ahead)?;
+    skip_continuations(&mut ahead)?;
     let terminator = match ahead.next() {
         Some(';') => ";;",
         Some('&') => ";&",
@@ -515,14 +529,15 @@ fn case_terminator(input: &mut Source<'_>) -> ParseResult<Option<&'static str>> 
     Ok(Some(terminator))
 }
 
-// A physical continuation does not separate the characters of an operator.
-fn join_operator_tail(input: &mut Source<'_>) -> ParseResult<()> {
+// Skip physical continuations only where the parser is reading unquoted syntax.
+fn skip_continuations(input: &mut Source<'_>) -> ParseResult<()> {
     while input.peek() == Some(&'\\') {
         let mut ahead = input.clone();
         ahead.next();
         if ahead.next_if_eq(&'\n').is_none() {
             break;
         }
+        ahead.alias_next = input.alias_next;
         *input = ahead;
         if input.peek().is_none() {
             return Err(ParseError::Incomplete(
@@ -537,12 +552,12 @@ fn and_or(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     let first = statement(input, depth)?;
     let mut rest = Vec::new();
     loop {
-        skip_space(input);
+        skip_space(input)?;
         let mut ahead = input.clone();
         let Some(operator @ ('&' | '|')) = ahead.next() else {
             break;
         };
-        join_operator_tail(&mut ahead)?;
+        skip_continuations(&mut ahead)?;
         if ahead.next_if_eq(&operator).is_none() {
             break;
         }
@@ -566,7 +581,7 @@ fn and_or(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
 
 fn skip_newlines(input: &mut Source<'_>) -> ParseResult<()> {
     loop {
-        skip_space(input);
+        skip_space(input)?;
         if input.next_if_eq(&'\n').is_none() {
             return Ok(());
         }
@@ -576,10 +591,10 @@ fn skip_newlines(input: &mut Source<'_>) -> ParseResult<()> {
 
 fn statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     input.expand_aliases(true)?;
-    let negated = head(input) == "!";
+    let negated = head(input)? == "!";
     if negated {
-        input.next();
-        skip_space(input);
+        take_head(input)?;
+        skip_space(input)?;
     }
     let first = command_form(input, depth)?;
     let statement = if pipeline_separator(input)? {
@@ -612,12 +627,12 @@ fn pipeline_stage(statement: Statement) -> Command {
 }
 
 fn pipeline_separator(input: &mut Source<'_>) -> ParseResult<bool> {
-    skip_space(input);
+    skip_space(input)?;
     let mut ahead = input.clone();
     if ahead.next() != Some('|') {
         return Ok(false);
     }
-    join_operator_tail(&mut ahead)?;
+    skip_continuations(&mut ahead)?;
     if ahead.peek() == Some(&'|') {
         return Ok(false);
     }
@@ -628,10 +643,9 @@ fn pipeline_separator(input: &mut Source<'_>) -> ParseResult<bool> {
 
 fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     input.expand_aliases(true)?;
-    let name = head(input);
+    let name = head(input)?;
     let statement = if name == "[[" {
-        input.next();
-        input.next();
+        take_head(input)?;
         let expression = condition_list(input, 0, false)?;
         expect_keyword(input, "]]", "expected ]] after conditional expression")?;
         Statement::Conditional(Box::new(expression))
@@ -655,7 +669,7 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         if depth >= 32 {
             return Err("compound commands nested too deeply".into());
         }
-        input.by_ref().take(name.len()).count();
+        take_head(input)?;
         match name.as_str() {
             "if" => conditional(input, depth + 1)?,
             "for" => for_loop(input, depth + 1)?,
@@ -748,7 +762,7 @@ fn condition_term(input: &mut Source<'_>, depth: usize) -> ParseResult<Condition
         return Err("conditional expression nested too deeply".into());
     }
     skip_newlines(input)?;
-    let name = head(input);
+    let name = head(input)?;
     if name == "!" || input.clone().take(2).eq(['!', '(']) {
         input.next();
         return Ok(Condition::Not(Box::new(condition_term(input, depth + 1)?)));
@@ -783,12 +797,12 @@ fn condition_term(input: &mut Source<'_>, depth: usize) -> ParseResult<Condition
             | "-S"
             | "-v"
     ) {
-        input.by_ref().take(name.len()).count();
+        take_head(input)?;
         return Ok(Condition::Unary(name, condition_word(input)?));
     }
     let left = condition_word(input)?;
     skip_newlines(input)?;
-    let name = head(input);
+    let name = head(input)?;
     let operator = if matches!(input.peek(), Some('<' | '>')) {
         input.next().unwrap().to_string()
     } else if matches!(
@@ -806,7 +820,7 @@ fn condition_term(input: &mut Source<'_>, depth: usize) -> ParseResult<Condition
             | "-nt"
             | "-ot"
     ) {
-        input.by_ref().take(name.len()).count();
+        take_head(input)?;
         name
     } else {
         return Ok(Condition::Value(left));
@@ -819,7 +833,7 @@ fn condition_word(input: &mut Source<'_>) -> ParseResult<Word> {
     if input.peek().is_none() {
         return Err(ParseError::Incomplete("expected conditional operand"));
     }
-    if head(input) == "]]" {
+    if head(input)? == "]]" {
         return Err("expected conditional operand".into());
     }
     word(input)
@@ -828,7 +842,7 @@ fn condition_word(input: &mut Source<'_>) -> ParseResult<Word> {
 fn compound_redirects(input: &mut Source<'_>, command: Statement) -> ParseResult<Statement> {
     let mut redirects = Vec::new();
     loop {
-        skip_space(input);
+        skip_space(input)?;
         let Some(redirect) = redirect(input)? else {
             break;
         };
@@ -849,7 +863,7 @@ fn array_header(input: &mut Source<'_>) -> Option<(String, bool)> {
     let mut name = variable_name(&mut ahead)?;
     let local = name == "local" && ahead.peek().is_some_and(|ch| matches!(ch, ' ' | '\t'));
     if local {
-        skip_space(&mut ahead);
+        skip_space(&mut ahead).ok()?;
         name = variable_name(&mut ahead)?;
     }
     ahead.next_if_eq(&'=')?;
@@ -861,9 +875,9 @@ fn array_header(input: &mut Source<'_>) -> Option<(String, bool)> {
 fn function_header(input: &mut Source<'_>) -> Option<String> {
     let mut ahead = input.clone();
     let name = variable_name(&mut ahead)?;
-    skip_space(&mut ahead);
+    skip_space(&mut ahead).ok()?;
     ahead.next_if_eq(&'(')?;
-    skip_space(&mut ahead);
+    skip_space(&mut ahead).ok()?;
     ahead.next_if_eq(&')')?;
     *input = ahead;
     Some(name)
@@ -877,10 +891,10 @@ fn expect_keyword(
     if input.peek().is_none() {
         return Err(ParseError::Incomplete(message));
     }
-    if head(input) != keyword {
+    if head(input)? != keyword {
         return Err(message.into());
     }
-    input.by_ref().take(keyword.len()).count();
+    take_head(input)?;
     Ok(())
 }
 
@@ -903,13 +917,13 @@ fn conditional(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
             return Err(ParseError::Incomplete("expected fi in if command"));
         }
         branches.push((condition, require_list(body, "empty branch in if command")?));
-        if head(input) != "elif" {
+        if head(input)? != "elif" {
             break;
         }
-        input.by_ref().take(4).count();
+        take_head(input)?;
     }
-    let otherwise = if head(input) == "else" {
-        input.by_ref().take(4).count();
+    let otherwise = if head(input)? == "else" {
+        take_head(input)?;
         let body = list(input, &["fi"], depth)?;
         if input.peek().is_none() {
             return Err(ParseError::Incomplete("expected fi in if command"));
@@ -933,7 +947,7 @@ fn loop_body(input: &mut Source<'_>, depth: usize) -> ParseResult<Script> {
 }
 
 fn for_loop(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
-    skip_space(input);
+    skip_space(input)?;
     if input.peek().is_none() {
         return Err(ParseError::Incomplete("expected for variable"));
     }
@@ -944,12 +958,12 @@ fn for_loop(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     {
         return Err("invalid for variable name".into());
     }
-    skip_space(input);
-    let words = if head(input) == "in" {
-        input.by_ref().take(2).count();
+    skip_space(input)?;
+    let words = if head(input)? == "in" {
+        take_head(input)?;
         let mut words = Vec::new();
         loop {
-            skip_space(input);
+            skip_space(input)?;
             match input.peek() {
                 None | Some(';' | '\n') => break,
                 _ => words.push(word(input)?),
@@ -984,7 +998,7 @@ fn while_loop(input: &mut Source<'_>, depth: usize, until: bool) -> ParseResult<
 }
 
 fn case_statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
-    skip_space(input);
+    skip_space(input)?;
     if input.peek().is_none() {
         return Err(ParseError::Incomplete("expected a case word"));
     }
@@ -994,7 +1008,7 @@ fn case_statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement
     let mut clauses = Vec::new();
     loop {
         skip_newlines(input)?;
-        if head(input) == "esac" {
+        if head(input)? == "esac" {
             break;
         }
         if input.peek().is_none() {
@@ -1003,9 +1017,9 @@ fn case_statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement
         input.next_if_eq(&'(');
         let mut patterns = Vec::new();
         loop {
-            skip_space(input);
+            skip_space(input)?;
             patterns.push(word(input)?);
-            skip_space(input);
+            skip_space(input)?;
             match input.next() {
                 Some('|') => continue,
                 Some(')') => break,
@@ -1055,7 +1069,7 @@ fn simple_command_with_last(
     let mut last = None;
     loop {
         input.expand_aliases(!has_name)?;
-        skip_space(input);
+        skip_space(input)?;
         let Some(&next) = input.peek() else {
             break;
         };
@@ -1066,7 +1080,7 @@ fn simple_command_with_last(
             command.redirects.push(redirect);
         } else {
             if command.words.is_empty() {
-                let name = head(input);
+                let name = head(input)?;
                 if matches!(
                     name.as_str(),
                     "if" | "then"
@@ -1127,10 +1141,10 @@ fn redirect(input: &mut Source<'_>) -> ParseResult<Option<Redirect>> {
     } else {
         descriptor_number(&digits).ok_or("only descriptors 0 through 9 are supported")?
     };
-    join_operator_tail(&mut ahead)?;
+    skip_continuations(&mut ahead)?;
     let kind = if operator == '<' {
         if ahead.next_if_eq(&'<').is_some() {
-            join_operator_tail(&mut ahead)?;
+            skip_continuations(&mut ahead)?;
             if ahead.next_if_eq(&'<').is_some() {
                 while ahead.next_if(|ch| matches!(ch, ' ' | '\t')).is_some() {}
                 if matches!(ahead.peek(), None | Some('#')) {
@@ -1254,7 +1268,9 @@ fn word(input: &mut Source<'_>) -> ParseResult<Word> {
     };
     let mut started = false;
     let mut assignment_prefix = false;
-    while let Some(&ch) = input.peek() {
+    loop {
+        skip_continuations(input)?;
+        let Some(&ch) = input.peek() else { break };
         if boundary(ch) {
             break;
         }
@@ -1263,16 +1279,6 @@ fn word(input: &mut Source<'_>) -> ParseResult<Word> {
             && (input.offset == ahead.offset || (input.offset > ahead.offset && ch == ':'));
         let tilde_position = !started || assignment_prefix;
         let assignment_only = started;
-        if ch == '\\' && input.peek() == Some(&'\n') {
-            input.next();
-            if input.peek().is_none() {
-                return Err(ParseError::Incomplete(
-                    "expected input after line continuation",
-                ));
-            }
-            word.bare = false;
-            continue;
-        }
         assignment_prefix = after_assignment_separator;
         word.bare &= !matches!(ch, '\'' | '"' | '\\');
         match ch {

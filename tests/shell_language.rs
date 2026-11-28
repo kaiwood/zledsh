@@ -1357,6 +1357,31 @@ wait
     assert_output(output, 0, "exit=19\n", "");
 }
 
+// POSIX.1-2024 2.2.1, 2.3.1, and 2.4: a continuation is not quoting.
+#[test]
+fn continued_reserved_words_and_alias_names_use_logical_tokens() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"alias say='printf "<%s>\n" ' item='expanded'
+i\
+f false; th\
+en printf wrong; el\
+if true; then sa\
+y \
+  it\
+em; el\
+se printf wrong; f\
+i
+printf '<%s>\n' "$(sa\
+y 'item')"
+"#;
+    assert_output(
+        shell(home.path()).args(["-c", source]).output().unwrap(),
+        0,
+        "<expanded>\n<<item>>\n",
+        "",
+    );
+}
+
 #[test]
 fn aliases_supply_shell_tokens_and_see_the_complete_command_boundary() {
     let home = tempfile::tempdir().unwrap();
