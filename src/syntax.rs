@@ -1686,7 +1686,7 @@ fn parameter_at(
 }
 
 fn parameter_name(input: &mut Source<'_>) -> ParseResult<Option<String>> {
-    if let Some(symbol) = input.next_if(|ch| matches!(ch, '-' | '?' | '!' | '$')) {
+    if let Some(symbol) = input.next_if(|ch| matches!(ch, '-' | '?' | '!' | '$' | '#')) {
         skip_continuations(input)?;
         Ok(Some(symbol.to_string()))
     } else if input.peek().is_some_and(char::is_ascii_digit) {

@@ -115,6 +115,17 @@ fn quoted_star_uses_the_first_native_ifs_character() {
     );
 }
 
+#[test]
+fn length_expansion_accepts_the_positional_count_symbol() {
+    assert_expansion(
+        r#"set -- a b c d e f g h i j
+show "${#}" "${##}"
+set --; show "${#}" "${##}""#,
+        &[],
+        "argc=2\n<10>\n<2>\nargc=2\n<0>\n<1>\n",
+    );
+}
+
 // POSIX.1-2024 2.6.2: length is in characters, not UTF-8 units.
 #[test]
 fn parameter_length_uses_the_selected_character_locale() {
