@@ -24,15 +24,12 @@ pub(crate) fn pending() -> Option<libc::c_int> {
         .map(|signal| signal as libc::c_int)
 }
 
-pub(crate) fn take_pending() -> Vec<libc::c_int> {
-    PENDING
-        .iter()
-        .enumerate()
-        .filter_map(|(signal, flag)| {
-            flag.swap(false, Ordering::Relaxed)
-                .then_some(signal as libc::c_int)
-        })
-        .collect()
+// Leave unvisited flags pending when a trap unwinds the current frame.
+pub(crate) fn take_pending() -> impl Iterator<Item = libc::c_int> {
+    PENDING.iter().enumerate().filter_map(|(signal, flag)| {
+        flag.swap(false, Ordering::Relaxed)
+            .then_some(signal as libc::c_int)
+    })
 }
 
 const SIGNALS: &[(&str, libc::c_int)] = &[

@@ -1647,12 +1647,36 @@ fn trap_signal_probe() {
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
         assert_eq!(unsafe { libc::kill(libc::getppid(), libc::SIGUSR1) }, 0);
+        if mode == "two" {
+            assert_eq!(unsafe { libc::kill(libc::getppid(), libc::SIGUSR2) }, 0);
+        }
         if mode == "wait" {
             std::thread::sleep(std::time::Duration::from_millis(500));
         } else {
             println!("foreground finished");
         }
     }
+}
+
+#[test]
+fn returning_from_one_trap_does_not_drop_another_pending_trap() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"f() {
+    trap 'return 7' USR1
+    trap 'printf "second\n"' USR2
+    ZLEDSH_TRAP_TEST=two "$1" trap_signal_probe --exact >/dev/null
+    printf unexpected
+}
+f "$1"
+result=$?
+printf 'returned:%s\n' "$result"
+"#;
+    let output = shell(home.path())
+        .args(["-c", source, "fixture"])
+        .arg(std::env::current_exe().unwrap())
+        .output()
+        .unwrap();
+    assert_output(output, 0, "second\nreturned:7\n", "");
 }
 
 #[test]
