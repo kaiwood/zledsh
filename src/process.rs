@@ -240,10 +240,11 @@ pub(crate) struct Stage {
     pub failed: Vec<u8>,
 }
 
-const CHILD_SIGNALS: [libc::c_int; 6] = [
+const CHILD_SIGNALS: [libc::c_int; 7] = [
     libc::SIGPIPE,
     libc::SIGINT,
     libc::SIGQUIT,
+    libc::SIGTERM,
     libc::SIGTSTP,
     libc::SIGTTIN,
     libc::SIGTTOU,

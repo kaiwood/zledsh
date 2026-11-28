@@ -584,8 +584,13 @@ impl Key {
 }
 
 fn read_key(input: &mut impl BufRead, shell: &mut Invocation<'_>) -> io::Result<Option<Key>> {
+    let _editing = crate::traps::Editing::start();
     if wait_for_input(shell)? {
-        return Ok(Some(Key::Trap));
+        return Ok(Some(if crate::traps::take_editor_interrupt() {
+            Key::Byte(3)
+        } else {
+            Key::Trap
+        }));
     }
     match read_key_byte(input)? {
         Some(27) => read_escape(input).map(Some),
@@ -914,14 +919,14 @@ fn visible_text(bytes: &[u8], keep_newlines: bool) -> String {
 // runs shell code, and the idle path without traps or jobs still blocks.
 pub(super) fn wait_for_input(shell: &mut Invocation<'_>) -> io::Result<bool> {
     loop {
-        if crate::traps::pending().is_some() {
+        if crate::traps::pending().is_some() || crate::traps::editor_interrupt_pending() {
             return Ok(true);
         }
         let jobs = shell
             .foreground
             .as_mut()
             .filter(|jobs| jobs.has_live_jobs());
-        if jobs.is_none() && !shell.watches_input_signals() {
+        if jobs.is_none() && !shell.watches_input_signals() && !crate::traps::editing() {
             return Ok(false);
         }
         let mut fd = libc::pollfd {
@@ -937,7 +942,11 @@ pub(super) fn wait_for_input(shell: &mut Invocation<'_>) -> io::Result<bool> {
             }
             -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,
             -1 => return Err(io::Error::last_os_error()),
-            _ => return Ok(crate::traps::pending().is_some()),
+            _ => {
+                return Ok(
+                    crate::traps::pending().is_some() || crate::traps::editor_interrupt_pending()
+                );
+            }
         }
     }
 }

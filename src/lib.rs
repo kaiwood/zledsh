@@ -55,6 +55,10 @@ const PIPELINE_BUILTIN: &str = "--zledsh-pipeline-builtin";
 
 /// Launch the standalone `zledsh` shell.
 pub fn launch() -> ExitCode {
+    if let Err(error) = traps::restore_entry_pipe() {
+        eprintln!("zledsh: SIGPIPE: {error}");
+        return 2.into();
+    }
     let mut args = env::args_os();
     let name = args.next().unwrap_or_else(|| "zledsh".into());
     let mut args = args.peekable();
@@ -283,7 +287,7 @@ fn run_command(
                 .source_encoding
                 .encode(option.as_encoded_bytes())
                 .map_err(|_| "-c command must be UTF-8")?;
-            load_forced_startup(options.interactive, &mut invocation, &mut input);
+            load_forced_startup(options.interactive, &mut invocation, &mut input)?;
             let result = if invocation.exited {
                 Ok(invocation.status)
             } else if source.is_empty() {
@@ -313,7 +317,7 @@ fn run_command(
             process::enable_blocking_stdin().map_err(|error| error.to_string())?;
             let mut invocation = runtime::Invocation::new(&path, &args).with_arg0(option);
             invocation.options = options;
-            load_forced_startup(options.interactive, &mut invocation, &mut input);
+            load_forced_startup(options.interactive, &mut invocation, &mut input)?;
             let result = run_input(
                 &mut invocation,
                 &mut input,
@@ -331,11 +335,12 @@ fn load_forced_startup(
     force: bool,
     invocation: &mut runtime::Invocation<'_>,
     input: &mut impl BufRead,
-) {
+) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if force {
-        interactive::load_startup(invocation, input);
+        interactive::load_startup(invocation, input).map_err(|error| error.to_string())?;
     }
+    Ok(())
 }
 
 fn positional_args(args: impl Iterator<Item = OsString>) -> Vec<Vec<u8>> {

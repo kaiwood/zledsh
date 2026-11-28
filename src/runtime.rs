@@ -334,7 +334,7 @@ impl<'a> Invocation<'a> {
             status: 0,
             exited: false,
             options: ShellOptions::default(),
-            traps: crate::traps::Traps::default(),
+            traps: crate::traps::Traps::with_entry_pipe(),
             trap_entry: None,
             ignore_errexit: false,
         }
@@ -692,6 +692,10 @@ impl<'a> Invocation<'a> {
                 }
             }
         }
+    }
+
+    pub(crate) fn start_interactive_signals(&mut self) -> io::Result<()> {
+        self.traps.start_interactive()
     }
 
     fn inherit_traps(&mut self, snapshot: BTreeMap<libc::c_int, String>) {

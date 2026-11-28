@@ -5,15 +5,15 @@ use std::io::{self, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::terminal_modes::{TTY, attributes, restore_attributes, set_attributes};
 
 const LIMIT: usize = 32_000;
 const CHUNK: usize = 8192;
-const SIGNALS: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
-static SIGNAL: AtomicI32 = AtomicI32::new(0);
+static HANGUP: AtomicBool = AtomicBool::new(false);
+static FORWARDED: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct Transcript {
     channel: UnixStream,
@@ -93,7 +93,7 @@ pub(crate) fn run(shell: impl FnOnce(Option<Transcript>) -> io::Result<u8>) -> i
     }
     drop(child);
     let master = unsafe { OwnedFd::from_raw_fd(master) };
-    let result = relay(File::from(master), parent, original, size);
+    let result = relay(File::from(master), parent, original, size, pid);
     let status = reap(pid)?;
     result.map(|signal| {
         if signal == 0 {
@@ -109,6 +109,7 @@ fn relay(
     mut channel: UnixStream,
     original: libc::termios,
     mut size: libc::winsize,
+    shell_pid: libc::pid_t,
 ) -> io::Result<libc::c_int> {
     let fd = master.as_raw_fd();
     cvt(unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) })?;
@@ -120,9 +121,19 @@ fn relay(
     let mut pending = Vec::new();
     let mut buf = [0; CHUNK];
     loop {
-        let signal = SIGNAL.load(Ordering::Relaxed);
-        if signal != 0 {
-            return Ok(signal);
+        if HANGUP.swap(false, Ordering::Relaxed) {
+            return Ok(libc::SIGHUP);
+        }
+        // A signal addressed to the public shell PID belongs to the
+        // interpreter, not its foreground job on the inner terminal.
+        let signals = FORWARDED.swap(0, Ordering::Relaxed);
+        for signal in crate::traps::INTERACTIVE_IGNORES
+            .into_iter()
+            .chain([libc::SIGINT])
+        {
+            if signals & (1 << signal) != 0 {
+                unsafe { libc::kill(shell_pid, signal) };
+            }
         }
         let stdin = if pending.is_empty() { TTY } else { -1 };
         let events = libc::POLLIN | if pending.is_empty() { 0 } else { libc::POLLOUT };
@@ -292,7 +303,11 @@ struct OuterTerminal {
 }
 
 extern "C" fn interrupted(signal: libc::c_int) {
-    SIGNAL.store(signal, Ordering::Relaxed);
+    if signal == libc::SIGHUP {
+        HANGUP.store(true, Ordering::Relaxed);
+    } else {
+        FORWARDED.fetch_or(1 << signal, Ordering::Relaxed);
+    }
 }
 
 impl OuterTerminal {
@@ -301,7 +316,11 @@ impl OuterTerminal {
             original,
             handlers: Vec::new(),
         };
-        for signal in SIGNALS {
+        let caught = crate::traps::INTERACTIVE_IGNORES
+            .into_iter()
+            .chain([libc::SIGINT])
+            .chain((!crate::traps::child_ignores(libc::SIGHUP)).then_some(libc::SIGHUP));
+        for signal in caught {
             let mut next = unsafe { std::mem::zeroed::<libc::sigaction>() };
             next.sa_sigaction = interrupted as *const () as usize;
             let mut old = MaybeUninit::uninit();

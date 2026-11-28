@@ -2,7 +2,7 @@ use std::{
     collections::BTreeMap,
     io,
     mem::MaybeUninit,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 // Standard signals on the supported platforms fit in this array. EXIT is
@@ -10,6 +10,81 @@ use std::{
 const LIMIT: usize = 64;
 static PENDING: [AtomicBool; LIMIT] = [const { AtomicBool::new(false) }; LIMIT];
 static IGNORE_PIPE: AtomicBool = AtomicBool::new(false);
+
+// Shell-only ignores must not leak into an executed command. Explicit
+// trap ignores and ignores inherited on entry are a separate matter.
+static SHELL_ONLY_IGNORES: AtomicU64 = AtomicU64::new(0);
+pub(crate) const INTERACTIVE_IGNORES: [libc::c_int; 5] = [
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGTTIN,
+    libc::SIGTTOU,
+    libc::SIGTSTP,
+];
+static EDITING: AtomicBool = AtomicBool::new(false);
+static EDITOR_INTERRUPT: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn interactive_interrupt(_: libc::c_int) {
+    if EDITING.load(Ordering::Relaxed) {
+        EDITOR_INTERRUPT.store(true, Ordering::Relaxed);
+    }
+}
+
+pub(crate) struct Editing;
+
+impl Editing {
+    pub(crate) fn start() -> Self {
+        EDITING.store(true, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Editing {
+    fn drop(&mut self) {
+        EDITING.store(false, Ordering::Relaxed);
+        EDITOR_INTERRUPT.store(false, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn take_editor_interrupt() -> bool {
+    EDITOR_INTERRUPT.swap(false, Ordering::Relaxed)
+}
+
+pub(crate) fn editor_interrupt_pending() -> bool {
+    EDITOR_INTERRUPT.load(Ordering::Relaxed)
+}
+
+pub(crate) fn editing() -> bool {
+    EDITING.load(Ordering::Relaxed)
+}
+
+unsafe extern "C" {
+    fn zledsh_pipe_ignored_on_entry() -> libc::c_int;
+}
+
+pub(crate) fn restore_entry_pipe() -> io::Result<()> {
+    let ignored = unsafe { zledsh_pipe_ignored_on_entry() } != 0;
+    inherit_pipe_ignore(ignored);
+    set_action(
+        libc::SIGPIPE,
+        if ignored {
+            libc::SIG_IGN
+        } else {
+            libc::SIG_DFL
+        },
+    )
+}
+
+fn set_action(signal: libc::c_int, handler: usize) -> io::Result<()> {
+    let mut next: libc::sigaction = unsafe { std::mem::zeroed() };
+    next.sa_flags = libc::SA_RESTART;
+    next.sa_sigaction = handler;
+    unsafe { libc::sigemptyset(&mut next.sa_mask) };
+    if unsafe { libc::sigaction(signal, &next, std::ptr::null_mut()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
 
 extern "C" fn received(signal: libc::c_int) {
     if let Some(pending) = PENDING.get(signal as usize) {
@@ -88,7 +163,8 @@ pub(crate) fn child_ignores(signal: libc::c_int) -> bool {
         // Rust ignores SIGPIPE on startup even when the parent did not.
         return IGNORE_PIPE.load(Ordering::Relaxed);
     }
-    action(signal).is_ok_and(|old| old.sa_sigaction == libc::SIG_IGN)
+    SHELL_ONLY_IGNORES.load(Ordering::Relaxed) & (1 << signal) == 0
+        && action(signal).is_ok_and(|old| old.sa_sigaction == libc::SIG_IGN)
 }
 
 pub(crate) fn inherit_pipe_ignore(ignored: bool) {
@@ -99,11 +175,37 @@ pub(crate) fn inherit_pipe_ignore(ignored: bool) {
 pub(crate) struct Traps {
     actions: BTreeMap<libc::c_int, String>,
     original: BTreeMap<libc::c_int, libc::sigaction>,
+    interactive_entry: BTreeMap<libc::c_int, libc::sigaction>,
+    shell_only: u64,
     pub inherited_pipe_ignore: bool,
     pub inherited: Option<BTreeMap<libc::c_int, String>>,
 }
 
 impl Traps {
+    pub(crate) fn with_entry_pipe() -> Self {
+        let mut traps = Self::default();
+        traps.inherited_pipe_ignore = IGNORE_PIPE.load(Ordering::Relaxed);
+        traps
+    }
+
+    pub(crate) fn start_interactive(&mut self) -> io::Result<()> {
+        for signal in INTERACTIVE_IGNORES.into_iter().chain([libc::SIGINT]) {
+            let entry = action(signal)?;
+            let handler = if signal == libc::SIGINT {
+                interactive_interrupt as *const () as usize
+            } else {
+                libc::SIG_IGN
+            };
+            set_action(signal, handler)?;
+            self.interactive_entry.insert(signal, entry);
+            if handler == libc::SIG_IGN && entry.sa_sigaction != libc::SIG_IGN {
+                self.shell_only |= 1 << signal;
+            }
+        }
+        SHELL_ONLY_IGNORES.store(self.shell_only, Ordering::Relaxed);
+        Ok(())
+    }
+
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn has_signal_actions(&self) -> bool {
         self.actions
@@ -166,6 +268,14 @@ impl Traps {
                 return Err(io::Error::last_os_error());
             }
             self.original.entry(signal).or_insert(original);
+            let bit = 1 << signal;
+            if self.shell_only & bit != 0 {
+                if value == "-" {
+                    SHELL_ONLY_IGNORES.fetch_or(bit, Ordering::Relaxed);
+                } else {
+                    SHELL_ONLY_IGNORES.fetch_and(!bit, Ordering::Relaxed);
+                }
+            }
             if signal == libc::SIGPIPE {
                 inherit_pipe_ignore(value.is_empty() || value == "-" && self.inherited_pipe_ignore);
             }
@@ -218,6 +328,12 @@ impl Drop for Traps {
             if signal == libc::SIGPIPE {
                 inherit_pipe_ignore(false);
             }
+        }
+        if !self.interactive_entry.is_empty() {
+            for (&signal, entry) in &self.interactive_entry {
+                unsafe { libc::sigaction(signal, entry, std::ptr::null_mut()) };
+            }
+            SHELL_ONLY_IGNORES.fetch_and(!self.shell_only, Ordering::Relaxed);
         }
     }
 }

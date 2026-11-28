@@ -397,3 +397,88 @@ fn clean_invocation_uses_working_directory_default_search_path_and_default_promp
     assert!(stderr.starts_with("$ > "), "{stderr:?}");
     assert!(stderr.contains("+ : marker\n"), "{stderr:?}");
 }
+
+#[test]
+fn batch_shell_preserves_default_and_inherited_ignored_signal_actions() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+
+    let home = tempfile::tempdir().unwrap();
+    for (name, signal) in [
+        ("INT", libc::SIGINT),
+        ("QUIT", libc::SIGQUIT),
+        ("TERM", libc::SIGTERM),
+        ("PIPE", libc::SIGPIPE),
+        ("HUP", libc::SIGHUP),
+    ] {
+        for ignored in [false, true] {
+            let mut command = shell(home.path());
+            command.args([
+                "-c",
+                &format!("ulimit -c 0; kill -s {name} \"$$\"; printf survived"),
+            ]);
+            unsafe {
+                command.pre_exec(move || {
+                    let handler = if ignored {
+                        libc::SIG_IGN
+                    } else {
+                        libc::SIG_DFL
+                    };
+                    if libc::signal(signal, handler) == libc::SIG_ERR {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let out = command.output().unwrap();
+            assert!(out.stderr.is_empty(), "{name} ignored={ignored}: {out:?}");
+            if ignored {
+                assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
+                assert_eq!(out.stdout, b"survived");
+            } else {
+                assert_eq!(out.status.signal(), Some(signal), "{name}: {out:?}");
+                assert!(out.stdout.is_empty(), "{name}: {out:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn forced_interactive_signal_policy_applies_before_startup_and_does_not_leak_into_workers() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join(".zledshrc"),
+        "kill -s TERM \"$$\"; printf 'startup\\n'\n",
+    )
+    .unwrap();
+    let out = shell(home.path())
+        .args([
+            "-ic",
+            r#"
+for mode in -m +m; do
+    set "$mode"
+    kill -s INT "$$"; kill -s QUIT "$$"; kill -s TERM "$$"
+    kill -s TTIN "$$"; kill -s TTOU "$$"; kill -s TSTP "$$"
+    printf 'mode:%s\n' "$mode"
+done
+for sig in INT TERM; do
+    "$0" -c 'kill -s "$1" "$$"; printf wrong' child "$sig"
+    kill -l "$?"
+done
+trap '' TERM
+"$0" -c 'kill -s TERM "$$"; printf "explicit-ignore\n"'
+trap ':' TERM
+kill -s TERM "$$"
+trap - TERM
+kill -s TERM "$$"
+printf 'reset\n'
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"startup\nmode:-m\nmode:+m\nINT\nTERM\nexplicit-ignore\nreset\n"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

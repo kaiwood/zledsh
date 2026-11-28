@@ -617,3 +617,59 @@ fn command_substitution_can_read_the_inherited_foreground_terminal() {
     tty.expect("capture-input> ");
     tty.finish();
 }
+
+#[test]
+fn interactive_signal_dispositions_cover_editing_and_foreground_execution() {
+    let mut tty = Terminal::start("signal-policy> ", &[], |home| {
+        executable(
+            &home.join("foreground"),
+            "printf '%s\\n' \"$$\" > child-pid\nprintf '%s\\n' \"$PPID\" > interpreter-pid\nexec /bin/sleep 30\n",
+        );
+    });
+    tty.expect("signal-policy> ");
+    tty.send("printf '%s' \"$$\" > shell-pid\n");
+    tty.expect("signal-policy> ");
+    let pid = std::fs::read_to_string(tty.home().join("shell-pid"))
+        .unwrap()
+        .parse::<libc::pid_t>()
+        .unwrap();
+    tty.send("printf wrong-draft");
+    tty.expect("wrong-draft");
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+    tty.expect("^C\r\n");
+    tty.expect("signal-policy> ");
+    tty.send("./foreground; printf 'foreground:%s\\n' \"$?\"\n");
+    let child_pid = pty::until(|| {
+        std::fs::read_to_string(tty.home().join("child-pid"))
+            .ok()?
+            .strip_suffix('\n')?
+            .parse::<libc::pid_t>()
+            .ok()
+    });
+    let interpreter_pid = pty::until(|| {
+        std::fs::read_to_string(tty.home().join("interpreter-pid"))
+            .ok()?
+            .strip_suffix('\n')?
+            .parse::<libc::pid_t>()
+            .ok()
+    });
+    for signal in [
+        libc::SIGINT,
+        libc::SIGQUIT,
+        libc::SIGTERM,
+        libc::SIGTTIN,
+        libc::SIGTTOU,
+        libc::SIGTSTP,
+    ] {
+        assert_eq!(unsafe { libc::kill(interpreter_pid, signal) }, 0);
+    }
+    assert_eq!(unsafe { libc::kill(child_pid, libc::SIGTERM) }, 0);
+    tty.expect(&format!("\r\nforeground:{}\r\n", 128 + libc::SIGTERM));
+    tty.expect("signal-policy> ");
+    tty.send("trap 'printf \"term-trap\\n\"' TERM\n");
+    tty.expect("signal-policy> ");
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    tty.expect("term-trap\r\n");
+    tty.expect("signal-policy> ");
+    tty.finish();
+}

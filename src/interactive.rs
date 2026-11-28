@@ -71,7 +71,7 @@ fn run_shell(
         .as_ref()
         .map(|capture| std::path::absolute(capture.marker()))
         .transpose()?;
-    load_startup(invocation, input);
+    load_startup(invocation, input)?;
     if invocation.exited {
         return Ok(invocation.finish(input, Ok(invocation.status)));
     }
@@ -519,11 +519,15 @@ fn matching_identity() -> bool {
     unsafe { libc::getuid() == libc::geteuid() && libc::getgid() == libc::getegid() }
 }
 
-pub(crate) fn load_startup(invocation: &mut Invocation<'_>, input: &mut impl BufRead) {
+pub(crate) fn load_startup(
+    invocation: &mut Invocation<'_>,
+    input: &mut impl BufRead,
+) -> io::Result<()> {
     invocation.options.interactive = true;
+    invocation.start_interactive_signals()?;
     // Do not run user startup files if real and effective IDs differ.
     if !matching_identity() {
-        return;
+        return Ok(());
     }
     let startup = invocation.variable("ENV");
     load_zledshrc(invocation, input);
@@ -534,6 +538,7 @@ pub(crate) fn load_startup(invocation: &mut Invocation<'_>, input: &mut impl Buf
             Err(error) => eprintln!("zledsh: ENV: {error}"),
         }
     }
+    Ok(())
 }
 
 fn load_zledshrc(invocation: &mut Invocation<'_>, input: &mut impl BufRead) {
