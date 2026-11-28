@@ -1031,3 +1031,38 @@ printf 'named:%s\n' "$?""#,
         b"zledsh: trap: unknown or unsupported condition: 999\nzledsh: trap: unknown or unsupported condition: NOT_A_SIGNAL\n"
     );
 }
+
+#[test]
+fn exit_operands_in_the_byte_range_produce_normal_wait_statuses() {
+    let home = tempfile::tempdir().unwrap();
+    for status in [0, 255] {
+        let source = format!("exit {status}; printf wrong");
+        let output = shell(home.path()).args(["-c", &source]).output().unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert!(
+            output.stdout.is_empty() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+    }
+    // Signal-derived statuses in zledsh are 128+signal, within the range
+    // where an explicit `exit` operand still requires a normal wait status.
+    let output = shell(home.path())
+        .env("ZLEDSH_BOUNDARY_PROBE", "signal")
+        .args([
+            "-c",
+            r#""$1" invocation_probe --exact --quiet >/dev/null; exit "$?""#,
+            "fixture",
+        ])
+        .arg(std::env::current_exe().unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(128 + libc::SIGTERM),
+        "{output:?}"
+    );
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+}
