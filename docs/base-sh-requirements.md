@@ -4,11 +4,15 @@ These 594 rows carry forward the granular checks in the earlier shell audit, inc
 
 An unchecked row can have historical evidence but still need a release disposition. A historical “Pass” is not a current release pass. Close a row only when it has an explicit required/optional/unspecified determination and evidence on the targets where it applies. Keep any missing evidence, confirmed mismatch, or target skip explicit. Matrix additions and newer results are [recorded alongside the ledger](base-sh-evidence.md). Host utility and optional profile qualification are separate; references to those features here do not establish support.
 
+## Recheck A — `f876778`
+
+Locked serial Cargo suites with `--nocapture`: macOS 26.5.1 arm64 reported 564 passed and two ignored; Debian 12.14 arm64 reported 571 passed and two ignored, plus three additional focused unprivileged permission passes. The Debian run generated Czech UTF-8 in addition to the image’s UTF-8, ISO-8859-1 and Shift-JIS locales. The five macOS native pathname early returns remain excluded from the verified behavior; see [target exceptions](base-sh-evidence.md#native-pathname-dispositions). The checked rows below describe only the named cases, not the whole surrounding clause.
+
 ## [§2.1 — Interpretation](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_01)
 
-- [ ] **SH-001.** Read file, `-c`, and stdin input through the native parser.
+- [x] **SH-001.** Read file, `-c`, and stdin input through the native parser. **Verified (A).** Recheck: `isolated_sh_entry_runs_portable_code_in_each_input_mode`.
 - [ ] **SH-002.** Apply tokenization, parsing, expansion, redirection, execution, and status collection in the specified order.
-- [ ] **SH-003.** Treat a leading `#!` in shell input as unspecified, not as a portable grammar extension.
+- [x] **SH-003.** Treat a leading `#!` in shell input as unspecified, not as a portable grammar extension. **Unspecified (Issue 8).**
 - [ ] **SH-004.** Audit alias and complete-command boundaries separately from the high-level execution sequence.
 
 ## [§2.2 — Quoting](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_02)
@@ -55,15 +59,15 @@ An unchecked row can have historical evidence but still need a release dispositi
 - [ ] **SH-041.** Finish a word on an unquoted operator and reprocess the operator character. Evidence: `token_boundaries_distinguish_comments_blanks_operators_and_eof`, `simple_words_and_redirect_productions`.
 - [ ] **SH-042.** Accept the final token before end-of-input. Evidence: `token_boundaries_distinguish_comments_blanks_operators_and_eof`.
 - [ ] **SH-043.** Switch between ordinary tokens and here-document bodies at the prescribed newline. Evidence: `continued_here_delimiters_keep_their_quoting_mode`, `nested_substitution_reads_its_own_here_documents`.
-- [ ] **SH-044.** Queue multiple here-documents in source order. Evidence: `here_document_bodies_are_read_in_order_but_only_expanded_if_executed`.
-- [ ] **SH-045.** Preserve pending tokens while collecting here-documents. Evidence: `here_document_bodies_are_read_in_order_but_only_expanded_if_executed`, `aliases_inside_substitutions_respect_here_document_bodies`.
+- [x] **SH-044.** Queue multiple here-documents in source order. Evidence: `here_document_bodies_are_read_in_order_but_only_expanded_if_executed`. **Verified (A).**
+- [x] **SH-045.** Preserve pending tokens while collecting here-documents. Evidence: `here_document_bodies_are_read_in_order_but_only_expanded_if_executed`, `aliases_inside_substitutions_respect_here_document_bodies`. **Verified (A).**
 - [ ] **SH-046.** Execute complete commands at the permitted boundaries rather than assuming whole-file parsing. Evidence: `programs_lists_and_pipelines`, `aliases_supply_shell_tokens_and_see_the_complete_command_boundary`.
 - [ ] **SH-047.** Expand only eligible unquoted alias names. Evidence: `alias_lookup_respects_quotes_reserved_words_and_recursive_frames`.
 - [ ] **SH-048.** Recognize aliases in command-name positions subject to reserved-word precedence. Evidence: `alias_lookup_respects_quotes_reserved_words_and_recursive_frames`.
 - [ ] **SH-049.** Prevent direct and indirect recursive alias replacement. Evidence: `alias_lookup_respects_quotes_reserved_words_and_recursive_frames`.
 - [ ] **SH-050.** Reprocess alias replacement text as input, including operators and quoting. Evidence: `aliases_supply_shell_tokens_and_see_the_complete_command_boundary`.
-- [ ] **SH-051.** Use a trailing blank in an alias value to determine eligibility of the following token. Evidence: `continued_reserved_words_and_alias_names_use_logical_tokens`, `aliases_preserve_heredoc_bodies_and_stop_recursive_replacements`.
-- [ ] **SH-052.** Check alias changes across complete commands, compound commands, and substitutions. Evidence: `aliases_supply_shell_tokens_and_see_the_complete_command_boundary`, `continued_reserved_words_and_alias_names_use_logical_tokens`, `aliases_inside_substitutions_respect_here_document_bodies`.
+- [x] **SH-051.** Use a trailing blank in an alias value to determine eligibility of the following token. Evidence: `continued_reserved_words_and_alias_names_use_logical_tokens`, `aliases_preserve_heredoc_bodies_and_stop_recursive_replacements`. **Verified (A).**
+- [x] **SH-052.** Check alias changes across complete commands, compound commands, and substitutions. Evidence: `aliases_supply_shell_tokens_and_see_the_complete_command_boundary`, `continued_reserved_words_and_alias_names_use_logical_tokens`, `aliases_inside_substitutions_respect_here_document_bodies`. **Verified (A).**
 - [ ] **SH-053.** Document the unspecified alias cases rather than using host-shell behavior as the contract. Audit: Pass (documentation): README records complete-command activation and rejects alias-provided substitution delimiters; the replacement frame in syntax.rs adds a synthetic separator (Issue 8 permits it).
 - [ ] **SH-054.** Recognize operators by the continuation and termination rules. Verified on macOS arm64: continued AND-OR operators in command, file and stdin input; continued redirection and case operators; and single operators, quoting and blanks at logical-character boundaries. See `operator_lookahead_uses_logical_adjacency` and `operators_do_not_join_across_blanks_or_accept_invalid_neighbors` (`0b9a5de`).
 
@@ -71,11 +75,11 @@ An unchecked row can have historical evidence but still need a release dispositi
 
 - [ ] **SH-055.** Recognize each required reserved word only at a grammar-permitted position and only when unquoted. Evidence: `grammar_recognizes_unquoted_reserved_words_only_in_keyword_positions`, `opening_parentheses_delimit_reserved_words_without_blanks`, and `for_and_case_classify_reserved_tokens_by_grammar_position` cover the keyword spellings, quotation, and contextual name, wordlist, subject, and case-pattern positions. macOS arm64 (`a7a02b5`).
 - [ ] **SH-056.** Recognize `in`, `do`, and `esac` in their special grammar contexts. Evidence: `compounds_and_case_alternatives`, `for_headers_accept_inline_do_and_linebreak_before_in`.
-- [ ] **SH-057.** Do not require an extension spelling where the standard leaves behavior unspecified. Audit: Pass (scope): §2.4 permits additional reserved words without requiring them; [[, ]] and arithmetic commands are documented extensions, not core gates.
+- [x] **SH-057.** Do not require an extension spelling where the standard leaves behavior unspecified. Audit: Pass (scope): §2.4 permits additional reserved words without requiring them; [[, ]] and arithmetic commands are documented extensions, not core gates. **Optional scope (Issue 8).**
 
 ## [§2.5 — Parameters and variables](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_05)
 
-- [ ] **SH-058.** Distinguish set-empty from unset and preserve arbitrary non-NUL scalar bytes. Evidence: `nested_parameter_defaults_distinguish_unset_and_empty`, `scalar_assignments_and_exports_preserve_native_values`.
+- [x] **SH-058.** Distinguish set-empty from unset and preserve arbitrary non-NUL scalar bytes. Evidence: `nested_parameter_defaults_distinguish_unset_and_empty`, `scalar_assignments_and_exports_preserve_native_values`. **Verified (A).**
 - [ ] **SH-059.** Initialize positional parameters at shell and function entry. Evidence: `named_script_preserves_arguments_and_separates_commands_from_stdin`, `functions_restore_locals_and_arguments`, `multidigit_positional_parameters_require_braces`.
 - [ ] **SH-060.** Preserve positional parameters through each supported assignment mechanism and restore the caller frame after a function. Evidence: `functions_restore_locals_and_arguments`, `set_replaces_and_clears_positionals_without_changing_the_shell_name`, `shift_uses_default_zero_and_explicit_counts_without_changing_zero`.
 - [ ] **SH-061.** Require braces for multi-digit positional parameters. Evidence: `multidigit_positional_parameters_require_braces`.
@@ -107,10 +111,10 @@ An unchecked row can have historical evidence but still need a release dispositi
 - [ ] **SH-084.** Restrict creation of multiple fields to the operations allowed by the standard. Evidence: `nested_defaults_preserve_only_eligible_field_boundaries` supplements the existing positional, splitting, globbing, and lexical brace fixtures; §2.6 permits the documented opt-in brace expansion. macOS arm64 (`30657fe`).
 - [ ] **SH-085.** Expand an eligible unquoted tilde, including eligible positions after `=` and `:` in assignments. Evidence: `tilde_expands_only_in_eligible_unquoted_positions`, `continued_tilde_prefixes_remain_eligible`.
 - [ ] **SH-086.** Resolve bare tilde from `HOME`; resolve login prefixes via the account database. Evidence: `tilde_expands_only_in_eligible_unquoted_positions`, `named_tilde_looks_up_home_independently_of_shell_home`.
-- [ ] **SH-087.** Protect the tilde result from splitting and pathname expansion. Evidence: `tilde_preserves_native_home_bytes_and_explicit_empty_fields`, `tilde_expands_only_in_eligible_unquoted_positions`.
+- [x] **SH-087.** Protect the tilde result from splitting and pathname expansion. Evidence: `tilde_preserves_native_home_bytes_and_explicit_empty_fields`, `tilde_expands_only_in_eligible_unquoted_positions`. **Verified (A).**
 - [ ] **SH-088.** Handle empty versus unset `HOME`, unknown login names, and empty expansion at the start of the word as specified. Evidence: `tilde_preserves_native_home_bytes_and_explicit_empty_fields`, `tilde_expands_only_in_eligible_unquoted_positions`.
 - [ ] **SH-089.** Recognize the longest valid unbraced parameter name. Evidence: `unbraced_expansion_consumes_the_longest_name_even_when_unset`.
-- [ ] **SH-090.** Find the matching parameter-expansion brace through nested syntax. Evidence: `quote_contexts_keep_literal_characters_and_nested_expansions`, `continued_parameter_expansion_names_and_operators_are_joined`.
+- [x] **SH-090.** Find the matching parameter-expansion brace through nested syntax. Evidence: `quote_contexts_keep_literal_characters_and_nested_expansions`, `continued_parameter_expansion_names_and_operators_are_joined`. **Verified (A).**
 - [ ] **SH-091.** Test `${p-word}` versus `${p:-word}` for unset, null, and non-null parameters. Evidence: `parameter_modifier_matrix_distinguishes_unset_empty_and_nonempty`.
 - [ ] **SH-092.** Test `${p=word}` versus `${p:=word}` and assignment side effects. Evidence: `parameter_modifier_matrix_distinguishes_unset_empty_and_nonempty`, `parameter_length_assignment_and_quoted_operator_words`.
 - [ ] **SH-093.** Test `${p?word}` versus `${p:?word}`, stderr, and interactive versus noninteractive consequences. Evidence: `parameter_question_errors_allow_only_the_interactive_shell_to_continue`, `parameter_error_terminates_noninteractive_execution`.
@@ -123,8 +127,8 @@ An unchecked row can have historical evidence but still need a release dispositi
 - [ ] **SH-100.** Test shortest suffix removal `${p%pat}`. Evidence: `parameter_trimming_uses_shortest_or_longest_text_match`.
 - [ ] **SH-101.** Test longest suffix removal `${p%%pat}`. Evidence: `parameter_trimming_uses_shortest_or_longest_text_match`.
 - [ ] **SH-102.** Distinguish quoting the pattern from quoting the containing expansion and handle nonmatches. Evidence: `parameter_trimming_uses_shortest_or_longest_text_match`, `quote_contexts_keep_literal_characters_and_nested_expansions`.
-- [ ] **SH-103.** Execute `$(...)` in the specified subshell environment and parse nested syntax. Evidence: `command_substitution_removes_only_trailing_newlines_and_keeps_data_literal`, `nested_substitution_reads_its_own_here_documents`, `shell_pid_is_stable_in_subshells_substitutions_and_pipeline_stages`.
-- [ ] **SH-104.** Execute legacy backquoted substitution with its distinct escape and nesting rules. Evidence: `backquoted_substitution_preserves_status_quoting_and_nested_documents`.
+- [x] **SH-103.** Execute `$(...)` in the specified subshell environment and parse nested syntax. Evidence: `command_substitution_removes_only_trailing_newlines_and_keeps_data_literal`, `nested_substitution_reads_its_own_here_documents`, `shell_pid_is_stable_in_subshells_substitutions_and_pipeline_stages`. **Verified (A).**
+- [x] **SH-104.** Execute legacy backquoted substitution with its distinct escape and nesting rules. Evidence: `backquoted_substitution_preserves_status_quoting_and_nested_documents`. **Verified (A).**
 - [ ] **SH-105.** Remove trailing newlines without deleting embedded newlines. Evidence: `command_substitution_removes_only_trailing_newlines_and_keeps_data_literal`.
 - [ ] **SH-106.** Keep substitution output out of a second round of shell parsing; split or glob only as permitted. Evidence: `command_substitution_removes_only_trailing_newlines_and_keeps_data_literal`, `default_and_unset_ifs_split_only_unquoted_expansions`.
 - [ ] **SH-107.** Document behavior for NUL output and the `$((` arithmetic-versus-command ambiguity. Audit: Pass (documentation): see shell-bytes.md for NUL rejection and the arithmetic-first interpretation of adjacent opening parentheses.
@@ -137,7 +141,7 @@ An unchecked row can have historical evidence but still need a release dispositi
 - [ ] **SH-114.** Use the default delimiter characters when `IFS` is unset. Evidence: `default_and_unset_ifs_split_only_unquoted_expansions`.
 - [ ] **SH-115.** Do not split if `IFS` is set empty. Evidence: `null_ifs_still_drops_implicit_empty_fields_but_not_quoted_ones`.
 - [ ] **SH-116.** Distinguish IFS whitespace from other IFS delimiters. Evidence: `custom_ifs_distinguishes_whitespace_and_non_whitespace_terminators`.
-- [ ] **SH-117.** Decode complete locale characters in `IFS` as delimiter byte sequences. Evidence: `field_splitting_uses_native_latin1_ifs`, `field_splitting_matches_utf8_ifs_only_within_each_expansion`.
+- [x] **SH-117.** Decode complete locale characters in `IFS` as delimiter byte sequences. Evidence: `field_splitting_uses_native_latin1_ifs`, `field_splitting_matches_utf8_ifs_only_within_each_expansion`. **Verified (A).**
 - [ ] **SH-118.** Process arbitrary input bytes without lossy decoding. Evidence: `field_splitting_preserves_non_delimiter_bytes`.
 - [ ] **SH-119.** Match delimiters at the specified expansion boundaries. Evidence: `field_splitting_matches_utf8_ifs_only_within_each_expansion`.
 - [ ] **SH-120.** Discard leading/trailing IFS whitespace and group adjacent delimiter whitespace. Evidence: `default_and_unset_ifs_split_only_unquoted_expansions`, `custom_ifs_distinguishes_whitespace_and_non_whitespace_terminators`.
@@ -149,27 +153,27 @@ An unchecked row can have historical evidence but still need a release dispositi
 
 ## [§2.7 — Redirection](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_07)
 
-- [ ] **SH-126.** Parse descriptor prefixes only when adjacent and unquoted. Evidence: `quoted_and_spaced_numbers_are_arguments_not_redirect_prefixes`, `continued_assignment_and_io_number_keep_their_token_classes`.
+- [x] **SH-126.** Parse descriptor prefixes only when adjacent and unquoted. Evidence: `quoted_and_spaced_numbers_are_arguments_not_redirect_prefixes`, `continued_assignment_and_io_number_keep_their_token_classes`. **Verified (A).**
 - [ ] **SH-127.** Audit the required descriptor range and implementation-defined extensions. Evidence: `input_accepts_long_lines_but_reports_descriptor_and_nesting_limits`, `foreground_child_inherits_descriptor_nine`.
 - [ ] **SH-128.** Expand operands by redirection type and distinguish interactive pathname expansion from noninteractive behavior. Audit: Pass (policy): expand_bytes supplies ordinary redirect operands without splitting or globbing; here-input has its own path. README documents opting out of permitted interactive globbing; assignments_redirection_operands_and_here_documents_do_not_split and redirects_use_native_path_bytes cover the noninteractive behavior.
-- [ ] **SH-129.** Apply redirects left to right and preserve side effects of earlier successful redirects. Evidence: `redirections_are_resolved_left_to_right_and_do_not_leak`, `command_exec_keeps_only_successful_redirections_on_failure`.
-- [ ] **SH-130.** Set default descriptors separately for input and output operators. Evidence: `default_redirects_create_truncate_and_close_the_expected_descriptors`.
-- [ ] **SH-131.** Open `<` for input and report open failures. Evidence: `input_redirect_is_local_to_the_command_and_works_for_builtins_and_children`, `failed_input_redirect_skips_the_command_and_leaves_input_intact`.
-- [ ] **SH-132.** Create or truncate with `>` as appropriate. Evidence: `default_redirects_create_truncate_and_close_the_expected_descriptors`.
-- [ ] **SH-133.** Make `>|` override `noclobber`. Evidence: `noclobber_rejects_existing_regular_files_but_allows_force_append_and_devices`.
-- [ ] **SH-134.** Use append semantics for `>>`, including creation of absent files. Evidence: `append_preserves_existing_output_and_force_write_replaces_it`.
-- [ ] **SH-135.** Open `<>` for both reading and writing, creating an absent file where required. Evidence: `read_write_redirection_creates_files_without_truncating_existing_files`.
-- [ ] **SH-136.** Use quote removal to determine the here-document delimiter. Evidence: `here_document_quotes_and_tab_stripping_control_expansion`, `continued_here_delimiters_keep_their_quoting_mode`.
-- [ ] **SH-137.** Disable body expansion if any delimiter character was quoted. Evidence: `here_document_quotes_and_tab_stripping_control_expansion`, `continued_here_delimiters_keep_their_quoting_mode`.
+- [x] **SH-129.** Apply redirects left to right and preserve side effects of earlier successful redirects. Evidence: `redirections_are_resolved_left_to_right_and_do_not_leak`, `command_exec_keeps_only_successful_redirections_on_failure`. **Verified (A).**
+- [x] **SH-130.** Set default descriptors separately for input and output operators. Evidence: `default_redirects_create_truncate_and_close_the_expected_descriptors`. **Verified (A).**
+- [x] **SH-131.** Open `<` for input and report open failures. Evidence: `input_redirect_is_local_to_the_command_and_works_for_builtins_and_children`, `failed_input_redirect_skips_the_command_and_leaves_input_intact`. **Verified (A).**
+- [x] **SH-132.** Create or truncate with `>` as appropriate. Evidence: `default_redirects_create_truncate_and_close_the_expected_descriptors`. **Verified (A).**
+- [x] **SH-133.** Make `>|` override `noclobber`. Evidence: `noclobber_rejects_existing_regular_files_but_allows_force_append_and_devices`. **Verified (A).**
+- [x] **SH-134.** Use append semantics for `>>`, including creation of absent files. Evidence: `append_preserves_existing_output_and_force_write_replaces_it`. **Verified (A).**
+- [x] **SH-135.** Open `<>` for both reading and writing, creating an absent file where required. Evidence: `read_write_redirection_creates_files_without_truncating_existing_files`. **Verified (A).**
+- [x] **SH-136.** Use quote removal to determine the here-document delimiter. Evidence: `here_document_quotes_and_tab_stripping_control_expansion`, `continued_here_delimiters_keep_their_quoting_mode`. **Verified (A).**
+- [x] **SH-137.** Disable body expansion if any delimiter character was quoted. Evidence: `here_document_quotes_and_tab_stripping_control_expansion`, `continued_here_delimiters_keep_their_quoting_mode`. **Verified (A).**
 - [ ] **SH-138.** Expand unquoted bodies with the prescribed backslash, parameter, arithmetic, and substitution rules. Evidence: `here_document_joins_lines_before_testing_the_delimiter`, `nested_substitution_reads_its_own_here_documents`.
-- [ ] **SH-139.** Implement `<<-` tab stripping for body and delimiter without stripping spaces. Evidence: `here_document_quotes_and_tab_stripping_control_expansion`.
-- [ ] **SH-140.** Require the correct standalone ending delimiter and collect successive bodies in order. Evidence: `here_document_joins_lines_before_testing_the_delimiter`, `here_document_bodies_are_read_in_order_but_only_expanded_if_executed`.
-- [ ] **SH-141.** Test large here-documents without relying on seekable input. Evidence: `here_document_larger_than_a_pipe_buffer_is_delivered_in_full`.
-- [ ] **SH-142.** Test joining and delimiter detection at escaped newlines. Evidence: `here_document_joins_lines_before_testing_the_delimiter`.
-- [ ] **SH-143.** Duplicate input with `<&` only from an appropriate open descriptor. Evidence: `closed_duplication_sources_fail_without_running_the_utility`, `simple_words_and_redirect_productions`.
-- [ ] **SH-144.** Duplicate output with `>&` only from an appropriate open descriptor. Evidence: `closed_duplication_sources_fail_without_running_the_utility`, `descriptor_duplication_obeys_redirection_order_and_uses_the_pipeline`.
-- [ ] **SH-145.** Close the specified descriptor with `<&-` or `>&-`, including an already-closed descriptor. Evidence: `default_redirects_create_truncate_and_close_the_expected_descriptors`, `closing_an_inherited_descriptor_is_local_to_one_command`.
-- [ ] **SH-146.** Distinguish redirection errors from command failures. Evidence: `closed_duplication_sources_fail_without_running_the_utility`, `failed_input_redirect_skips_the_command_and_leaves_input_intact`.
+- [x] **SH-139.** Implement `<<-` tab stripping for body and delimiter without stripping spaces. Evidence: `here_document_quotes_and_tab_stripping_control_expansion`. **Verified (A).**
+- [x] **SH-140.** Require the correct standalone ending delimiter and collect successive bodies in order. Evidence: `here_document_joins_lines_before_testing_the_delimiter`, `here_document_bodies_are_read_in_order_but_only_expanded_if_executed`. **Verified (A).**
+- [x] **SH-141.** Test large here-documents without relying on seekable input. Evidence: `here_document_larger_than_a_pipe_buffer_is_delivered_in_full`. **Verified (A).**
+- [x] **SH-142.** Test joining and delimiter detection at escaped newlines. Evidence: `here_document_joins_lines_before_testing_the_delimiter`. **Verified (A).**
+- [x] **SH-143.** Duplicate input with `<&` only from an appropriate open descriptor. Evidence: `closed_duplication_sources_fail_without_running_the_utility`, `simple_words_and_redirect_productions`. **Verified (A).**
+- [x] **SH-144.** Duplicate output with `>&` only from an appropriate open descriptor. Evidence: `closed_duplication_sources_fail_without_running_the_utility`, `descriptor_duplication_obeys_redirection_order_and_uses_the_pipeline`. **Verified (A).**
+- [x] **SH-145.** Close the specified descriptor with `<&-` or `>&-`, including an already-closed descriptor. Evidence: `default_redirects_create_truncate_and_close_the_expected_descriptors`, `closing_an_inherited_descriptor_is_local_to_one_command`. **Verified (A).**
+- [x] **SH-146.** Distinguish redirection errors from command failures. Evidence: `closed_duplication_sources_fail_without_running_the_utility`, `failed_input_redirect_skips_the_command_and_leaves_input_intact`. **Verified (A).**
 - [ ] **SH-147.** Enforce `noclobber` for each relevant file type and audit the required atomicity. `create_new` atomically checks and creates a missing path; the fallback never truncates and checks the file type again on the opened descriptor. §2.7.2 permits the file type check to be non-atomic. Verified on macOS arm64: existing regular files and symlinks, dangling links (permitted rejection), devices (`/dev/null`), FIFOs with and without links, `>|`/`>>`, exclusive two-writer creation, and preservation of regular-file bytes while a link is repeatedly switched between file and device (`dbbf47c`). No privileged block-device fixture run; the swap test stresses the race without assuming a particular schedule.
 
 ## [§2.8 — Errors and status](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_08)
@@ -201,7 +205,7 @@ An unchecked row can have historical evidence but still need a release dispositi
 - [ ] **SH-169.** Bypass PATH for a command containing `/`. Evidence: `path_entries_use_current_relative_and_default_lookup`, `exec_replaces_name_argument_vector_and_wait_status`.
 - [ ] **SH-170.** Preserve the required argument zero and complete argument vector for external execution. Evidence: `exec_replaces_name_argument_vector_and_wait_status`.
 - [ ] **SH-171.** Differentiate ENOENT, search failure, non-executable targets, and ENOEXEC. Evidence: `distinguishes_missing_and_unexecutable_commands`, `executable_data_and_missing_interpreters_do_not_fall_back_to_scripts`.
-- [ ] **SH-172.** Interpret executable text natively after ENOEXEC for both searched commands and explicit paths; reject probable binary files without a host-shell fallback. Evidence: `enoexec_interprets_text_in_zledsh_for_paths_and_path_searches`, `executable_data_and_missing_interpreters_do_not_fall_back_to_scripts` (`39e9530`).
+- [x] **SH-172.** Interpret executable text natively after ENOEXEC for both searched commands and explicit paths; reject probable binary files without a host-shell fallback. Evidence: `enoexec_interprets_text_in_zledsh_for_paths_and_path_searches`, `executable_data_and_missing_interpreters_do_not_fall_back_to_scripts` (`39e9530`). **Verified (A).**
 - [ ] **SH-173.** Replace the current execution environment for `exec`; isolate ordinary external utility execution. Evidence: `exec_replaces_the_same_process_with_redirected_descriptors`, `exec_failure_terminates_only_its_noninteractive_environment`.
 - [ ] **SH-174.** Connect pipeline descriptors before per-command redirects. Evidence: `pipeline_input_can_be_overridden_by_an_explicit_redirect`.
 - [ ] **SH-175.** Audit which pipeline processes must be waited for. Evidence: `passes_more_than_a_pipe_buffer_and_closes_unused_ends`, `pipeline_waits_for_an_earlier_stage_before_reporting_completion`.
@@ -236,13 +240,13 @@ An unchecked row can have historical evidence but still need a release dispositi
 
 - [ ] **SH-202.** Audit lexical classification of newline, operators, standalone IO numbers, and ordinary tokens. Evidence: `quoted_and_spaced_numbers_are_arguments_not_redirect_prefixes`, `programs_lists_and_pipelines`, `token_boundaries_distinguish_comments_blanks_operators_and_eof`.
 - [ ] **SH-203.** Audit rule 2: filename redirect operands. Evidence: `simple_words_and_redirect_productions`, `assignments_redirection_operands_and_here_documents_do_not_split`.
-- [ ] **SH-204.** Audit rule 3: quote removal for here-document delimiters. Evidence: `continued_here_delimiters_keep_their_quoting_mode`, `here_document_quotes_and_tab_stripping_control_expansion`.
+- [x] **SH-204.** Audit rule 3: quote removal for here-document delimiters. Evidence: `continued_here_delimiters_keep_their_quoting_mode`, `here_document_quotes_and_tab_stripping_control_expansion`. **Verified (A).**
 - [ ] **SH-205.** Audit rule 4: `esac` and case item termination. Evidence: `compounds_and_case_alternatives`.
 - [ ] **SH-206.** Audit rule 5: name recognition after `for`. Evidence: `continued_function_and_for_names_are_recognized`.
 - [ ] **SH-207.** Audit rule 6a: `in` after the case subject. Evidence: `compounds_and_case_alternatives`.
 - [ ] **SH-208.** Audit rule 6b: `in` and `do` in `for` syntax. Evidence: `for_headers_accept_inline_do_and_linebreak_before_in`.
 - [ ] **SH-209.** Audit rules 7a and 7b: first-word and later assignment-word classification. Evidence: `continued_assignment_and_io_number_keep_their_token_classes`, `simple_words_and_redirect_productions`, `declaration_context_preserves_assignment_values_but_not_regular_operands`.
-- [ ] **SH-210.** Audit rule 9: no expansion while collecting the function body. Evidence: `functions_accept_compound_bodies_and_defer_their_redirections`.
+- [x] **SH-210.** Audit rule 9: no expansion while collecting the function body. Evidence: `functions_accept_compound_bodies_and_defer_their_redirections`. **Verified (A).**
 - [ ] **SH-211.** Audit grammar production `program`, alternative 1 of 2. Acceptance evidence: `programs_lists_and_pipelines`.
 - [ ] **SH-212.** Audit grammar production `program`, alternative 2 of 2. Acceptance evidence: `programs_lists_and_pipelines`.
 - [ ] **SH-213.** Audit grammar production `complete_commands`, alternative 1 of 2. Acceptance evidence: `programs_lists_and_pipelines`.
@@ -330,10 +334,10 @@ An unchecked row can have historical evidence but still need a release dispositi
 - [ ] **SH-295.** Audit grammar production `redirect_list`, alternative 2 of 2. Acceptance evidence: `simple_words_and_redirect_productions`.
 - [ ] **SH-296.** Audit grammar production `io_redirect`, alternative 1 of 6. Acceptance evidence: `simple_words_and_redirect_productions`.
 - [ ] **SH-297.** Audit grammar production `io_redirect`, alternative 2 of 6. Acceptance evidence: `simple_words_and_redirect_productions`.
-- [ ] **SH-298.** Audit grammar production `io_redirect`, alternative 3 of 6. Audit: Pass (optional unsupported): syntax::redirect recognizes numeric descriptors, not IO_LOCATION file operands. This production is optional under §2.10.2, not a missing required form.
+- [x] **SH-298.** Audit grammar production `io_redirect`, alternative 3 of 6. Audit: Pass (optional unsupported): syntax::redirect recognizes numeric descriptors, not IO_LOCATION file operands. This production is optional under §2.10.2, not a missing required form. **Optional (Issue 8).**
 - [ ] **SH-299.** Audit grammar production `io_redirect`, alternative 4 of 6. Acceptance evidence: `simple_words_and_redirect_productions`.
 - [ ] **SH-300.** Audit grammar production `io_redirect`, alternative 5 of 6. Acceptance evidence: `simple_words_and_redirect_productions`.
-- [ ] **SH-301.** Audit grammar production `io_redirect`, alternative 6 of 6. Audit: Pass (optional unsupported): syntax::redirect also does not implement IO_LOCATION here-input; numeric here-input has acceptance coverage.
+- [x] **SH-301.** Audit grammar production `io_redirect`, alternative 6 of 6. Audit: Pass (optional unsupported): syntax::redirect also does not implement IO_LOCATION here-input; numeric here-input has acceptance coverage. **Optional (Issue 8).**
 - [ ] **SH-302.** Audit grammar production `io_file`, alternative 1 of 7. Acceptance evidence: `simple_words_and_redirect_productions`.
 - [ ] **SH-303.** Audit grammar production `io_file`, alternative 2 of 7. Acceptance evidence: `simple_words_and_redirect_productions`.
 - [ ] **SH-304.** Audit grammar production `io_file`, alternative 3 of 7. Acceptance evidence: `simple_words_and_redirect_productions`.
@@ -545,42 +549,42 @@ An unchecked row can have historical evidence but still need a release dispositi
 
 ## [`sh` — Invocation and input](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html#tag_20_110_03)
 
-- [ ] **SH-450.** Execute file, command-string, and stdin input in their declared modes. Evidence: `continued_and_or_operators_work_in_each_input_mode`.
-- [ ] **SH-451.** Implement `-c` operand mapping, including absence of command name and arguments. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`.
-- [ ] **SH-452.** Do not read shell commands from stdin in `-c` mode. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`.
-- [ ] **SH-453.** Read commands from stdin with `-s` and map remaining operands correctly. Evidence: `s_flag_reads_commands_from_stdin_and_treats_operands_as_arguments`.
-- [ ] **SH-454.** Assume `-s` when the command has no `-c` or operands. Evidence: `parser_and_read_take_turns_consuming_the_same_pipe`.
+- [x] **SH-450.** Execute file, command-string, and stdin input in their declared modes. Evidence: `continued_and_or_operators_work_in_each_input_mode`. **Verified (A).**
+- [x] **SH-451.** Implement `-c` operand mapping, including absence of command name and arguments. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`. **Verified (A).**
+- [x] **SH-452.** Do not read shell commands from stdin in `-c` mode. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`. **Verified (A).**
+- [x] **SH-453.** Read commands from stdin with `-s` and map remaining operands correctly. Evidence: `s_flag_reads_commands_from_stdin_and_treats_operands_as_arguments`. **Verified (A).**
+- [x] **SH-454.** Assume `-s` when the command has no `-c` or operands. Evidence: `parser_and_read_take_turns_consuming_the_same_pipe`. **Verified (A).**
 - [ ] **SH-455.** Accept applicable `set` options with `-` and `+` at invocation. Evidence: `invocation_plus_and_minus_options_update_flags_and_pipeline_status`, `noglob_can_be_enabled_at_invocation`.
 - [ ] **SH-456.** Check `-o` and `+o` with option operands; do not require unspecified operand-less invocation behavior. Evidence: `invocation_plus_and_minus_options_update_flags_and_pipeline_status`.
-- [ ] **SH-457.** Ensure scripts and utilities reading shared stdin see the correct remaining bytes. Evidence: `external_program_can_read_the_next_line_of_a_pipe`, `parser_and_read_take_turns_consuming_the_same_pipe`.
-- [ ] **SH-458.** Check stdin end-of-input and continuation of incomplete input. Evidence: `stdin_flushes_a_final_token_but_rejects_unfinished_constructs`.
+- [x] **SH-457.** Ensure scripts and utilities reading shared stdin see the correct remaining bytes. Evidence: `external_program_can_read_the_next_line_of_a_pipe`, `parser_and_read_take_turns_consuming_the_same_pipe`. **Verified (A).**
+- [x] **SH-458.** Check stdin end-of-input and continuation of incomplete input. Evidence: `stdin_flushes_a_final_token_but_rejects_unfinished_constructs`. **Verified (A).**
 - [ ] **SH-459.** Check input-file NUL and encoding constraints separately from scalar byte values. Audit: Pass: script_source_rejects_nul_and_invalid_utf8_before_execution distinguishes source from native scalar values; scalar_assignments_and_exports_preserve_native_values tests the latter.
-- [ ] **SH-460.** Check `-i` and automatic interactive classification using stdin and stderr independently. Verified neither, each alone, and both on real PTYs, forced mode and named/`-c` invocation (`229d64b`).
+- [x] **SH-460.** Check `-i` and automatic interactive classification using stdin and stderr independently. Verified neither, each alone, and both on real PTYs, forced mode and named/`-c` invocation (`229d64b`). **Verified (A).** Recheck: `interactivity_depends_on_input_source_and_both_terminal_descriptors_unless_forced`.
 - [ ] **SH-461.** Audit real/effective identity mismatch for interactive invocation and startup input. Linux child fixtures verified independent UID and GID mismatches with an unprivileged effective identity; `-i` still runs but skips both rc files and `ENV`. Matching IDs load all three (`229d64b`).
-- [ ] **SH-462.** Check command-file search, unreadable files, and no-execute-bit cases against OPERANDS. Verified cwd and slash forms, mode 0600, real EACCES, and the permitted choice not to search PATH (`229d64b`).
-- [ ] **SH-463.** Accept shell input with unlimited line lengths and permitted input file types. Verified a 256 KiB physical line via regular file, symlink, named FIFO and stream socket; also terminal, pipe, `/dev/null` and directory read failure across the input suites. Tested representative OS-supported streams, not every device (`229d64b`).
-- [ ] **SH-464.** Check pathname expansion for large files and document the permitted redirection offset limit. Sparse-file glob and append succeeded past 4 GiB; README documents host `off_t`, filesystem and resource limits (`229d64b`).
+- [x] **SH-462.** Check command-file search, unreadable files, and no-execute-bit cases against OPERANDS. Verified cwd and slash forms, mode 0600, real EACCES, and the permitted choice not to search PATH (`229d64b`). **Verified (A).** Recheck: `command_file_lookup_prefers_cwd_and_requires_read_not_execute_permission`.
+- [x] **SH-463.** Accept shell input with unlimited line lengths and permitted input file types. Verified a 256 KiB physical line via regular file, symlink, named FIFO and stream socket; also terminal, pipe, `/dev/null` and directory read failure across the input suites. Tested representative OS-supported streams, not every device (`229d64b`). **Verified (A).** Recheck: `reads_long_lines_from_regular_files_fifos_and_stream_sockets`.
+- [x] **SH-464.** Check pathname expansion for large files and document the permitted redirection offset limit. Sparse-file glob and append succeeded past 4 GiB; README documents host `off_t`, filesystem and resource limits (`229d64b`). **Verified (A).** Recheck: `pathname_expansion_and_append_work_past_the_32_bit_offset_boundary`.
 - [ ] **SH-465.** Check environment variable defaults and startup restrictions. Verified clean PWD, default PATH and prompt/trace prefixes, expanded `ENV`, noninteractive exclusion, unreadable and malformed startup files, and identity restrictions. Existing locale/IFS cases cover their defaults; optional history, mail, FCEDIT and XSI catalogs remain tracked separately (`229d64b`).
-- [ ] **SH-466.** Check prompt and diagnostic placement on stderr and stdout only when required. Separate streams verify parameter-expanded PS1/PS2/PS4 and diagnostics, with only command output on stdout (`229d64b`).
+- [x] **SH-466.** Check prompt and diagnostic placement on stderr and stdout only when required. Separate streams verify parameter-expanded PS1/PS2/PS4 and diagnostics, with only command output on stdout (`229d64b`). **Verified (A).** Recheck: `prompts_trace_and_diagnostics_are_separate_from_command_output`.
 - [ ] **SH-467.** Check command-file-not-found status 127 and remaining `sh` exit statuses. Verified open-denied in 1–125, fatal read 128, normal last status, and fixed empty `-ic` status; existing ENOEXEC regressions cover 126 for rejected executable data and native shell re-invocation for text (`39e9530`, `b7a8af4`, `229d64b`).
 - [ ] **SH-468.** Check `sh` consequences of errors against §2.8.1: the matrix pairs utility/error category with interactive and batch modes for `-c`, stdin, and named scripts. Existing fatal command-read test checks both modes and the EXIT trap (`229d64b`).
 
 ## [`sh` — Operand edge cases](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html#tag_20_110_05)
 
-- [ ] **SH-469.** Accept and ignore a lone `-` as the first operand, subject to the specification's exclusions. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`.
-- [ ] **SH-470.** Use the literal slash-containing command-file operand without PATH search. Evidence: `named_script_with_slash_preserves_operand_spelling`.
-- [ ] **SH-471.** Read a slashless command file from the working directory before any optional executable PATH search. Evidence: `named_script_preserves_arguments_and_separates_commands_from_stdin`.
-- [ ] **SH-472.** Do not require execute permission for the directly read command file. Evidence: `named_script_preserves_arguments_and_separates_commands_from_stdin`.
-- [ ] **SH-473.** Set `$0` to the command-file operand in file mode. Evidence: `named_script_preserves_arguments_and_separates_commands_from_stdin`, `named_script_with_slash_preserves_operand_spelling`.
-- [ ] **SH-474.** Use invocation argument zero when neither command filename nor command name supplies it. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`.
-- [ ] **SH-475.** Exit with zero for an empty `-c` command string. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`.
+- [x] **SH-469.** Accept and ignore a lone `-` as the first operand, subject to the specification's exclusions. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`. **Verified (A).**
+- [x] **SH-470.** Use the literal slash-containing command-file operand without PATH search. Evidence: `named_script_with_slash_preserves_operand_spelling`. **Verified (A).**
+- [x] **SH-471.** Read a slashless command file from the working directory before any optional executable PATH search. Evidence: `named_script_preserves_arguments_and_separates_commands_from_stdin`. **Verified (A).**
+- [x] **SH-472.** Do not require execute permission for the directly read command file. Evidence: `named_script_preserves_arguments_and_separates_commands_from_stdin`. **Verified (A).**
+- [x] **SH-473.** Set `$0` to the command-file operand in file mode. Evidence: `named_script_preserves_arguments_and_separates_commands_from_stdin`, `named_script_with_slash_preserves_operand_spelling`. **Verified (A).**
+- [x] **SH-474.** Use invocation argument zero when neither command filename nor command name supplies it. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`. **Verified (A).**
+- [x] **SH-475.** Exit with zero for an empty `-c` command string. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`. **Verified (A).**
 
 ## [`sh` — Shared stdin](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html#tag_20_110_06)
 
-- [ ] **SH-476.** Leave stdin positioned immediately after the command before invoking a utility that also reads from it. Evidence: `external_program_can_read_the_next_line_of_a_pipe`, `parser_and_read_take_turns_consuming_the_same_pipe`.
-- [ ] **SH-477.** Allow input not consumed by that utility to remain available for the shell. Evidence: `external_program_can_read_the_next_line_of_a_pipe`.
-- [ ] **SH-478.** Document the unspecified stdin consumer for an asynchronously started command in an interactive shell. Audit: Pass (documentation): shell-signals.md records the unspecified consumer convention and zledsh's background stdin policy.
-- [ ] **SH-479.** Enable blocking reads on a nonblocking FIFO or terminal stdin and leave that flag in effect. Evidence: `stdin_mode_clears_nonblocking_on_an_empty_fifo` and `terminal_stdin_stays_blocking_after_each_invocation_mode` verify blocking mode, including persistence on the shared terminal description after `-s`, `-c`, and named script execution. macOS arm64 (`785f403`).
+- [x] **SH-476.** Leave stdin positioned immediately after the command before invoking a utility that also reads from it. Evidence: `external_program_can_read_the_next_line_of_a_pipe`, `parser_and_read_take_turns_consuming_the_same_pipe`. **Verified (A).**
+- [x] **SH-477.** Allow input not consumed by that utility to remain available for the shell. Evidence: `external_program_can_read_the_next_line_of_a_pipe`. **Verified (A).**
+- [x] **SH-478.** Document the unspecified stdin consumer for an asynchronously started command in an interactive shell. Audit: Pass (documentation): shell-signals.md records the unspecified consumer convention and zledsh's background stdin policy. **Unspecified (Issue 8).**
+- [x] **SH-479.** Enable blocking reads on a nonblocking FIFO or terminal stdin and leave that flag in effect. Evidence: `stdin_mode_clears_nonblocking_on_an_empty_fifo` and `terminal_stdin_stays_blocking_after_each_invocation_mode` verify blocking mode, including persistence on the shared terminal description after `-s`, `-c`, and named script execution. macOS arm64 (`785f403`). **Verified (A).**
 
 ## [Intrinsic utilities and shell lookup](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap01.html#tag_18_07)
 
@@ -723,13 +727,13 @@ An unchecked row can have historical evidence but still need a release dispositi
 
 ## [`sh` — Exit-status rows](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html#tag_20_110_14)
 
-- [ ] **SH-571.** Check status zero for blank or comment-only scripts. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`.
+- [x] **SH-571.** Check status zero for blank or comment-only scripts. Evidence: `invocation_modes_respect_operand_and_stdin_boundaries`. **Verified (A).** Recheck: `blank_or_comment_only_scripts_do_not_inherit_startup_failure_status` covers named and `-c` scripts; this row does not assess interactive prompt sessions.
 - [ ] **SH-572.** Check the 1–125 range for applicable noninteractive shell errors. Evidence: `syntax_expansion_and_assignment_fail_at_their_distinct_boundaries`, `failed_input_redirect_skips_the_command_and_leaves_input_intact`.
 - [ ] **SH-573.** Check 126 for data rejected by the ENOEXEC script heuristic. Evidence: `executable_data_and_missing_interpreters_do_not_fall_back_to_scripts`. The fallback for scripts is tested separately.
-- [ ] **SH-574.** Check the 127 noninteractive missing-command-file row. Evidence: `missing_named_script_fails_without_reading_stdin_as_commands`.
-- [ ] **SH-575.** Check status 128 for unrecoverable reads of the shell command stream, excluding dot operands. Evidence: `unrecoverable_command_stream_read_error_returns_128`.
+- [x] **SH-574.** Check the 127 noninteractive missing-command-file row. Evidence: `missing_named_script_fails_without_reading_stdin_as_commands`. **Verified (A).**
+- [x] **SH-575.** Check status 128 for unrecoverable reads of the shell command stream, excluding dot operands. Evidence: `unrecoverable_command_stream_read_error_returns_128`. **Verified (A).**
 - [ ] **SH-576.** Check normal termination with the previous command's status. Evidence: `pipeline_status_is_the_last_stage_status`, `compound_commands_report_selected_body_status_or_zero`.
-- [ ] **SH-577.** Check the parent's wait status when the final command executes without a fork. Evidence: `exec_replaces_name_argument_vector_and_wait_status`.
+- [x] **SH-577.** Check the parent's wait status when the final command executes without a fork. Evidence: `exec_replaces_name_argument_vector_and_wait_status`. **Verified (A).**
 
 ## [`ulimit` — Resource and option matrix](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/ulimit.html)
 

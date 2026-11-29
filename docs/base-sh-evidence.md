@@ -88,3 +88,17 @@ The locked `redirections` target passed all 30 tests on both arm64 targets. The 
 - **Verified — §2.7.7 `<>`:** `read_write_redirection_creates_files_without_truncating_existing_files` exercises create and reopen without truncation.
 - **Verified — §2.9 descriptor context:** `commandless_redirects_create_output_without_changing_persistent_descriptors`, `compound_and_function_redirects_are_ordered_and_scoped`, `exec_redirections_persist_across_lists_and_nested_execution`, and the pipeline-order case above distinguish temporary versus persistent changes.
 - **Platform-limited — native pathname operands:** `redirects_use_native_path_bytes` passed on Debian in the preceding locale recheck but returned early with `EILSEQ` on the tested macOS filesystem. This is not a macOS verification of that row. `<<<` is an extension; its tests are not base evidence.
+
+### Native pathname dispositions
+
+The [XBD filename rules](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap04.html) distinguish portable filename spellings from host filesystem behavior. [XBD §2.1.1](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap02.html#tag_02_01_01) permits additional nonconforming filesystems, but that does not establish a compliant filesystem on the tested target. Keep shell behavior on supported native pathnames separate from a host's ability to create them.
+
+In recheck A (`f876778`), the following cases ran and passed on the Debian container filesystem; each returned early on the tested macOS filesystem because fixture creation returned `EILSEQ`:
+
+- §2.9.1.4, `command`, and `hash`: `command_and_hash_round_trip_native_executable_names_and_paths`.
+- `cd` and `pwd`: `directory_builtins_keep_native_path_bytes`.
+- Dot utility: `dot_opens_native_paths_explicitly_and_on_path`.
+- §§2.6.6 and 2.14.3 pathname expansion: `pathname_expansion_passes_exact_filename_bytes_in_each_execution_scope`.
+- §2.7 redirection: `redirects_use_native_path_bytes`.
+
+**Disposition:** Verified on Debian only; untested on macOS for those byte spellings, not a failing shell implementation and not a pass. An end-to-end macOS check still needs a filesystem that accepts the fixture names; otherwise any macOS claim must explicitly exclude that unassessed configuration and cannot imply filesystem or full POSIX conformance.
