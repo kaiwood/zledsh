@@ -1,0 +1,112 @@
+[|Bracket form of test accepts a true string comparison
+alias|Define and expand a named alias across complete commands
+ar|Create and list an archive member
+at|Submit, list, and remove an isolated scheduled job
+awk|Select and print a field from input
+basename|Remove directory and suffix
+batch|Queue a command for later execution
+bc|Scale-controlled decimal division
+cat|Concatenate files in operand order
+cd|Change to a directory in the current shell
+chgrp|Change the group of an owned file
+chmod|Set exact permission bits
+chown|Set the owner of an owned file
+cksum|Report POSIX CRC and byte count
+cmp|Diagnose differing files with nonzero status
+comm|Select lines common to sorted inputs
+command|Resolve and execute with a hostile caller PATH
+cp|Copy source bytes to a new path
+crontab|Install a schedule and observe its execution in isolation
+csplit|Split at a designated line
+cut|Select fields with a delimiter
+date|Format UTC date fields
+dd|Copy the selected blocks
+df|Report a filesystem in portable format
+diff|Report differences in unified format
+dirname|Remove final pathname component
+du|Summarize space usage in 1024-byte units
+echo|Write ordinary operands with a trailing newline
+ed|Edit a buffer and save it
+env|Execute with a clean, explicitly assigned environment
+expand|Convert tabs to spaces
+expr|Evaluate integer addition
+false|Return nonzero without output
+file|Identify a directory
+find|Select and print a named file
+fold|Wrap lines at the given width
+gencat|Compile a message catalog
+getconf|Query a positive PATH_MAX for a directory
+getopts|Parse a shell option and its argument
+gettext|Resolve an untranslated message identifier
+grep|Select a matching line
+hash|Remember and report a utility location
+head|Print the requested initial lines
+iconv|Convert UTF-8 to ISO-8859-1
+id|Report the process effective UID
+join|Join two files by their first fields
+kill|Send a signal to a child in an isolated process tree
+ln|Create a hard link
+locale|Report the active POSIX character encoding
+localedef|Compile and install a named locale
+logger|Submit a message to a local logging sink
+logname|Report the user associated with an actual login session
+lp|Submit a print job to an isolated print service
+ls|List directory entries in the POSIX locale
+m4|Expand a defined macro
+mailx|Deliver a message to an isolated local mailbox
+mesg|Read and change the permission to receive messages on a controlling terminal
+mkdir|Create a nested directory with -p
+mkfifo|Create a FIFO
+msgfmt|Compile a portable object catalog
+mv|Move bytes to a new pathname
+newgrp|Start a shell with a changed effective group
+ngettext|Select the plural fallback without a catalog
+nice|Invoke a utility at adjusted niceness
+nohup|Invoke a utility with SIGHUP ignored
+od|Render bytes in hexadecimal without addresses
+paste|Merge lines with tab delimiters
+patch|Apply a unified patch to a disposable file
+pathchk|Accept a portable pathname
+pax|Create and list a ustar archive
+pr|Format lines without headers
+printf|Reorder and reuse numbered operands and diagnose invalid numeric operands
+ps|Report a selected process with a requested format
+pwd|Report the physical working directory
+read|Read fields into shell variables
+readlink|Print a symbolic link target
+realpath|Resolve a symbolic link to its absolute pathname
+renice|Adjust the priority of an isolated process
+rm|Remove a named file
+rmdir|Remove an empty directory
+sed|Apply a substitution to input
+sh|Use the candidate as the standard entry and execute a command string
+sleep|Accept a zero-second interval
+sort|Sort input in the POSIX locale
+split|Split input by line count
+strings|Print a printable string embedded between nonprinting bytes
+stty|Report terminal settings on a PTY
+tabs|Set tab stops on a terminal that supports them
+tail|Print the requested final lines
+tee|Duplicate bytes to stdout and a file
+test|Set status from a string comparison
+time|Preserve the child status and report portable timing fields
+timeout|Terminate a child that exceeds a short interval
+touch|Create a file and set a specified timestamp
+tput|Query a terminal capability
+tr|Translate characters in stdin
+true|Succeed without output
+tsort|Emit a valid order for a chain
+tty|Report the terminal connected to stdin
+ulimit|Report the current process file-size limit
+umask|Read and set the current shell file creation mask
+unalias|Remove a named shell alias
+uname|Report the system name
+unexpand|Convert leading spaces into tabs
+uniq|Coalesce adjacent duplicate lines
+uudecode|Decode a Base64-encoded payload to an output file
+uuencode|Encode input as Base64 with a specified decode pathname
+wait|Return the exit status of the named child
+wc|Report the byte count beyond 4 GiB
+who|Report users from the login database
+write|Send a message to another logged-in terminal
+xargs|Build command operands from standard input
