@@ -894,3 +894,14 @@ a=0; b=0; show "$((a=b=7, a+=1, a+b))" "$a" "$b""#,
         "argc=4\n<2>\n<9>\n<24>\n<4>\nargc=6\n<0>\n<1>\n<6>\n<1>\n<0>\n<1>\nargc=2\n<2>\n<-4>\nargc=3\n<15>\n<8>\n<7>\n",
     );
 }
+
+#[test]
+fn arithmetic_probe_yields_to_shell_quotes_and_nested_substitution() {
+    assert_expansion(
+        r#"v=word
+show "$((printf '%s' "$v"))" "$((printf '%s' '((('))" "$((printf '%s' "$(printf nested)"))"
+show "$((1 + $(printf 2)))" "$((3 + ${missing:-4}))""#,
+        &[],
+        "argc=3\n<word>\n<(((>\n<nested>\nargc=2\n<3>\n<7>\n",
+    );
+}

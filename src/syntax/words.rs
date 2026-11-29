@@ -299,7 +299,7 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
             let mut arithmetic = input.clone();
             if logical_sequence(&mut arithmetic, "((")? {
                 if let Some((expression, had_quote_removal)) =
-                    arithmetic_expression(&mut arithmetic)?
+                    arithmetic_expression(&mut arithmetic, true)?
                 {
                     // Probe only expressions whose tokens are already known. In
                     // particular, do not reclassify a quoted substitution marker
@@ -531,17 +531,21 @@ fn visibly_command_shaped(text: &str) -> bool {
 }
 
 pub(super) fn arithmetic_word(input: &mut Source<'_>) -> ParseResult<Word> {
-    arithmetic_expression(input)?
+    arithmetic_expression(input, false)?
         .map(|(expression, _)| expression)
         .ok_or_else(|| "expected )) after arithmetic expression".into())
 }
 
-fn arithmetic_expression(input: &mut Source<'_>) -> ParseResult<Option<(Word, bool)>> {
+fn arithmetic_expression(input: &mut Source<'_>, probe: bool) -> ParseResult<Option<(Word, bool)>> {
     let mut expression = Word::default();
     let mut had_quote_removal = false;
     let mut parentheses = 0usize;
     while let Some(ch) = input.next() {
         match ch {
+            // Unescaped shell quotes are literal characters in arithmetic and
+            // cannot be integer-expression tokens. Switch grammars before
+            // counting parentheses inside shell quotes or reading expansions.
+            '\'' | '"' if probe && !had_quote_removal => return Ok(None),
             ')' if parentheses == 0 => {
                 skip_continuations(input)?;
                 return match input.peek() {
