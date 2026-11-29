@@ -970,3 +970,16 @@ v=2; show "$((1 + $v))" "$(( $v + -1 ))""#,
         "argc=6\n<ok:tail>\n<via tail>\n<tail:with>\n<tail:with>\n<tail:1tool>\n<tail:a>\nargc=1\n<tail:+>\nargc=2\n<3>\n<1>\n",
     );
 }
+
+#[test]
+fn arithmetic_probe_recognizes_shell_punctuation_adjacent_to_an_expansion() {
+    assert_expansion(
+        r#"set -f
+emit() { printf '%s' "$1"; }
+v=word
+show "$((emit $v[x]))" "$((emit $v{x}))" "$((emit $v@x))"
+v=2; show "$((1 + ${v}))""#,
+        &[],
+        "argc=3\n<word[x]>\n<word{x}>\n<word@x>\nargc=1\n<3>\n",
+    );
+}

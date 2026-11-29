@@ -554,7 +554,9 @@ fn arithmetic_expression(input: &mut Source<'_>, probe: bool) -> ParseResult<Opt
             // These literal characters cannot be integer-expression tokens.
             // Switch grammars before counting parentheses inside shell quotes,
             // comments, or any later here-document body.
-            '\'' | '"' | ';' | '#' if probe && !had_quote_removal => return Ok(None),
+            '\'' | '"' | ';' | '#' | '[' | ']' | '{' | '}' | '@' if probe && !had_quote_removal => {
+                return Ok(None);
+            }
             ')' if parentheses == 0 => {
                 skip_continuations(input)?;
                 return match input.peek() {
