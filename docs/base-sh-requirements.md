@@ -1,6 +1,6 @@
 # Issue 8 base shell requirement ledger
 
-These 594 rows carry forward the granular checks in the earlier shell audit, including its test names and historical findings. The clause link on each section identifies the source; cross-check the text and references against the current Issue 8 page before closing the row. Use the [target matrix and disposition rules](base-sh-evidence.md#release-matrix) for sign-off. This is a release checklist, not a claim that every relevant clause has already been independently accounted for.
+The first 594 rows carry forward the granular checks in the earlier shell audit, including its test names and historical findings. The clause link on each section identifies the source; cross-check the text and references against the current Issue 8 page before closing the row. Use the [target matrix and disposition rules](base-sh-evidence.md#release-matrix) for sign-off. This is a release checklist, not a claim that every relevant clause has already been independently accounted for.
 
 An unchecked row can have historical evidence but still need a release disposition. A historical “Pass” is not a current release pass. Close a row only when it has an explicit required/optional/unspecified determination and evidence on the targets where it applies. Keep any missing evidence, confirmed mismatch, or target skip explicit. Matrix additions and newer results are [recorded alongside the ledger](base-sh-evidence.md). Host utility and optional profile qualification are separate; references to those features here do not establish support.
 
@@ -767,3 +767,32 @@ Locked serial Cargo suites with `--nocapture`: macOS arm64 reported 564 passes a
 ## [XBD — Character set](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap06.html)
 
 - [ ] **SH-594.** Audit portable character set and encoding assumptions for lexical recognition, names, quoting, and IFS. Verified portable names, locale-derived lexical blanks, and native source/quoted bytes with existing UTF-8, Latin-1 and Shift-JIS fixtures. Fixed IFS and `read` treating a Shift-JIS trail byte as a standalone delimiter or backslash (`c024650`). Documented the deliberate C/POSIX UTF-8 source fallback (not the full 256-character POSIX source model); locking-shift encodings and non-ASCII hosts were not verified.
+
+## Supplemental requirements from the current Issue 8 text
+
+These rows supplement, rather than renumber, the historical 594 checks. A cross-reference is evaluated at the shell boundary; it does not qualify the host's entire implementation of the interface.
+
+### [XCU §§1.6–1.7](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap01.html#tag_18_06) and profile-gated utility pages
+
+- [ ] **SH-595.** Distinguish a regular builtin that participates in PATH lookup from an intrinsic utility and from a special builtin; check same-name functions, explicit pathnames and `command` (SH-196, SH-197, SH-481, SH-482).
+- [x] **SH-596.** [`bg`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/bg.html) utility page: **UP**. Do not exempt §2.11 terminal and job transitions or `$!` behavior when supported (SH-326–338, SH-078).
+- [x] **SH-597.** [`fg`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/fg.html) utility page: **UP**. Its use in a fixture does not establish UP; keep the base handoff/continuation rules in SH-327 and SH-334.
+- [x] **SH-598.** [`jobs`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/jobs.html) utility page: **UP**. Keep the base references to notification format and process-ID lifetime in SH-335, SH-336 and SH-557.
+- [x] **SH-599.** [`fc`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/fc.html) utility page: **UP**. History, editor input, selection, substitution and replay are tracked in the [profile inventory](posix-portability.md#user-portability), not signed off by dispatch.
+- [x] **SH-600.** [`type`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/type.html) utility page: **XSI**. `command -v`/`-V` remain separate base rows.
+- [ ] **SH-601.** [XCU §1.4](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap01.html#tag_18_04): apply each utility's default input, stream and error rules only in the absence of an explicit override (SH-365, SH-366, SH-590, SH-591).
+
+### [XCU §§2.5.3, 2.10.2 and `sh`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_05_03)
+
+- [ ] **SH-602.** Check initial `OPTIND` in a newly invoked shell, including an inherited non-default value; explicit reset and operand processing are covered separately by SH-509.
+- [ ] **SH-603.** For §2.10.2 rule 7b, distinguish a leading `=`, an unquoted `=` following a portable Name, and an `=` internal to a nested expansion; document the choice for an invalid name before `=`. SH-209 has historical classification evidence, not the complete distinction.
+- [ ] **SH-604.** Check `sh -c` operand handling against [`system()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/system.html) as referenced by OPERANDS; assess only interpretation of the string, not the caller's signal masks, process creation, or encoded wait status (SH-002, SH-451, SH-475).
+
+### XBD/host cross-references
+
+- [ ] **SH-605.** [XBD §4.7 and §4.16](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap04.html): exercise denied access and resolution of empty paths, intermediate symlinks, and trailing slashes where the relevant shell/utility clause refers to pathname resolution (SH-128, SH-361, SH-379, SH-490).
+- [ ] **SH-606.** [XBD §5](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap05.html): check required formatted output using literal bytes and fields from each native utility page, not an implementation's human-readable approximation (SH-366, SH-512, SH-519, SH-580).
+- [ ] **SH-607.** [XBD `<limits.h>`](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/limits.h.html) and [`sysconf()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sysconf.html): distinguish shell-mandated minima, `CHILD_MAX` status retention, host pathname limits and host `exec` argument limits (SH-127, SH-199, SH-490, SH-557, SH-563).
+- [ ] **SH-608.** [`open()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html), [`dup()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/dup.html), and [`fcntl()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fcntl.html): distinguish descriptor-local flags from shared open-file state; check access modes, create/truncate/append effects, descriptor lifetime and clearing stdin `O_NONBLOCK` (SH-127–147, SH-347, SH-479).
+- [ ] **SH-609.** [`sigaction()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigaction.html), [`wait()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/wait.html), [`setpgid()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/setpgid.html) and [`tcsetpgrp()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcsetpgrp.html): check disposition inheritance, signal/stop status and ownership transitions through shell-visible streams, status and PTYs (SH-326–342, SH-565–570).
+- [ ] **SH-610.** [`read()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/read.html), [`chdir()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/chdir.html), [`getcwd()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/getcwd.html), [`umask()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/umask.html) and [`getrlimit()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/getrlimit.html): check shell-facing EOF/error, cwd versus logical `PWD`, and limit/mask inheritance separately from host interface conformance (SH-347, SH-490, SH-529, SH-544–550, SH-578–588).
