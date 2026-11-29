@@ -172,7 +172,7 @@ fn run_command(
                 let (enabled, short, named) = options::split_group(flag);
                 for letter in short.chars() {
                     match (letter, enabled) {
-                        ('i', true) => options.interactive = true,
+                        ('i', _) => options.interactive = enabled,
                         ('s', true) => read_stdin = true,
                         ('c', true) => command_string = true,
                         _ => options.set_short(letter, enabled)?,

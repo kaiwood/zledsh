@@ -8,7 +8,6 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
-#[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -63,6 +62,10 @@ fn interactivity_depends_on_input_source_and_both_terminal_descriptors_unless_fo
         (&["-is"][..], false, true, true),
         (&["-c", source][..], true, true, false),
         (&["-ic", source][..], true, true, true),
+        (&["-i", "+i", "-c", source][..], true, true, false),
+        (&["+i", "-ic", source][..], true, true, true),
+        (&["-is", "+i"][..], true, true, true),
+        (&["-is", "+i"][..], false, false, false),
         (&["./script"][..], true, true, false),
         (&["-i", "./script"][..], true, true, true),
     ] {
@@ -79,6 +82,17 @@ fn interactivity_depends_on_input_source_and_both_terminal_descriptors_unless_fo
         } else {
             Stdio::piped()
         });
+        if tty_in && tty_err && !args.contains(&source) && !args.contains(&"./script") {
+            // SAFETY: give automatically interactive shells a real controlling PTY.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         let mut child = command.spawn().unwrap();
         drop(command);
         if tty_in && !args.contains(&source) && !args.contains(&"./script") {
