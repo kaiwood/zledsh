@@ -140,7 +140,13 @@ pub(crate) const SIGNALS: &[(&str, libc::c_int)] = &[
     ("WINCH", libc::SIGWINCH),
 ];
 
-pub(crate) fn condition(value: &str) -> Result<libc::c_int, String> {
+pub(crate) fn condition(bytes: &[u8]) -> Result<libc::c_int, String> {
+    let value = std::str::from_utf8(bytes).map_err(|_| {
+        format!(
+            "unknown or unsupported condition: {}",
+            String::from_utf8_lossy(bytes)
+        )
+    })?;
     let number = value.parse().ok();
     let name = value.strip_prefix("SIG").unwrap_or(value);
     SIGNALS
@@ -173,12 +179,12 @@ pub(crate) fn inherit_pipe_ignore(ignored: bool) {
 
 #[derive(Default)]
 pub(crate) struct Traps {
-    actions: BTreeMap<libc::c_int, String>,
+    actions: BTreeMap<libc::c_int, Vec<u8>>,
     original: BTreeMap<libc::c_int, libc::sigaction>,
     interactive_entry: BTreeMap<libc::c_int, libc::sigaction>,
     shell_only: u64,
     pub inherited_pipe_ignore: bool,
-    pub inherited: Option<BTreeMap<libc::c_int, String>>,
+    pub inherited: Option<BTreeMap<libc::c_int, Vec<u8>>>,
 }
 
 impl Traps {
@@ -213,20 +219,20 @@ impl Traps {
             .any(|(&signal, action)| signal != 0 && !action.is_empty())
     }
 
-    pub fn get(&self, signal: libc::c_int) -> Option<&str> {
+    pub fn get(&self, signal: libc::c_int) -> Option<&[u8]> {
         self.actions
             .get(&signal)
-            .map(String::as_str)
+            .map(Vec::as_slice)
             .filter(|value| !value.is_empty())
     }
 
-    pub fn take_exit(&mut self) -> Option<String> {
+    pub fn take_exit(&mut self) -> Option<Vec<u8>> {
         self.actions.remove(&0).filter(|value| !value.is_empty())
     }
 
-    pub fn set(&mut self, signal: libc::c_int, value: &str, interactive: bool) -> io::Result<()> {
+    pub fn set(&mut self, signal: libc::c_int, value: &[u8], interactive: bool) -> io::Result<()> {
         if matches!(signal, libc::SIGKILL | libc::SIGSTOP) {
-            return if value == "-" {
+            return if value == b"-" {
                 Ok(())
             } else {
                 let name = if signal == libc::SIGKILL {
@@ -254,7 +260,7 @@ impl Traps {
             let mut next = original;
             // Use the shell's original disposition on reset, including its
             // internal SIGPIPE handling; external programs get their own.
-            if value != "-" {
+            if value != b"-" {
                 next = unsafe { std::mem::zeroed() };
                 next.sa_flags = libc::SA_RESTART;
                 next.sa_sigaction = if value.is_empty() {
@@ -270,17 +276,19 @@ impl Traps {
             self.original.entry(signal).or_insert(original);
             let bit = 1 << signal;
             if self.shell_only & bit != 0 {
-                if value == "-" {
+                if value == b"-" {
                     SHELL_ONLY_IGNORES.fetch_or(bit, Ordering::Relaxed);
                 } else {
                     SHELL_ONLY_IGNORES.fetch_and(!bit, Ordering::Relaxed);
                 }
             }
             if signal == libc::SIGPIPE {
-                inherit_pipe_ignore(value.is_empty() || value == "-" && self.inherited_pipe_ignore);
+                inherit_pipe_ignore(
+                    value.is_empty() || value == b"-" && self.inherited_pipe_ignore,
+                );
             }
         }
-        if value == "-" {
+        if value == b"-" {
             self.actions.remove(&signal);
         } else {
             self.actions.insert(signal, value.into());
@@ -288,7 +296,7 @@ impl Traps {
         Ok(())
     }
 
-    pub fn snapshot(&self) -> BTreeMap<libc::c_int, String> {
+    pub fn snapshot(&self) -> BTreeMap<libc::c_int, Vec<u8>> {
         let mut result = self.actions.clone();
         for &(_, signal) in SIGNALS {
             if signal != 0 && child_ignores(signal) {
@@ -302,7 +310,7 @@ impl Traps {
         &self,
         defaults: bool,
         requested: &[libc::c_int],
-    ) -> Vec<(&'static str, String)> {
+    ) -> Vec<(&'static str, Vec<u8>)> {
         let snapshot = self.inherited.clone().unwrap_or_else(|| self.snapshot());
         SIGNALS
             .iter()
@@ -313,7 +321,7 @@ impl Traps {
                 snapshot
                     .get(&signal)
                     .cloned()
-                    .or_else(|| defaults.then(|| "-".into()))
+                    .or_else(|| defaults.then(|| b"-".to_vec()))
                     .map(|value| (name, value))
             })
             .collect()

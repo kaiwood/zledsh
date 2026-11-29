@@ -257,7 +257,17 @@ impl<'a> Invocation<'a> {
         }
         let text_args = if matches!(
             name,
-            "exec" | "export" | "cd" | "set" | "readonly" | "read" | "eval" | "." | "source" | ":"
+            "exec"
+                | "export"
+                | "cd"
+                | "set"
+                | "readonly"
+                | "read"
+                | "eval"
+                | "."
+                | "source"
+                | "trap"
+                | ":"
         ) {
             Vec::new()
         } else {
@@ -529,7 +539,7 @@ impl<'a> Invocation<'a> {
             }
             "kill" => self.kill(args, &descriptors),
             "trap" => {
-                self.status = match self.trap(args, &descriptors[1]) {
+                self.status = match self.trap(&argv[1..], &descriptors[1]) {
                     Ok(()) => 0,
                     Err(TrapError::InvalidCondition(warning)) => {
                         self.report(&descriptors[2], &format!("trap: {warning}"));

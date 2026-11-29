@@ -27,7 +27,7 @@ struct WorkerContext {
     getopts_offset: usize,
     lineno_disabled: bool,
     options: ShellOptions,
-    trap_snapshot: BTreeMap<libc::c_int, String>,
+    trap_snapshot: BTreeMap<libc::c_int, Vec<u8>>,
     directory_stack: Vec<String>,
     ignore_errexit: bool,
     variables: HashMap<String, Vec<u8>>,

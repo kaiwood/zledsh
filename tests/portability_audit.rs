@@ -984,3 +984,20 @@ printf '%s:<%s>:<%s>\n' "$#" "$1" "$2"
         b"2:<\x83\x5cX>:<Y>\nraw:<\x83\x5cX>:<Y>\ncooked:<\x83\x5c>\nlast:<last>\n"
     );
 }
+
+#[test]
+fn trap_native_action_runs_and_replays_from_worker_listing() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let source = b"trap 'printf \"<%s>\" \"caf\xe9\"' EXIT\nlisting=$(trap -p EXIT)\ntrap - EXIT\neval \"$listing\"\nexit 17\n";
+    let out = shell(home.path())
+        .env("LC_ALL", "C")
+        .arg("-c")
+        .arg(std::ffi::OsStr::from_bytes(source))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(17), "{out:?}");
+    assert_eq!(out.stdout, b"<caf\xe9>");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

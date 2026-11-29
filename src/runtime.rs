@@ -12,7 +12,7 @@ mod variables;
 mod worker;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -303,8 +303,8 @@ impl<'a> Invocation<'a> {
         self.traps.start_interactive()
     }
 
-    fn inherit_traps(&mut self, snapshot: BTreeMap<libc::c_int, String>) {
-        let pipe_ignored = snapshot.get(&libc::SIGPIPE).is_some_and(String::is_empty);
+    fn inherit_traps(&mut self, snapshot: BTreeMap<libc::c_int, Vec<u8>>) {
+        let pipe_ignored = snapshot.get(&libc::SIGPIPE).is_some_and(Vec::is_empty);
         crate::traps::inherit_pipe_ignore(pipe_ignored);
         self.traps.inherited_pipe_ignore = pipe_ignored;
         self.traps.inherited = Some(snapshot);
@@ -325,7 +325,7 @@ impl<'a> Invocation<'a> {
             return;
         }
         for signal in crate::traps::take_pending() {
-            if let Some(action) = self.traps.get(signal).map(str::to_owned) {
+            if let Some(action) = self.traps.get(signal).map(<[u8]>::to_vec) {
                 self.run_trap_action(&action, input, descriptors);
                 if self.exited || self.returned {
                     break;
@@ -336,7 +336,7 @@ impl<'a> Invocation<'a> {
 
     fn run_trap_action(
         &mut self,
-        action: &str,
+        action: &[u8],
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) {
@@ -346,13 +346,14 @@ impl<'a> Invocation<'a> {
             functions: self.locals.len(),
             sources: self.sourced_depth,
         });
-        let encoded = self
+        let result = self
             .source_encoding
-            .encode(action.as_bytes())
-            .expect("UTF-8 trap argument");
-        if let Err(error) =
-            self.run_source_with_descriptors(&encoded, input, descriptors, false, false)
-        {
+            .encode(action)
+            .map_err(|_| "source must be UTF-8".to_owned())
+            .and_then(|encoded| {
+                self.run_source_with_descriptors(&encoded, input, descriptors, false, false)
+            });
+        if let Err(error) = result {
             self.report(&descriptors[2], &format!("trap: {error}"));
         }
         self.trap_entry = None;
@@ -435,27 +436,30 @@ impl<'a> Invocation<'a> {
         target.parse().map_err(|_| "invalid process ID".into())
     }
 
-    fn trap(&mut self, args: &[String], output: &Descriptor) -> Result<(), TrapError> {
+    fn trap(&mut self, args: &[OsString], output: &Descriptor) -> Result<(), TrapError> {
         let (flags, args) = builtin_short_options(args, b"p").map_err(TrapError::Utility)?;
         let defaults = !flags.is_empty();
         if defaults || args.is_empty() {
             let conditions = args
                 .iter()
-                .map(|name| crate::traps::condition(name))
+                .map(|name| crate::traps::condition(name.as_bytes()))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(TrapError::InvalidCondition)?;
             for (name, action) in self.traps.listing(defaults, &conditions) {
                 output
-                    .write(&format!("trap -- {} {name}\n", quote_value(&action)))
+                    .write(&format!(
+                        "trap -- {} {name}\n",
+                        quote_native_source(&action)
+                    ))
                     .map_err(|error| TrapError::Utility(error.to_string()))?;
             }
             return Ok(());
         }
         let (action, names) =
-            if args[0].bytes().all(|byte| byte.is_ascii_digit()) && !args[0].is_empty() {
-                ("-", args)
+            if args[0].as_bytes().iter().all(u8::is_ascii_digit) && !args[0].is_empty() {
+                (b"-".as_slice(), args)
             } else {
-                (args[0].as_str(), &args[1..])
+                (args[0].as_bytes(), &args[1..])
             };
         if names.is_empty() {
             return Err(TrapError::Utility(
@@ -464,7 +468,7 @@ impl<'a> Invocation<'a> {
         }
         let conditions = names
             .iter()
-            .map(|name| crate::traps::condition(name))
+            .map(|name| crate::traps::condition(name.as_bytes()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(TrapError::InvalidCondition)?;
         self.traps.inherited = None;
@@ -874,6 +878,20 @@ fn quote_scalar(value: &[u8]) -> String {
         return format!("'{}'", text.replace('\'', "'\\''"));
     }
 
+    quote_octal(value)
+}
+
+// Replay source operands without requiring these bytes to be valid in the
+// startup encoding used to parse the listing itself.
+fn quote_native_source(value: &[u8]) -> String {
+    if value.is_ascii() {
+        quote_scalar(value)
+    } else {
+        quote_octal(value)
+    }
+}
+
+fn quote_octal(value: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut quoted = String::from("$'");
     // Fixed-width octal escapes cannot consume digits from the next byte.
