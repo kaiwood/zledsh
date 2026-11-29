@@ -849,3 +849,13 @@ show "${#?unreachable}" "${#:+zero-is-set}" "${#-$(printf 'should not run' >&2)}
         "argc=6\n<10>\n<2>\n<10>\n<10>\n<alternate>\n<alternate>\nargc=3\n<0>\n<zero-is-set>\n<0>\n",
     );
 }
+
+#[test]
+fn arithmetic_ambiguity_probes_literal_syntax_without_evaluating_it() {
+    assert_expansion(
+        r#"show "$((printf adjacent))" "$((printf '%s' 'two words'))"
+a=0; show "$((a+=2))" "$a" "$((1+2*3))""#,
+        &[],
+        "argc=2\n<adjacent>\n<two words>\nargc=3\n<2>\n<2>\n<7>\n",
+    );
+}

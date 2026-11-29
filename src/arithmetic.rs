@@ -88,6 +88,19 @@ pub(crate) fn evaluate(
     parser.resolve(value, true)
 }
 
+// Disambiguation is syntax-only: e.g. division by zero must still be
+// parsed as arithmetic, and probing an assignment must not mutate the shell.
+pub(crate) fn cannot_parse(source: &str) -> bool {
+    let mut parser = Parser {
+        rest: source,
+        variable: |_: &str, _: Option<i64>| Ok(None),
+    };
+    match parser.expression(0, false) {
+        Ok(_) => !matches!(parser.peek(), Ok(Token::End)),
+        Err(error) => error != crate::stack::EXHAUSTED,
+    }
+}
+
 struct Parser<'a, F> {
     rest: &'a str,
     variable: F,

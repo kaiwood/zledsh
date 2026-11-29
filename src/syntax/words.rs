@@ -298,7 +298,25 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
         Some('(') => {
             let mut arithmetic = input.clone();
             if logical_sequence(&mut arithmetic, "((")? {
-                if let Some(expression) = arithmetic_expression(&mut arithmetic)? {
+                if let Some((expression, had_quote_removal)) =
+                    arithmetic_expression(&mut arithmetic)?
+                {
+                    // Probe only expressions whose tokens are already known. In
+                    // particular, do not reclassify a quoted substitution marker
+                    // by parsing its post-quote-removal value as shell source.
+                    if !had_quote_removal
+                        && matches!(
+                            expression.parts.as_slice(),
+                            [WordPart { kind: Part::Literal(text), .. }]
+                                if crate::arithmetic::cannot_parse(text)
+                        )
+                    {
+                        let mut alternate = input.clone();
+                        if substitution(&mut alternate, word, quoted).is_ok() {
+                            *input = alternate;
+                            return Ok(());
+                        }
+                    }
                     *input = arithmetic;
                     word.push(Part::Arithmetic(expression), quoted);
                     return Ok(());
@@ -504,11 +522,14 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool) -> ParseResult<Word> {
 }
 
 pub(super) fn arithmetic_word(input: &mut Source<'_>) -> ParseResult<Word> {
-    arithmetic_expression(input)?.ok_or_else(|| "expected )) after arithmetic expression".into())
+    arithmetic_expression(input)?
+        .map(|(expression, _)| expression)
+        .ok_or_else(|| "expected )) after arithmetic expression".into())
 }
 
-fn arithmetic_expression(input: &mut Source<'_>) -> ParseResult<Option<Word>> {
+fn arithmetic_expression(input: &mut Source<'_>) -> ParseResult<Option<(Word, bool)>> {
     let mut expression = Word::default();
+    let mut had_quote_removal = false;
     let mut parentheses = 0usize;
     while let Some(ch) = input.next() {
         match ch {
@@ -517,7 +538,7 @@ fn arithmetic_expression(input: &mut Source<'_>) -> ParseResult<Option<Word>> {
                 return match input.peek() {
                     Some(')') => {
                         input.next();
-                        Ok(Some(expression))
+                        Ok(Some((expression, had_quote_removal)))
                     }
                     Some(_) => Ok(None),
                     None => Err(ParseError::Incomplete(
@@ -540,6 +561,7 @@ fn arithmetic_expression(input: &mut Source<'_>) -> ParseResult<Option<Word>> {
                     input.next();
                 }
                 Some('$' | '`' | '\\') => {
+                    had_quote_removal = true;
                     literal(&mut expression, input.next().unwrap(), true);
                 }
                 _ => literal(&mut expression, ch, true),
