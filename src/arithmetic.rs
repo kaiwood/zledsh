@@ -81,7 +81,7 @@ pub(crate) fn evaluate(
         rest: source,
         variable,
     };
-    let value = parser.expression(0, true, 0)?;
+    let value = parser.expression(0, true)?;
     if !matches!(parser.peek()?, Token::End) {
         return Err("unexpected arithmetic token");
     }
@@ -128,14 +128,9 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
         }
     }
 
-    fn expression(
-        &mut self,
-        minimum: u8,
-        active: bool,
-        depth: u8,
-    ) -> Result<Value<'a>, &'static str> {
-        if depth >= 64 {
-            return Err("arithmetic expression nested too deeply");
+    fn expression(&mut self, minimum: u8, active: bool) -> Result<Value<'a>, &'static str> {
+        if !crate::stack::available() {
+            return Err(crate::stack::EXHAUSTED);
         }
         let mut left = match self.next()? {
             Token::Number(number) => Value::number(number),
@@ -144,12 +139,12 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
                 name: Some(name),
             },
             Token::Op("(") => {
-                let value = self.expression(0, active, depth + 1)?;
+                let value = self.expression(0, active)?;
                 self.expect(")")?;
                 value
             }
             Token::Op(op @ ("+" | "-" | "!" | "~")) => {
-                let operand = self.expression(13, active, depth + 1)?;
+                let operand = self.expression(13, active)?;
                 let number = self.resolve(operand, active)?;
                 Value::number(match op {
                     "+" => number,
@@ -195,16 +190,16 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
                 self.resolve(left, active)?
             };
             if op == "?" {
-                let yes = self.expression(0, active && lhs != 0, depth + 1)?;
+                let yes = self.expression(0, active && lhs != 0)?;
                 let yes = self.resolve(yes, active && lhs != 0)?;
                 self.expect(":")?;
-                let no = self.expression(2, active && lhs == 0, depth + 1)?;
+                let no = self.expression(2, active && lhs == 0)?;
                 let no = self.resolve(no, active && lhs == 0)?;
                 left = Value::number(if lhs != 0 { yes } else { no });
                 continue;
             }
             let rhs_active = active && !(op == "&&" && lhs == 0 || op == "||" && lhs != 0);
-            let right = self.expression(power + u8::from(power != 1), rhs_active, depth + 1)?;
+            let right = self.expression(power + u8::from(power != 1), rhs_active)?;
             let rhs = self.resolve(right, rhs_active)?;
             let result = if !active {
                 0

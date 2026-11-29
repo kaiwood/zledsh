@@ -63,7 +63,7 @@ pub(crate) struct Invocation<'a> {
     shell_worker: bool,
     relay_job_stops: bool,
     script_depth: usize,
-    sourced_depth: u8,
+    sourced_depth: usize,
     loop_depth: usize,
     loop_control: Option<LoopControl>,
     locals: Vec<HashMap<String, SavedVariable>>,
@@ -88,7 +88,7 @@ enum TrapError {
 struct TrapEntry {
     status: u8,
     functions: usize,
-    sources: u8,
+    sources: usize,
 }
 
 #[derive(Clone, Copy)]

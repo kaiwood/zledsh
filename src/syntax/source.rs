@@ -170,9 +170,6 @@ impl<'a> Source<'a> {
             if self.replacements.iter().any(|frame| frame.name == name) {
                 return Ok(());
             }
-            if self.replacements.len() >= 64 {
-                return Err("alias substitution nested too deeply".into());
-            }
             *self = after;
             self.replacements.push(Replacement {
                 id: self.next_frame,

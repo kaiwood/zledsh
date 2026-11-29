@@ -600,3 +600,88 @@ printf '<%s>\n' "$@"
         "argc:1\nliteral\nargc:2\nbraced-pid\n<$a>\n<$b>\n",
     );
 }
+
+// Issue 8 §2.3.1: recursively consider eligible tokens, but do not
+// substitute a token produced by expanding the same alias earlier.
+#[test]
+fn acyclic_alias_expansion_crosses_the_old_limit() {
+    let home = tempfile::tempdir().unwrap();
+    for count in [63, 64, 65, 256] {
+        let mut source = (0..count - 1)
+            .map(|i| format!("alias chain{i}=chain{}\n", i + 1))
+            .collect::<String>();
+        source.push_str(&format!("alias chain{}='printf ok'\n", count - 1));
+        source.push_str("chain0\nprintf ':%s' \"$(chain0)\"\n");
+        check(home.path(), &source, "ok:ok");
+    }
+}
+
+// Issue 8 §2.6.4: grouping, assignment, and short-circuit evaluation apply
+// inside arithmetic expansion, not just the standalone arithmetic extension.
+#[test]
+fn arithmetic_grouping_crosses_the_old_limit() {
+    let home = tempfile::tempdir().unwrap();
+    for depth in [63, 64, 65, 512] {
+        let open = "(".repeat(depth);
+        let close = ")".repeat(depth);
+        let source = format!(
+            "x=0; printf '%s:%s:%s' \"$(( {open}x=7{close} ))\" \"$(( 0 && {open}(x=99)/0{close} ))\" \"$x\""
+        );
+        check(home.path(), &source, "7:0:7");
+        let invalid = format!("printf '%s' \"$(( {open}1+{close} ))\"");
+        let out = shell(home.path()).args(["-c", &invalid]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("expected arithmetic operand"),
+            "{out:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn arithmetic_and_alias_generated_syntax_report_stack_exhaustion() {
+    let home = tempfile::tempdir().unwrap();
+    let arithmetic = format!(
+        "printf '%s' \"$(( {}1{} ))\"",
+        "(".repeat(8192),
+        ")".repeat(8192)
+    );
+    let aliased = format!(
+        "alias deep='{}:{}'\ndeep",
+        "{ ".repeat(2048),
+        "; }".repeat(2048)
+    );
+    for (name, source) in [("arithmetic", arithmetic), ("alias", aliased)] {
+        let program = format!("ulimit -S -s 512 || exit 99\n{source}");
+        let out = shell(home.path()).args(["-c", &program]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{name}: {out:?}");
+        assert!(out.stdout.is_empty(), "{name}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("shell stack space exhausted"),
+            "{name}: {out:?}"
+        );
+    }
+}
+
+// Dot and return must still recognize the innermost source past 255 calls.
+#[test]
+fn deeply_sourced_return_crosses_the_old_counter_width() {
+    let home = tempfile::tempdir().unwrap();
+    for i in 0..256 {
+        fs::write(
+            home.path().join(format!("source{i}")),
+            format!(". ./source{}\n", i + 1),
+        )
+        .unwrap();
+    }
+    fs::write(home.path().join("source256"), "return 17\nprintf wrong\n").unwrap();
+    for first in [2, 1, 0] {
+        check(
+            home.path(),
+            &format!(". ./source{first}; printf 'status:%s' \"$?\""),
+            "status:17",
+        );
+    }
+}

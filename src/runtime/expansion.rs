@@ -21,8 +21,7 @@ type Field = Vec<Fragment>;
 
 fn login_home(login: &str) -> Option<Vec<u8>> {
     let login = CString::new(login).ok()?;
-    let mut buffer = vec![0u8; 1024];
-    loop {
+    with_passwd_buffer(|buffer| {
         let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
         let mut found = std::ptr::null_mut();
         // SAFETY: all pointers reference writable storage or the live C string.
@@ -35,18 +34,35 @@ fn login_home(login: &str) -> Option<Vec<u8>> {
                 &mut found,
             )
         };
-        if status == libc::ERANGE && buffer.len() < 1024 * 1024 {
-            buffer.resize(buffer.len() * 2, 0);
-        } else if status != 0 || found.is_null() {
-            return None;
-        } else {
-            // SAFETY: getpwnam_r succeeded and found points to the initialized entry.
-            let home = unsafe { (*found).pw_dir };
-            if home.is_null() {
-                return None;
+        if status != 0 {
+            return Err(status);
+        }
+        if found.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: getpwnam_r succeeded and found points to the initialized entry.
+        let home = unsafe { (*found).pw_dir };
+        if home.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: pw_dir points into the live result buffer.
+        Ok(Some(unsafe { CStr::from_ptr(home) }.to_bytes().to_vec()))
+    })
+}
+
+fn with_passwd_buffer(
+    mut lookup: impl FnMut(&mut [u8]) -> Result<Option<Vec<u8>>, libc::c_int>,
+) -> Option<Vec<u8>> {
+    let mut buffer = vec![0u8; 1024];
+    loop {
+        match lookup(&mut buffer) {
+            Ok(home) => return home,
+            Err(libc::ERANGE) => {
+                let additional = buffer.len();
+                buffer.try_reserve_exact(additional).ok()?;
+                buffer.resize(buffer.len() + additional, 0);
             }
-            // SAFETY: pw_dir points into the live result buffer.
-            return Some(unsafe { CStr::from_ptr(home) }.to_bytes().to_vec());
+            Err(_) => return None,
         }
     }
 }
@@ -697,5 +713,22 @@ impl<'a> Invocation<'a> {
             fields.push(field);
         }
         Ok(fields)
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::with_passwd_buffer;
+
+    #[test]
+    fn retries_passwd_records_larger_than_one_mib() {
+        let home = with_passwd_buffer(|buffer| {
+            if buffer.len() < 1_100_000 {
+                Err(libc::ERANGE)
+            } else {
+                Ok(Some(b"/home/fixture".to_vec()))
+            }
+        });
+        assert_eq!(home.as_deref(), Some(b"/home/fixture".as_slice()));
     }
 }
