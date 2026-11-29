@@ -636,10 +636,14 @@ impl<'a> Invocation<'a> {
                         },
                         None => self.args.clone(),
                     };
-                    self.status = 0;
+                    if items.is_empty() {
+                        self.status = 0;
+                        continue;
+                    }
                     self.loop_depth += 1;
                     for item in items {
                         if let Err(error) = self.assign_bytes(name, item) {
+                            let error = self.parameter_error(error);
                             self.report(&descriptors[2], &error);
                             self.status = 2;
                             self.check_errexit();
@@ -694,16 +698,22 @@ impl<'a> Invocation<'a> {
                 }
                 Statement::Case { word, clauses } => match self.select_case(word, clauses) {
                     Ok(Some(index)) => {
-                        self.status = 0;
+                        let mut ran_body = false;
                         for clause in &clauses[index..] {
-                            self.run_with_descriptors(
-                                &clause.body,
-                                input,
-                                &self.updated_descriptors(base, versions),
-                            );
+                            if !clause.body.is_empty() {
+                                self.run_with_descriptors(
+                                    &clause.body,
+                                    input,
+                                    &self.updated_descriptors(base, versions),
+                                );
+                                ran_body = true;
+                            }
                             if !clause.fallthrough || self.interrupted() {
                                 break;
                             }
+                        }
+                        if !ran_body {
+                            self.status = 0;
                         }
                     }
                     Ok(_) => self.status = 0,

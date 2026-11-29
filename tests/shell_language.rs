@@ -688,6 +688,45 @@ printf ':%s\n' "$?"
 }
 
 #[test]
+fn for_and_case_preserve_status_until_a_body_runs() {
+    let home = tempfile::tempdir().unwrap();
+    for (source, status) in [
+        ("false; for item in one; do exit; done", 1),
+        ("false; case yes in yes) exit;; esac", 1),
+        ("false; case yes in yes) ;& other) exit;; esac", 1),
+        ("false; for item in; do exit 9; done", 0),
+        ("false; case yes in no) exit 9;; esac", 0),
+        ("false; case yes in yes) ;; esac", 0),
+    ] {
+        assert_output(
+            shell(home.path()).args(["-c", source]).output().unwrap(),
+            status,
+            "",
+            "",
+        );
+    }
+}
+
+#[test]
+fn readonly_for_assignment_stops_noninteractive_execution() {
+    let home = tempfile::tempdir().unwrap();
+    let source = r#"
+trap 'printf "exit:%s\n" "$?"' EXIT
+readonly item=old
+for item in new; do printf body; done
+printf 'after:%s:%s\n' "$?" "$item"
+"#;
+    for (mode, status, stdout) in [("-c", 2, "exit:2\n"), ("-ic", 0, "after:2:old\nexit:0\n")] {
+        assert_output(
+            shell(home.path()).args([mode, source]).output().unwrap(),
+            status,
+            stdout,
+            "zledsh: item: read-only variable\n",
+        );
+    }
+}
+
+#[test]
 fn arithmetic_command_sets_status_and_updates_live_variables() {
     let home = tempfile::tempdir().unwrap();
     let source = r#"
