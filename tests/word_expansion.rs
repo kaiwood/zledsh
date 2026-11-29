@@ -983,3 +983,17 @@ v=2; show "$((1 + ${v}))""#,
         "argc=3\n<word[x]>\n<word{x}>\n<word@x>\nargc=1\n<3>\n",
     );
 }
+
+// XCU 2.6.3: selecting a grammar must not execute a nested substitution.
+#[test]
+fn arithmetic_disambiguation_runs_nested_side_effects_only_after_selection() {
+    assert_expansion(
+        r#"emit() { printf '%s:%s' "$1" "$2"; }
+n=1
+show "$((n += $(printf a >>trace; printf 2)))" "$n"
+show "$((emit $(printf b >>trace; printf chosen) value extra))"
+show "$(/bin/cat trace)""#,
+        &[],
+        "argc=2\n<3>\n<3>\nargc=1\n<chosen:value>\nargc=1\n<ab>\n",
+    );
+}
