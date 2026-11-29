@@ -317,6 +317,7 @@ fn write_identity_startup_fixtures(home: &Path) {
 // available to the account. The temporary directory removes the copy.
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "requires a non-root account with a second group and a set-group-ID-capable filesystem"]
 fn startup_is_suppressed_for_a_native_group_mismatch_without_root() {
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
@@ -326,18 +327,9 @@ fn startup_is_suppressed_for_a_native_group_mismatch_without_root() {
     assert!(count >= 0, "{}", io::Error::last_os_error());
     groups.truncate(count as usize);
     let group = groups.into_iter().find(|&group| group != 0 && group != gid);
-    let Some(group) =
-        group.filter(|_| unsafe { uid != 0 && uid == libc::geteuid() && gid == libc::getegid() })
-    else {
-        assert!(
-            std::env::var_os("ZLEDSH_REQUIRE_GROUP_FIXTURE").is_none(),
-            "the native group fixture needs a non-root account with a second group"
-        );
-        eprintln!(
-            "unverified: the native group fixture needs a non-root account with a second group"
-        );
-        return;
-    };
+    let group = group
+        .filter(|_| unsafe { uid != 0 && uid == libc::geteuid() && gid == libc::getegid() })
+        .expect("the native group fixture needs a non-root account with a second group");
 
     let home = tempfile::tempdir().unwrap();
     write_identity_startup_fixtures(home.path());
