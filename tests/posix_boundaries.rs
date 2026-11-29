@@ -38,6 +38,23 @@ fn printf_formats_decimal_from_path() {
 }
 
 #[test]
+fn printf_reports_invalid_numbers_and_continues_formatting() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args(["-c", r"printf '%d\n' 12junk 34"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.code().is_some_and(|code| code > 0),
+        "{output:?}"
+    );
+    assert_eq!(output.stdout, b"12\n34\n");
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("12junk"), "{output:?}");
+    assert!(!diagnostic.starts_with("zledsh:"), "{output:?}");
+}
+
+#[test]
 fn invocation_probe() {
     match std::env::var("ZLEDSH_BOUNDARY_PROBE").as_deref() {
         Ok("arguments") => {

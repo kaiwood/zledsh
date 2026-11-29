@@ -437,14 +437,30 @@ for value; do /usr/bin/printf '<%s>' "$value"; done"#,
 }
 
 #[test]
-fn builtin_printf_preserves_percent_s_bytes_in_redirections_and_pipelines() {
+fn path_printf_preserves_percent_s_bytes_in_redirections_and_pipelines() {
     use std::os::unix::ffi::OsStrExt;
     let home = tempfile::tempdir().unwrap();
-    let output = shell(home.path()).env("VALUE", std::ffi::OsStr::from_bytes(b"v\xff"))
-        .args(["-c", "printf '<%s>' text \"$VALUE\" '' > result; /bin/cat result; printf '%s' \"$VALUE\" | /bin/cat"]).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"<text><v\xff><>v\xff");
+    let output = shell(home.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .env("VALUE", std::ffi::OsStr::from_bytes(b"v\xff"))
+        .args([
+            "-e",
+            "-o",
+            "pipefail",
+            "-c",
+            r#"printf '<%s>' text "$VALUE" '' > result
+printf '%s' "$VALUE" | /bin/cat"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"v\xff");
     assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(
+        fs::read(home.path().join("result")).unwrap(),
+        b"<text><v\xff><>"
+    );
 }
 
 #[test]
