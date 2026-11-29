@@ -957,3 +957,15 @@ fn arithmetic_disambiguation_preserves_here_document_and_eof_boundaries() {
         assert_eq!(output.stderr, format!("zledsh: {diagnostic}\n").as_bytes());
     }
 }
+
+#[test]
+fn arithmetic_probe_can_reject_a_literal_prefix_without_expanding_the_rest() {
+    assert_expansion(
+        r#"emit() { printf '%s:%s' "$1" "$2"; }
+v=tail
+show "$((emit ok $v))"
+v=2; show "$((1 + $v))""#,
+        &[],
+        "argc=1\n<ok:tail>\nargc=1\n<3>\n",
+    );
+}

@@ -304,13 +304,7 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
                     // Probe only expressions whose tokens are already known. In
                     // particular, do not reclassify a quoted substitution marker
                     // by parsing its post-quote-removal value as shell source.
-                    if !had_quote_removal
-                        && matches!(
-                            expression.parts.as_slice(),
-                            [WordPart { kind: Part::Literal(text), .. }]
-                                if crate::arithmetic::cannot_parse(text)
-                        )
-                    {
+                    if !had_quote_removal && rejects_arithmetic_syntax(&expression) {
                         let mut alternate = input.clone();
                         if substitution(&mut alternate, word, quoted).is_ok() {
                             *input = alternate;
@@ -519,6 +513,25 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool) -> ParseResult<Word> {
         first = false;
     }
     Ok(word)
+}
+
+fn rejects_arithmetic_syntax(expression: &Word) -> bool {
+    match expression.parts.as_slice() {
+        [
+            WordPart {
+                kind: Part::Literal(text),
+                ..
+            },
+        ] => crate::arithmetic::cannot_parse(text),
+        [
+            WordPart {
+                kind: Part::Literal(prefix),
+                ..
+            },
+            ..,
+        ] => crate::arithmetic::has_trailing_operand(prefix),
+        _ => false,
+    }
 }
 
 pub(super) fn arithmetic_word(input: &mut Source<'_>) -> ParseResult<Word> {

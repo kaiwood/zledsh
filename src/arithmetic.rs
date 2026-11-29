@@ -101,6 +101,20 @@ pub(crate) fn cannot_parse(source: &str) -> bool {
     }
 }
 
+// A second operand immediately following a complete expression cannot be
+// repaired by an expansion that starts after the operand's whitespace boundary.
+pub(crate) fn has_trailing_operand(prefix: &str) -> bool {
+    let Some(end) = prefix.rfind(|ch: char| ch.is_ascii_whitespace()) else {
+        return false;
+    };
+    let mut parser = Parser {
+        rest: &prefix[..end],
+        variable: |_: &str, _: Option<i64>| Ok(None),
+    };
+    parser.expression(0, false).is_ok()
+        && matches!(parser.peek(), Ok(Token::Name(_) | Token::Number(_)))
+}
+
 struct Parser<'a, F> {
     rest: &'a str,
     variable: F,
