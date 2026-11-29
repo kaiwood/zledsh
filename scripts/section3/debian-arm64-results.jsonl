@@ -1,0 +1,112 @@
+{"name": "[", "resolution": "/usr/bin/[", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "alias", "resolution": "alias", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "ar", "resolution": "/usr/bin/ar", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "at", "resolution": "", "lookup_status": 1, "status": "blocked", "reason": "no at provider or isolated scheduling daemon in the image"}
+{"name": "awk", "resolution": "/usr/bin/awk", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "basename", "resolution": "/usr/bin/basename", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "batch", "resolution": "", "lookup_status": 1, "status": "blocked", "reason": "no batch provider or isolated scheduling daemon in the image"}
+{"name": "bc", "resolution": "/usr/bin/bc", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "cat", "resolution": "/usr/bin/cat", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "cd", "resolution": "cd", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "chgrp", "resolution": "/usr/bin/chgrp", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "chmod", "resolution": "/usr/bin/chmod", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "chown", "resolution": "/usr/bin/chown", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "cksum", "resolution": "/usr/bin/cksum", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "cmp", "resolution": "/usr/bin/cmp", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "comm", "resolution": "/usr/bin/comm", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "command", "resolution": "command", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "cp", "resolution": "/usr/bin/cp", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "crontab", "resolution": "", "lookup_status": 1, "status": "blocked", "reason": "no crontab provider or isolated cron daemon in the image"}
+{"name": "csplit", "resolution": "/usr/bin/csplit", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "cut", "resolution": "/usr/bin/cut", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "date", "resolution": "/usr/bin/date", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "dd", "resolution": "/usr/bin/dd", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "df", "resolution": "/usr/bin/df", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "diff", "resolution": "/usr/bin/diff", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "dirname", "resolution": "/usr/bin/dirname", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "du", "resolution": "/usr/bin/du", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "echo", "resolution": "/usr/bin/echo", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "ed", "resolution": "/usr/bin/ed", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "env", "resolution": "/usr/bin/env", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "expand", "resolution": "/usr/bin/expand", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "expr", "resolution": "/usr/bin/expr", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "false", "resolution": "false", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "file", "resolution": "/usr/bin/file", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "find", "resolution": "/usr/bin/find", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "fold", "resolution": "/usr/bin/fold", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "gencat", "resolution": "/usr/bin/gencat", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "getconf", "resolution": "/usr/bin/getconf", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "getopts", "resolution": "getopts", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "gettext", "resolution": "/usr/bin/gettext", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "grep", "resolution": "/usr/bin/grep", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "hash", "resolution": "hash", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "head", "resolution": "/usr/bin/head", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "iconv", "resolution": "/usr/bin/iconv", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "id", "resolution": "/usr/bin/id", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "join", "resolution": "/usr/bin/join", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "kill", "resolution": "kill", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "ln", "resolution": "/usr/bin/ln", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "locale", "resolution": "/usr/bin/locale", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "localedef", "resolution": "/usr/bin/localedef", "lookup_status": 0, "status": "blocked", "reason": "image has no locale source/charmap data or writable system locale target for this non-root run"}
+{"name": "logger", "resolution": "/usr/bin/logger", "lookup_status": 0, "status": "blocked", "reason": "no local syslog socket or receiving service in the image"}
+{"name": "logname", "resolution": "/usr/bin/logname", "lookup_status": 0, "status": "blocked", "reason": "no login record for this container process"}
+{"name": "lp", "resolution": "", "lookup_status": 1, "status": "blocked", "reason": "no lp provider or isolated print service in the image"}
+{"name": "ls", "resolution": "/usr/bin/ls", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "m4", "resolution": "/usr/bin/m4", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "mailx", "resolution": "", "lookup_status": 1, "status": "blocked", "reason": "no mailx provider or isolated local delivery service in the image"}
+{"name": "mesg", "resolution": "/usr/bin/mesg", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p on a PTY"}
+{"name": "mkdir", "resolution": "/usr/bin/mkdir", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "mkfifo", "resolution": "/usr/bin/mkfifo", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "msgfmt", "resolution": "/usr/bin/msgfmt", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "mv", "resolution": "/usr/bin/mv", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "newgrp", "resolution": "/usr/bin/newgrp", "lookup_status": 0, "status": "blocked", "reason": "fixture account has no second authorized group and no independent group-login harness"}
+{"name": "ngettext", "resolution": "/usr/bin/ngettext", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "nice", "resolution": "/usr/bin/nice", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "nohup", "resolution": "/usr/bin/nohup", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "od", "resolution": "/usr/bin/od", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "paste", "resolution": "/usr/bin/paste", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "patch", "resolution": "/usr/bin/patch", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "pathchk", "resolution": "/usr/bin/pathchk", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "pax", "resolution": "/usr/bin/pax", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "pr", "resolution": "/usr/bin/pr", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "printf", "resolution": "/usr/bin/printf", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "ps", "resolution": "/usr/bin/ps", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "pwd", "resolution": "pwd", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "read", "resolution": "read", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "readlink", "resolution": "/usr/bin/readlink", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "realpath", "resolution": "/usr/bin/realpath", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "renice", "resolution": "/usr/bin/renice", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "rm", "resolution": "/usr/bin/rm", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "rmdir", "resolution": "/usr/bin/rmdir", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "sed", "resolution": "/usr/bin/sed", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "sh", "resolution": "/usr/bin/sh", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "sleep", "resolution": "/usr/bin/sleep", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "sort", "resolution": "/usr/bin/sort", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "split", "resolution": "/usr/bin/split", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "strings", "resolution": "/usr/bin/strings", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "stty", "resolution": "/usr/bin/stty", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "tabs", "resolution": "/usr/bin/tabs", "lookup_status": 0, "status": "blocked", "reason": "no terminal emulator that can observe actual tab stops; a PTY byte stream is insufficient"}
+{"name": "tail", "resolution": "/usr/bin/tail", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "tee", "resolution": "/usr/bin/tee", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "test", "resolution": "/usr/bin/test", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "time", "resolution": "/usr/bin/time", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "timeout", "resolution": "/usr/bin/timeout", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "touch", "resolution": "/usr/bin/touch", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "tput", "resolution": "/usr/bin/tput", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "tr", "resolution": "/usr/bin/tr", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "true", "resolution": "true", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "tsort", "resolution": "/usr/bin/tsort", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "tty", "resolution": "/usr/bin/tty", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "ulimit", "resolution": "ulimit", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "umask", "resolution": "umask", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "unalias", "resolution": "unalias", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "uname", "resolution": "/usr/bin/uname", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "unexpand", "resolution": "/usr/bin/unexpand", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "uniq", "resolution": "/usr/bin/uniq", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "uudecode", "resolution": "/usr/bin/uudecode", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "uuencode", "resolution": "/usr/bin/uuencode", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "wait", "resolution": "wait", "lookup_status": 0, "status": "verified-fixture", "route": "native shell"}
+{"name": "wc", "resolution": "/usr/bin/wc", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
+{"name": "who", "resolution": "/usr/bin/who", "lookup_status": 0, "status": "blocked", "reason": "no login database with a known session in this container"}
+{"name": "write", "resolution": "", "lookup_status": 1, "status": "blocked", "reason": "no write provider or second authenticated terminal session in the image"}
+{"name": "xargs", "resolution": "/usr/bin/xargs", "lookup_status": 0, "status": "verified-fixture", "route": "direct and command -p"}
