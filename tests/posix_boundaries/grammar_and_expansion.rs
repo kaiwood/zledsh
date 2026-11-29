@@ -705,3 +705,22 @@ show "$word"
         "<matched>\n<token>\n<token>\n",
     );
 }
+
+// XCU 2.1 and 2.9.1.1: argument expansions run in order before redirection
+// creation; a later status comes from executing the selected utility.
+#[test]
+fn simple_command_phases_order_argument_expansion_redirection_and_status() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"emit() { printf '%s:%s\n' "$1" "$2"; return 17; }
+emit "$(test ! -e output && printf 'first' > order; printf a)" "$(printf 'second' >> order; printf b)" > "$(printf 'redirect' >> order; printf output)"
+result=$?; /bin/cat output order; printf ':%s\n' "$result""#,
+        "a:b\nfirstsecondredirect:17\n",
+    );
+    assert_eq!(fs::read(home.path().join("output")).unwrap(), b"a:b\n");
+    assert_eq!(
+        fs::read(home.path().join("order")).unwrap(),
+        b"firstsecondredirect"
+    );
+}

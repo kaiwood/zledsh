@@ -849,3 +849,34 @@ fn noclobber_never_writes_a_regular_file_during_symlink_replacement() {
     );
     assert_eq!(fs::read(&regular).unwrap(), b"original");
 }
+
+// XCU 2.7: redirect words are scalar; noninteractive globbing is prohibited.
+// zledsh makes the permitted choice not to glob in an interactive shell either.
+#[test]
+fn redirect_words_expand_as_scalars_in_both_invocation_modes() {
+    for mode in ["-c", "-ic"] {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join("match 7x"), "untouched").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("LC_ALL", "C")
+            .current_dir(&work)
+            .args([
+                mode,
+                r#"p='match '; printf written >$p$((3+4))$(printf '*'); printf tilde >~/tilde"#,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{mode}: {out:?}");
+        assert!(
+            out.stdout.is_empty() && out.stderr.is_empty(),
+            "{mode}: {out:?}"
+        );
+        assert_eq!(fs::read(work.join("match 7x")).unwrap(), b"untouched");
+        assert_eq!(fs::read(work.join("match 7*")).unwrap(), b"written");
+        assert_eq!(fs::read(dir.path().join("tilde")).unwrap(), b"tilde");
+    }
+}

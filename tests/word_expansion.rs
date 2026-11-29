@@ -859,3 +859,12 @@ a=0; show "$((a+=2))" "$a" "$((1+2*3))""#,
         "argc=2\n<adjacent>\n<two words>\nargc=3\n<2>\n<2>\n<7>\n",
     );
 }
+
+#[test]
+fn unquoted_at_with_empty_ifs_keeps_nonempty_arguments_distinct() {
+    assert_expansion(
+        r#"IFS=; show $@; show pre$@post"#,
+        &["a b", "c:d"],
+        "argc=2\n<a b>\n<c:d>\nargc=2\n<prea b>\n<c:dpost>\n",
+    );
+}
