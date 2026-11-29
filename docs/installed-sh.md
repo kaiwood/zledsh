@@ -82,6 +82,28 @@ env -i HOME="$scratch" PATH=/nonexistent LC_ALL=C "$scratch/install/bin/zledsh" 
 
 The [default search requirement for `command -p`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/command.html) is broader than finding `printf`. A spot check found `awk`, `cat`, `getconf`, `grep`, `sed`, `sh`, `sort`, and `stty` on both configured default paths. It also found [`bc`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/bc.html) and [`pax`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/pax.html) on macOS but not in the Debian image. That image and default path do not meet the Issue 8 utility environment requirements; no replacement utilities were installed. Correct delegation of the numbered conversion failure does not satisfy the host `printf` contract. The macOS spot check was not a complete utility inventory or behavior audit.
 
+### Experimental Debian utility overlay
+
+The Section 3 experiment keeps the shell's ordinary and default utility search path `/usr/bin:/bin`. It uses the Debian 12.14 arm64 test image (`zledsh-package2-locales`, local image ID `sha256:db3b400736fc22e29ec82ae1253a8504cad9ab44a34420cc05cbc9c2dff9e370`) with three explicit host changes:
+
+- Debian `bc=1.07.1-3` and `pax=1:20201030-1`, installed before changing the `sh` entry.
+- [`uu_printf` 0.12.0](https://crates.io/crates/uu_printf), built with Rust 1.95.0 and `cargo install --locked --version 0.12.0 uu_printf --root /candidate`, installed as `/usr/bin/printf` for this experiment only. The tested artifact SHA-256 was `d995ac027205feccb15801d82fb049b48a71655935367bc30eed6d6cd1c1c5e6`. An attempt to build GNU coreutils 9.12's `printf` on the same base failed on build prerequisites (`stdckdint.h`, `wint_t`); it is not a tested provider.
+- `/usr/bin/sh` points to `/opt/zledsh`, a locked debug build at `839dd7b` (SHA-256 `5863fab3cfc32c1df441037e90faf11470f27b31e6776060533e5c7456403518`).
+
+Use only a **disposable container** for the overlay. Do not replace `printf` or `sh` on a development workstation or a host that needs its existing shell for package maintenance. With the built `zledsh`, `printf`, and the tracked probe mounted read-only in `/fixture`, the experiment ran:
+
+```sh
+# In the disposable Debian container, after building the two binaries.
+apt-get update
+apt-get install -y --no-install-recommends bc=1.07.1-3 pax=1:20201030-1
+install -m 755 /fixture/zledsh /opt/zledsh
+install -m 755 /fixture/printf /usr/bin/printf
+ln -sfn /opt/zledsh /usr/bin/sh
+/bin/dash /fixture/probe-host-utilities.sh /opt/zledsh
+```
+
+[The probe](../scripts/probe-host-utilities.sh) compares direct and `command -p` status and streams, allowing only the absolute executable prefix to differ in diagnostics. Dispatched calls use a nonexistent caller `PATH`. The unchanged image exited 1: `sh` was the host shell, numbered `printf` failed, and `bc`/`pax` were missing. In a fresh disposable overlay the probe exited 0: the default `sh` identified the candidate, numbered `printf` and a diagnostic case passed, decimal `bc` and ustar `pax` passed, and `wc` counted beyond 4 GiB. These are smoke tests, not the full mandatory inventory or a host qualification. The base image build, complete provider inventory and utility-by-utility behavior still need to be pinned and verified before using this overlay for deployment.
+
 ### Claim review
 
 Keep the README disclaimer. The results establish that the pinned **shell component** passed the selected checks on these hosts. The Debian **shell and utility environment** has concrete gaps, and the macOS environment was only sampled. **Full POSIX conformance** additionally covers system interfaces and requires the documentation and coverage in [XBD §2.1](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap02.html#tag_02_01). For context, the host `getconf _POSIX_VERSION` reported `200112` on macOS and `200809` on Debian, not Issue 8's `202405`. Neither User Portability nor XSI was assessed as a profile.
