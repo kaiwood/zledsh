@@ -121,9 +121,9 @@ pub(crate) fn cannot_parse_prefix(prefix: &str) -> bool {
     }
 }
 
-// Whitespace-bounded operands in a literal after an opaque expansion cannot
-// merge with that expansion or acquire an operator between them.
-pub(crate) fn has_adjacent_literal_operands(text: &str, at_end: bool) -> bool {
+// Between known boundaries, lexical errors and adjacent operands cannot
+// be repaired by text from an opaque expansion.
+pub(crate) fn rejects_bounded_literal(text: &str, at_end: bool) -> bool {
     let Some(start) = text.find(|ch: char| ch.is_ascii_whitespace()) else {
         return false;
     };
@@ -132,13 +132,20 @@ pub(crate) fn has_adjacent_literal_operands(text: &str, at_end: bool) -> bool {
     } else {
         text.rfind(|ch: char| ch.is_ascii_whitespace()).unwrap()
     };
-    let mut previous = false;
-    text[start..end].split_ascii_whitespace().any(|word| {
-        let operand = matches!(token(word), Ok((Token::Name(_) | Token::Number(_), "")));
-        let adjacent = previous && operand;
-        previous = operand;
-        adjacent
-    })
+    let mut rest = &text[start..end];
+    let mut previous_operand = false;
+    loop {
+        let Ok((next, remainder)) = token(rest) else {
+            return true;
+        };
+        match next {
+            Token::End => return false,
+            Token::Name(_) | Token::Number(_) if previous_operand => return true,
+            Token::Name(_) | Token::Number(_) => previous_operand = true,
+            Token::Op(_) => previous_operand = false,
+        }
+        rest = remainder;
+    }
 }
 
 struct Parser<'a, F> {

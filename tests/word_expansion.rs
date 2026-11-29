@@ -963,9 +963,9 @@ fn arithmetic_probe_can_reject_a_literal_prefix_without_expanding_the_rest() {
     assert_expansion(
         r#"emit() { printf '%s:%s' "$1" "$2"; }
 v=tail
-show "$((emit ok $v))" "$((/bin/echo via $v))" "$((emit $v with two words ))" "$((emit $v with two))"
+show "$((emit ok $v))" "$((/bin/echo via $v))" "$((emit $v with two words ))" "$((emit $v with two))" "$((emit $v 1tool))" "$((emit $v a b+0))"
 v=2; show "$((1 + $v))""#,
         &[],
-        "argc=4\n<ok:tail>\n<via tail>\n<tail:with>\n<tail:with>\nargc=1\n<3>\n",
+        "argc=6\n<ok:tail>\n<via tail>\n<tail:with>\n<tail:with>\n<tail:1tool>\n<tail:a>\nargc=1\n<3>\n",
     );
 }

@@ -533,7 +533,7 @@ fn rejects_arithmetic_syntax(expression: &Word) -> bool {
         parts => parts.iter().enumerate().skip(1).any(|(index, part)| {
             matches!(
                 &part.kind,
-                Part::Literal(text) if crate::arithmetic::has_adjacent_literal_operands(text, index + 1 == parts.len())
+                Part::Literal(text) if crate::arithmetic::rejects_bounded_literal(text, index + 1 == parts.len())
             )
         }),
     }
