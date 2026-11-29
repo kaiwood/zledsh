@@ -10,7 +10,7 @@ Filesystem matches and external argv remain in native form through `exec`. Expan
 
 [Dollar-single-quotes](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_02_04) preserve unrecognized escapes literally, including the backslash. `\x` consumes at most two hexadecimal digits and requires at least one; an octal escape consumes at most three digits and fails if the value exceeds one byte. A zero byte ends the quoted value. The named control escapes `\e` and `\cX` are encoded in the active `LC_CTYPE` locale. If the locale cannot encode the character, `zledsh` reports an error rather than emitting invalid bytes. Numeric escapes still insert the specified byte without locale conversion.
 
-Command substitution rejects captured NUL bytes. An adjacent `$((` starts arithmetic expansion; use `$( (commands) )` when the substitution starts with a subshell. The obsolescent `-h` option is accepted and recorded, but does not pre-populate the command cache. Use `hash` to remember utility locations.
+Command substitution rejects captured NUL bytes. An adjacent `$((` is tried as arithmetic first. If the closing parentheses are separated by a blank or newline, the parser retries as command substitution. Use `$( (commands) )` when the substitution starts with a subshell; that spelling is portable and unambiguous. The obsolescent `-h` option is accepted and recorded, but does not pre-populate the command cache. Use `hash` to remember utility locations.
 
 ## Open builtin byte-handling work
 

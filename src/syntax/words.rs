@@ -296,10 +296,15 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
     skip_continuations(input)?;
     let part = match input.peek() {
         Some('(') => {
-            if logical_sequence(input, "((")? {
-                let expression = arithmetic_word(input)?;
-                word.push(Part::Arithmetic(expression), quoted);
-                return Ok(());
+            let mut arithmetic = input.clone();
+            if logical_sequence(&mut arithmetic, "((")? {
+                if let Some(expression) = arithmetic_expression(&mut arithmetic)? {
+                    *input = arithmetic;
+                    word.push(Part::Arithmetic(expression), quoted);
+                    return Ok(());
+                }
+                // A single closing parenthesis followed by another token
+                // cannot end an arithmetic expansion. Reparse from `$(`.
             }
             return substitution(input, word, quoted);
         }
@@ -507,16 +512,26 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool) -> ParseResult<Word> {
 }
 
 pub(super) fn arithmetic_word(input: &mut Source<'_>) -> ParseResult<Word> {
+    arithmetic_expression(input)?.ok_or_else(|| "expected )) after arithmetic expression".into())
+}
+
+fn arithmetic_expression(input: &mut Source<'_>) -> ParseResult<Option<Word>> {
     let mut expression = Word::default();
     let mut parentheses = 0usize;
     while let Some(ch) = input.next() {
         match ch {
             ')' if parentheses == 0 => {
                 skip_continuations(input)?;
-                if input.next_if_eq(&')').is_some() {
-                    return Ok(expression);
-                }
-                return Err("expected )) after arithmetic expression".into());
+                return match input.peek() {
+                    Some(')') => {
+                        input.next();
+                        Ok(Some(expression))
+                    }
+                    Some(_) => Ok(None),
+                    None => Err(ParseError::Incomplete(
+                        "expected )) after arithmetic expression",
+                    )),
+                };
             }
             '(' => {
                 parentheses += 1;

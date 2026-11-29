@@ -823,3 +823,16 @@ fn arithmetic_escaped_substitution_markers_do_not_execute_commands() {
         );
     }
 }
+
+// XCU 2.6.3: adjacent “((” prefers arithmetic. A separated closing
+// parenthesis can disambiguate the input in favor of command substitution.
+#[test]
+fn arithmetic_delimiter_disambiguates_a_subshell_substitution() {
+    assert_expansion(
+        r#"show "$((1 + 2))" "$((printf right) )" "$( (printf portable) )"
+show "$((printf separated)
+)""#,
+        &[],
+        "argc=3\n<3>\n<right>\n<portable>\nargc=1\n<separated>\n",
+    );
+}
