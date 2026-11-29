@@ -705,3 +705,51 @@ fn plainprompt_can_be_enabled_before_interactive_input() {
     assert_eq!(out.stdout, b"function:status\n");
     assert_eq!(out.stderr, b"plain> plain> plain> ");
 }
+
+#[test]
+fn isolated_sh_entry_runs_portable_code_in_each_input_mode() {
+    let home = tempfile::tempdir().unwrap();
+    let entry = home.path().join("sh");
+    symlink(shell_binary::path(), &entry).unwrap();
+    let script = home.path().join("script");
+    let source = "set -f\nshow() { printf '%s:%s\\n' \"$0\" \"$1\"; }\nvalue=$(printf '%s' \"$1\")\nshow \"$value\"\n";
+    fs::write(&script, source).unwrap();
+    for (mode, expected_name) in [
+        ("command", "name"),
+        ("file", "./script"),
+        ("stdin", entry.to_str().unwrap()),
+    ] {
+        let mut cmd = Command::new(&entry);
+        cmd.env_clear()
+            .env("HOME", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "POSIX")
+            .current_dir(home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        match mode {
+            "command" => cmd.args(["-c", source, "name", "a * b"]),
+            "file" => cmd.args(["./script", "a * b"]),
+            "stdin" => cmd.args(["-s", "a * b"]),
+            _ => unreachable!(),
+        };
+        let mut child = cmd.spawn().unwrap();
+        if mode == "stdin" {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(source.as_bytes())
+                .unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{mode}: {out:?}");
+        assert_eq!(
+            out.stdout,
+            format!("{expected_name}:a * b\n").as_bytes(),
+            "{mode}"
+        );
+        assert!(out.stderr.is_empty(), "{mode}: {out:?}");
+    }
+}
