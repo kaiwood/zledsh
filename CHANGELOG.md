@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0
+
+### Shell
+
+- Executable scripts without a shebang now run in a fresh `zledsh` when the OS reports `ENOEXEC`. Binary-looking files are rejected with status 126; there is no `/bin/sh` fallback.
+- Field splitting, `read`, and the separator in `"$*"` honor the active character locale. Numeric escapes in `$'…'` preserve non-UTF-8 bytes, and `set`, `export -p`, and `readonly -p` produce listings that can restore those values.
+- Shell source follows the startup character locale, including multibyte encodings such as Shift-JIS. Diagnostics support French and can be overridden with `gencat` catalogs via `NLSPATH`.
+- Added `LINENO`, native `times`, and `kill` support for shell job IDs. Improved line continuations, special-builtin error handling, and command lookup.
+
+### Interactive
+
+- `set -o vi` enables modal editing with history search, repeatable edits, and pathname completion. `fc` can now edit and replay history, not just list it.
+- History stays in memory unless `HISTFILE` is set before history is first used. Sessions sharing a history file keep stable command numbers; `PS1` can display the next number with `!`.
+- Job control supports `%prefix` and `'%?substring'` selectors and warns before exiting with stopped jobs. Set `MAIL` or `MAILPATH` for local mailbox notifications.
+
+### Install
+
+```sh
+cargo install --locked --git https://github.com/kaiwood/zledsh.git --tag v0.4.0
+```
+
+This is a source release for macOS and Linux. Open a new terminal after upgrading. See the [current limits](https://github.com/kaiwood/zledsh/blob/v0.4.0/README.md#current-limits); zledsh does not claim POSIX conformance or drop-in compatibility with Bash.
+
 ## 0.3.0
 
 ### Shell
