@@ -880,3 +880,42 @@ fn redirect_words_expand_as_scalars_in_both_invocation_modes() {
         assert_eq!(fs::read(dir.path().join("tilde")).unwrap(), b"tilde");
     }
 }
+
+// XBD 4.16: an empty pathname fails, intermediate symlinks are traversed,
+// and a trailing slash requires the final component to be a directory.
+#[test]
+fn redirect_path_resolution_checks_empty_names_symlinks_and_trailing_slashes() {
+    use std::os::unix::fs::symlink;
+
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir(home.path().join("real")).unwrap();
+    fs::write(home.path().join("real/input"), b"payload\n").unwrap();
+    symlink("real", home.path().join("link")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("LC_ALL", "C")
+        .args([
+            "-c",
+            r#"/bin/cat <link/input >link/output || exit 11
+/bin/cat <'' && exit 12
+/bin/cat <link/input/ && exit 13
+printf 'not written' >link/output/ && exit 14
+/bin/cat <real/output"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"payload\n");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(stderr.lines().count(), 3, "{stderr}");
+    assert!(
+        stderr.contains("link/input/") && stderr.contains("link/output/"),
+        "{stderr}"
+    );
+    assert_eq!(
+        fs::read(home.path().join("real/output")).unwrap(),
+        b"payload\n"
+    );
+}
