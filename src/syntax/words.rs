@@ -308,7 +308,7 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
                         && matches!(
                             expression.parts.as_slice(),
                             [WordPart { kind: Part::Literal(text), .. }]
-                                if crate::arithmetic::cannot_parse(text)
+                                if visibly_command_shaped(text) && crate::arithmetic::cannot_parse(text)
                         )
                     {
                         let mut alternate = input.clone();
@@ -519,6 +519,15 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool) -> ParseResult<Word> {
         first = false;
     }
     Ok(word)
+}
+
+// Prefer the arithmetic diagnostic for malformed expressions that begin
+// with an arithmetic operand or operator, not a shell command name.
+fn visibly_command_shaped(text: &str) -> bool {
+    matches!(
+        text.trim_start().as_bytes().first(),
+        Some(b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'/' | b'.' | b'\'' | b'"')
+    )
 }
 
 pub(super) fn arithmetic_word(input: &mut Source<'_>) -> ParseResult<Word> {
