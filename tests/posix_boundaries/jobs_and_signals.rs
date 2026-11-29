@@ -245,7 +245,7 @@ kill -0 -- "-$child" || exit 92
 kill -s 0 %1 || exit 93
 (kill -s 0 %1) 2>/dev/null && exit 94
 kill -s TeRm invalid %1
-printf 'multiple:%s\n' "$?"
+/usr/bin/printf 'multiple:%s\n' "$?"
 wait "$child"
 kill -l "$?"
 /bin/sleep 15 &

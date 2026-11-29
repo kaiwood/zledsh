@@ -24,8 +24,8 @@ fn command_bypasses_a_function_and_leaves_the_definition_intact() {
     let home = tempfile::tempdir().unwrap();
     check(
         home.path(),
-        "printf() { /usr/bin/printf function; }; command printf builtin; printf ignored",
-        "builtinfunction",
+        "printf() { /usr/bin/printf function; }; command printf utility; printf ignored",
+        "utilityfunction",
     );
 }
 
@@ -184,7 +184,7 @@ fn dot_returns_last_status_and_empty_file_returns_zero() {
     fs::write(home.path().join("status"), "value=loaded; (exit 19)\n").unwrap();
     check(
         home.path(),
-        r#"PATH=.
+        r#"PATH=.:/usr/bin
 false; . empty; printf 'empty:%s\n' "$?"
 . ./status; printf 'relative:%s:%s\n' "$?" "$value"
 . "$PWD/status"; printf 'absolute:%s\n' "$?""#,
@@ -287,7 +287,7 @@ fn type_describes_names_and_reports_misses_without_skipping_later_operands() {
         .args(["-c", "alias demo='printf no'; f() { :; }\ntype -- demo if f : printf missing_type_test /bin/cat"])
         .output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(output.stdout, b"demo is an alias for 'printf no'\nif is a reserved word\nf is a shell function\n: is a special builtin\nprintf is a shell builtin\n/bin/cat is /bin/cat\n");
+    assert_eq!(output.stdout, b"demo is an alias for 'printf no'\nif is a reserved word\nf is a shell function\n: is a special builtin\nprintf is /usr/bin/printf\n/bin/cat is /bin/cat\n");
     assert_eq!(
         output.stderr,
         b"zledsh: type: missing_type_test: not found\n"
@@ -431,17 +431,20 @@ fn lookup_distinguishes_functions_intrinsics_and_first_path_hit() {
     for directory in ["first", "second"] {
         fs::create_dir(home.path().join(directory)).unwrap();
     }
-    for name in ["cd", "printf", "export", "ordinary"] {
+    for name in ["cd", "export", "ordinary"] {
         symlink("/bin/echo", home.path().join("first").join(name)).unwrap();
     }
-    symlink("/usr/bin/false", home.path().join("second/ordinary")).unwrap();
+    symlink("/usr/bin/printf", home.path().join("first/printf")).unwrap();
+    for name in ["printf", "ordinary"] {
+        symlink("/usr/bin/false", home.path().join("second").join(name)).unwrap();
+    }
     check(
         home.path(),
         r#"PATH=./first:./second
 printf() { command printf 'function\n'; }
 ordinary() { command printf 'ordinary function\n'; }
 printf
-command printf 'intrinsic\n'
+command printf 'from-path\n'
 ordinary
 command ordinary first-hit
 cd .
@@ -449,10 +452,26 @@ export value=kept
 command printf '%s\n' "$value"
 PATH=./second:./first
 command ordinary unexpected
-command printf '%s\n' "$?"
-./first/printf slash-bypasses-intrinsic
+./first/printf 'ordinary-status:%s\n' "$?"
+command printf unexpected
+./first/printf 'printf-status:%s\n' "$?"
+unset -f printf
+printf unexpected
+./first/printf 'unwrapped-status:%s\n' "$?"
+PATH=./missing
+command -p printf 'standard-path\n'
+command printf unexpected 2>not-found
+./first/printf 'missing-status:%s\n' "$?"
 "#,
-        "function\nintrinsic\nordinary function\nfirst-hit\nkept\n1\nslash-bypasses-intrinsic\n",
+        concat!(
+            "function\nfrom-path\nordinary function\nfirst-hit\nkept\n",
+            "ordinary-status:1\nprintf-status:1\nunwrapped-status:1\n",
+            "standard-path\nmissing-status:127\n",
+        ),
+    );
+    assert_eq!(
+        fs::read(home.path().join("not-found")).unwrap(),
+        b"zledsh: printf: command not found\n"
     );
 }
 
@@ -468,9 +487,9 @@ command export sample=~
 command -v printf | /bin/cat
 unset -f command
 printf() { /usr/bin/printf 'shadowed\n'; }
-command command printf 'intrinsic\n'
+command command printf 'utility\n'
 "#,
-        "function:<-v>:<command>\nfunction:<export>:<sample=~>\nfunction:<-v>:<printf>\nintrinsic\n",
+        "function:<-v>:<command>\nfunction:<export>:<sample=~>\nfunction:<-v>:<printf>\nutility\n",
     );
 }
 
@@ -516,7 +535,6 @@ fn intrinsic_inventory_dispatches_before_path_and_after_functions() {
         ("local", "variable", 2),
         ("popd", "", 1),
         ("print", "native", 0),
-        ("printf", "native", 0),
         ("pushd", ".", 0),
         ("pwd", "", 0),
         ("source", "./sourced", 0),
@@ -544,7 +562,7 @@ fn intrinsic_inventory_dispatches_before_path_and_after_functions() {
         writeln!(source, "unset -f {name}").unwrap();
         writeln!(
             source,
-            "printf '%s:%s:%s:%s\\n' \"$external\" \"$native\" \"$overridden\" \"$wrapped\""
+            "/usr/bin/printf '%s:%s:%s:%s\\n' \"$external\" \"$native\" \"$overridden\" \"$wrapped\""
         )
         .unwrap();
         writeln!(expected, "{name}\n88:{code}:47:{code}").unwrap();

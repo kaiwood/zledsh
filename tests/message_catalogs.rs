@@ -116,7 +116,6 @@ fn native_utility_catalogs_are_independent_and_preserve_diagnostic_streams() {
         ("hash", "hash missing-command"),
         ("jobs", "jobs %missing"),
         ("kill", "kill -s INVALID 0"),
-        ("printf", "printf '%Q'"),
         ("pwd", "pwd -Z"),
         ("read", "read -Z name"),
         ("type", "type missing-command"),

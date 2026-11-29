@@ -87,7 +87,7 @@ fn command_p_uses_the_default_lookup_path_without_changing_path() {
 command -p env
 command -pv env
 command -v -p env
-printf '%s\n' "$PATH"
+/usr/bin/printf '%s\n' "$PATH"
 "#;
     let output = shell(home.path()).args(["-c", source]).output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -121,7 +121,7 @@ command -V if saved f : printf ./probe
         shell(&path).args(["-c", source]).output().unwrap(),
         0,
         &format!(
-            "if\n{}\nif is a reserved word\nsaved is an alias for 'printf not-run'\nf is a shell function\n: is a special builtin\nprintf is a shell builtin\n./probe is {}\n",
+            "if\n{}\nif is a reserved word\nsaved is an alias for 'printf not-run'\nf is a shell function\n: is a special builtin\nprintf is /usr/bin/printf\n./probe is {}\n",
             probe.display(),
             probe.display()
         ),
@@ -533,7 +533,7 @@ fn dot_searches_path_for_readable_files_without_falling_back_to_cwd() {
         shell(home.path())
             .args([
                 "-c",
-                "PATH=first:second; . -- setup; printf '%s' \"$state\"",
+                "PATH=first:second; . -- setup; /usr/bin/printf '%s' \"$state\"",
             ])
             .output()
             .unwrap(),

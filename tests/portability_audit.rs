@@ -479,7 +479,7 @@ fn enoexec_interprets_text_in_zledsh_for_paths_and_path_searches() {
         &path,
         br#"read -r stdin
 print -r -- "$0|$1|$VALUE|$stdin"
-printf '%s' "$2" >&3
+/usr/bin/printf '%s' "$2" >&3
 exit 17
 "#,
     )

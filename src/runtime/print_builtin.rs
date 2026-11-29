@@ -1,34 +1,12 @@
-use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt;
-
 use super::Invocation;
 use super::descriptors::Descriptors;
 
 impl Invocation<'_> {
-    pub(super) fn print_builtin(
-        &mut self,
-        name: &str,
-        args: &[String],
-        operands: &[OsString],
-        descriptors: &Descriptors,
-    ) -> u8 {
-        let text = if name == "print" {
-            print(args).map(String::into_bytes)
-        } else {
-            let operands = match operands {
-                [flag, rest @ ..] if flag == "--" => rest,
-                _ => operands,
-            };
-            printf(operands)
-        };
-        match text.and_then(|text| descriptors[1].write_bytes(&text).map_err(|e| e.to_string())) {
+    pub(super) fn print_builtin(&mut self, args: &[String], descriptors: &Descriptors) -> u8 {
+        match print(args).and_then(|text| descriptors[1].write(&text).map_err(|e| e.to_string())) {
             Ok(()) => 0,
             Err(error) => {
-                if name == "printf" {
-                    self.report_utility(&descriptors[2], name, &error.to_string());
-                } else {
-                    self.report(&descriptors[2], &format!("{name}: {error}"));
-                }
+                self.report(&descriptors[2], &format!("print: {error}"));
                 1
             }
         }
@@ -89,42 +67,4 @@ fn print(args: &[String]) -> Result<String, String> {
         output.push('\n');
     }
     Ok(output)
-}
-
-fn printf(args: &[OsString]) -> Result<Vec<u8>, String> {
-    let Some((format, args)) = args.split_first() else {
-        return Err("expected a format".into());
-    };
-    let format = format.to_str().ok_or("expected a UTF-8 format")?;
-    let mut output = Vec::new();
-    let mut args = args.iter();
-    loop {
-        let mut format = format.bytes();
-        let mut consumes_arguments = false;
-        while let Some(ch) = format.next() {
-            match ch {
-                b'%' => match format.next() {
-                    Some(b'%') => output.push(b'%'),
-                    Some(b's') => {
-                        consumes_arguments = true;
-                        if let Some(arg) = args.next() {
-                            output.extend_from_slice(arg.as_bytes());
-                        }
-                    }
-                    _ => return Err("only %s and %% are supported".into()),
-                },
-                b'\\' => match format.next() {
-                    Some(b'n') => output.push(b'\n'),
-                    Some(b'r') => output.push(b'\r'),
-                    Some(b't') => output.push(b'\t'),
-                    Some(b'\\') => output.push(b'\\'),
-                    _ => return Err("unsupported format escape".into()),
-                },
-                ch => output.push(ch),
-            }
-        }
-        if args.len() == 0 || !consumes_arguments {
-            return Ok(output);
-        }
-    }
 }

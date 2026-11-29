@@ -97,7 +97,6 @@ pub(crate) fn has_utility_catalog(name: &str) -> bool {
             | "hash"
             | "jobs"
             | "kill"
-            | "printf"
             | "pwd"
             | "read"
             | "type"

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `printf` now resolves through `PATH` instead of using a limited builtin. Install a POSIX.1-2024 `printf` for Issue 8 formatting and diagnostics.
+
 ## 0.4.0
 
 ### Shell

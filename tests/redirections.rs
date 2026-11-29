@@ -470,7 +470,7 @@ fn a_builtin_with_closed_standard_descriptors_fails_without_leaking_the_close() 
     let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
         .args([
             "-c",
-            r#"true | printf wrong >&-
+            r#"true | print wrong >&-
 printf 'write=%s\n' "$?"
 read -r value <&-
 printf 'read=%s\n' "$?"
@@ -481,7 +481,7 @@ printf 'read=%s\n' "$?"
     assert!(output.status.success());
     assert_eq!(output.stdout, b"write=1\nread=2\n");
     let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(errors.contains("zledsh: printf:"));
+    assert!(errors.contains("zledsh: print:"));
     assert!(errors.contains("zledsh: read:"));
 }
 

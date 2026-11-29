@@ -257,7 +257,7 @@ impl<'a> Invocation<'a> {
         }
         let text_args = if matches!(
             name,
-            "exec" | "export" | "cd" | "set" | "printf" | "readonly" | "read" | ":"
+            "exec" | "export" | "cd" | "set" | "readonly" | "read" | ":"
         ) {
             Vec::new()
         } else {
@@ -700,8 +700,8 @@ impl<'a> Invocation<'a> {
                     }
                 };
             }
-            "print" | "printf" => {
-                self.status = self.print_builtin(name, args, &argv[1..], &descriptors);
+            "print" => {
+                self.status = self.print_builtin(args, &descriptors);
             }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             "fg" | "bg" | "jobs" | "wait" => {
@@ -867,7 +867,6 @@ const BUILTINS: &[Builtin] = &[
     Special("unset"),
     Regular("read"),
     Regular("print"),
-    Regular("printf"),
     Regular("fg"),
     Regular("alias"),
     Regular("unalias"),

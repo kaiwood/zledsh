@@ -148,7 +148,7 @@ command -v a f : printf if ./probe
 command -v zledsh_never_exists || printf 'query:%s\n' "$?"
 command zledsh_never_exists 2>/dev/null || printf 'execute:%s\n' "$?""#,
         &format!(
-            "alias a='printf unexpected'\nf\n:\nprintf\nif\n{}/probe\nquery:1\nexecute:127\n",
+            "alias a='printf unexpected'\nf\n:\n/usr/bin/printf\nif\n{}/probe\nquery:1\nexecute:127\n",
             root.display()
         ),
     );
@@ -176,7 +176,7 @@ fn hash_remembers_paths_and_retries_stale_entries_including_in_workers() {
     check(
         &root,
         r#"PATH=first:second
-hash probe printf
+hash probe print
 /bin/ln -s /usr/bin/printf first/probe || exit 91
 probe 'remembered\n'
 hash

@@ -149,7 +149,7 @@ fn command_file_lookup_prefers_cwd_and_requires_read_not_execute_permission() {
     fs::write(&alternate, "printf wrong\n").unwrap();
     fs::set_permissions(&alternate, fs::Permissions::from_mode(0o755)).unwrap();
     let local = home.path().join("script");
-    fs::write(&local, "printf '%s' \"$0\"\n").unwrap();
+    fs::write(&local, "/usr/bin/printf '%s' \"$0\"\n").unwrap();
     fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
     for path in ["script", "./script"] {
         let out = shell(home.path())
