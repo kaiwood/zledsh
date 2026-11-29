@@ -121,8 +121,8 @@ pub(crate) fn cannot_parse_prefix(prefix: &str) -> bool {
     }
 }
 
-// Between known boundaries, lexical errors and adjacent operands cannot
-// be repaired by text from an opaque expansion.
+// Between known boundaries, lexical errors and incompatible token pairs
+// cannot be repaired by text from an opaque expansion.
 pub(crate) fn rejects_bounded_literal(text: &str, at_end: bool) -> bool {
     let Some(start) = text.find(|ch: char| ch.is_ascii_whitespace()) else {
         return false;
@@ -134,15 +134,27 @@ pub(crate) fn rejects_bounded_literal(text: &str, at_end: bool) -> bool {
     };
     let mut rest = &text[start..end];
     let mut previous_operand = false;
+    let mut needs_operand = false;
     loop {
         let Ok((next, remainder)) = token(rest) else {
             return true;
         };
         match next {
             Token::End => return false,
-            Token::Name(_) | Token::Number(_) if previous_operand => return true,
-            Token::Name(_) | Token::Number(_) => previous_operand = true,
-            Token::Op(_) => previous_operand = false,
+            Token::Name(_) | Token::Number(_) | Token::Op("(" | "!" | "~") if previous_operand => {
+                return true;
+            }
+            Token::Op(op) if needs_operand && !matches!(op, "(" | "+" | "-" | "!" | "~") => {
+                return true;
+            }
+            Token::Name(_) | Token::Number(_) | Token::Op(")") => {
+                previous_operand = true;
+                needs_operand = false;
+            }
+            Token::Op(_) => {
+                previous_operand = false;
+                needs_operand = true;
+            }
         }
         rest = remainder;
     }
