@@ -514,3 +514,68 @@ set > vars
         assert!(!vars.lines().any(|line| line.starts_with(key)), "{vars}");
     }
 }
+
+// Issue 8 §2.9.5 and the eval and dot descriptions require current-shell
+// execution. Exercise each path independently across the former shared cap.
+#[test]
+fn recursive_functions_eval_and_dot_cross_the_old_depth_limit() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("recurse"),
+        r#"
+visits=$((visits + 1))
+if [ "$visits" -lt "$limit" ]; then . ./recurse; else return 19; fi
+"#,
+    )
+    .unwrap();
+    for depth in [31, 32, 33, 64] {
+        let source = format!(
+            r#"
+limit={depth}
+recurse() {{
+    visits=$((visits + 1))
+    if [ "$1" -gt 1 ]; then recurse "$(( $1 - 1 ))"; else return 17; fi
+}}
+visits=0
+set -- caller
+recurse "$limit"
+printf 'function:%s:%s:%s\n' "$?" "$visits" "$1"
+visits=0
+code='visits=$((visits + 1)); if [ "$visits" -lt "$limit" ]; then eval "$code"; else (exit 18); fi'
+eval "$code"
+printf 'eval:%s:%s\n' "$?" "$visits"
+visits=0
+. ./recurse
+printf 'dot:%s:%s\n' "$?" "$visits"
+"#
+        );
+        check(
+            home.path(),
+            &source,
+            &format!("function:17:{depth}:caller\neval:18:{depth}\ndot:19:{depth}\n"),
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn recursive_calls_report_stack_exhaustion_without_crashing() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("recurse"), ". ./recurse\n").unwrap();
+    for recurse in [
+        "f() { f; }; f",
+        "code='eval \"$code\"'; eval \"$code\"",
+        ". ./recurse",
+    ] {
+        let out = shell(home.path())
+            .args(["-c", &format!("ulimit -S -s 512 || exit 99\n{recurse}")])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{recurse}: {out:?}");
+        assert!(out.stdout.is_empty(), "{recurse}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("shell stack space exhausted"),
+            "{recurse}: {out:?}"
+        );
+    }
+}

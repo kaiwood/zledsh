@@ -62,7 +62,7 @@ pub(crate) struct Invocation<'a> {
     shell_pid: u32,
     shell_worker: bool,
     relay_job_stops: bool,
-    script_depth: u8,
+    script_depth: usize,
     sourced_depth: u8,
     loop_depth: usize,
     loop_control: Option<LoopControl>,
@@ -676,8 +676,11 @@ impl<'a> Invocation<'a> {
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) {
-        if self.script_depth >= 32 {
-            self.report(&descriptors[2], &format!("{name}: nesting too deep"));
+        if !crate::stack::available() {
+            self.report(
+                &descriptors[2],
+                &format!("{name}: {}", crate::stack::EXHAUSTED),
+            );
             self.status = 2;
             return;
         }
@@ -705,8 +708,11 @@ impl<'a> Invocation<'a> {
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) -> bool {
-        if self.script_depth >= 32 {
-            self.report(&descriptors[2], &format!("{name}: nesting too deep"));
+        if !crate::stack::available() {
+            self.report(
+                &descriptors[2],
+                &format!("{name}: {}", crate::stack::EXHAUSTED),
+            );
             self.status = 2;
             return false;
         }

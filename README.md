@@ -276,7 +276,7 @@ Shell diagnostics use `LC_ALL`, then `LC_MESSAGES`, then `LANG`. For example, `L
 
 Shell startup files are loaded only for interactive invocations and are skipped when real and effective user or group IDs differ. Named scripts are opened from the supplied path, not searched for on `PATH`.
 
-Shell input has no fixed line-length cap. Redirection descriptors are limited to 0–9. Command substitution captures output without a fixed byte cap, and command substitutions, compound commands, and parameter expansions have no fixed nesting count. Very deep input can exhaust the shell's available stack; nested workers can also hit the host's process or file-descriptor limits. Passing a captured value to an external command is still subject to the host's argument-size limits. Separate guards remain for recursive function calls and nested `eval` or sourced files, alias expansion, arithmetic, and the `[[ ... ]]` extension.
+Shell input has no fixed line-length cap. Redirection descriptors are limited to 0–9. Command substitution captures output without a fixed byte cap, and command substitutions, compound commands, parameter expansions, function calls, and nested `eval` or dot scripts have no fixed nesting count. Very deep input can exhaust the shell's available stack; nested workers can also hit the host's process or file-descriptor limits. Passing a captured value to an external command is still subject to the host's argument-size limits. Separate guards remain for alias expansion, arithmetic, and the `[[ ... ]]` extension.
 
 ## Development
 
