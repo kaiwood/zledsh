@@ -529,7 +529,7 @@ fn rejects_arithmetic_syntax(expression: &Word) -> bool {
                 ..
             },
             ..,
-        ] => crate::arithmetic::has_trailing_operand(prefix),
+        ] => crate::arithmetic::cannot_parse_prefix(prefix),
         _ => false,
     }
 }

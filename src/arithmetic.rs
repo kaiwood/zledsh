@@ -101,9 +101,9 @@ pub(crate) fn cannot_parse(source: &str) -> bool {
     }
 }
 
-// A second operand immediately following a complete expression cannot be
-// repaired by an expansion that starts after the operand's whitespace boundary.
-pub(crate) fn has_trailing_operand(prefix: &str) -> bool {
+// Only reject syntax that is already impossible before a whitespace
+// boundary. An unfinished expression may still be completed by expansion.
+pub(crate) fn cannot_parse_prefix(prefix: &str) -> bool {
     let Some(end) = prefix.rfind(|ch: char| ch.is_ascii_whitespace()) else {
         return false;
     };
@@ -111,8 +111,14 @@ pub(crate) fn has_trailing_operand(prefix: &str) -> bool {
         rest: &prefix[..end],
         variable: |_: &str, _: Option<i64>| Ok(None),
     };
-    parser.expression(0, false).is_ok()
-        && matches!(parser.peek(), Ok(Token::Name(_) | Token::Number(_)))
+    match parser.expression(0, false) {
+        Ok(_) => !matches!(parser.peek(), Ok(Token::End)),
+        Err("invalid integer constant" | "invalid arithmetic token") => true,
+        Err("expected arithmetic operand" | "missing arithmetic delimiter") => {
+            !parser.rest.trim().is_empty()
+        }
+        Err(_) => false,
+    }
 }
 
 struct Parser<'a, F> {
