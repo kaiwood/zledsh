@@ -569,3 +569,56 @@ fn intrinsic_inventory_dispatches_before_path_and_after_functions() {
     }
     check(root, &source, &expected);
 }
+
+// Issue 8 cd DESCRIPTION step 9: shorten an overlong absolute curpath
+// when the old PWD is its prefix, but retain the absolute value in PWD.
+#[cfg(target_os = "linux")]
+#[test]
+fn cd_uses_a_short_relative_operand_at_the_path_max_boundary() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let max = libc::PATH_MAX as usize;
+    let mut parent = home.path().canonicalize().unwrap();
+    while parent.as_os_str().as_bytes().len() + 201 < max - 16 {
+        parent.push("d".repeat(200));
+        fs::create_dir(&parent).unwrap();
+    }
+    let padding = max - 16 - parent.as_os_str().as_bytes().len() - 1;
+    if padding > 0 {
+        parent.push("d".repeat(padding));
+        fs::create_dir(&parent).unwrap();
+    }
+    let child = "leaf".repeat(8);
+    let expected = parent.join(&child);
+    assert!(parent.as_os_str().as_bytes().len() < max);
+    assert!(expected.as_os_str().as_bytes().len() >= max);
+    assert!(
+        Command::new("/bin/mkdir")
+            .current_dir(&parent)
+            .arg(&child)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let out = shell(home.path())
+        .current_dir(&parent)
+        .env("PWD", &parent)
+        .args([
+            "-c",
+            "cd -L \"$1\" && printf '%s' \"$PWD\" && : > marker",
+            "fixture",
+            &child,
+        ])
+        .output()
+        .unwrap();
+    let marker = Command::new("/bin/ls")
+        .current_dir(&parent)
+        .arg(format!("{child}/marker"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, expected.as_os_str().as_bytes());
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert!(marker.status.success(), "{marker:?}");
+}

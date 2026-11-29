@@ -41,3 +41,7 @@ The clause numbers below refer to the [Shell Command Language](https://pubs.open
 ### Cross-clause acceptance follow-up
 
 The macOS arm64 `posix_boundaries` suite passed 87 tests in this pass. New acceptance cases isolate three interactions: §2.3.1 alias eligibility across logical continuations and quoted/expanded words; §§2.7/2.9.1.3 commandless descriptor changes versus persistent `exec` descriptors; and §§2.8.2/2.13 command-substitution status versus caller positionals. These supplement the existing clause inventory and do not close unassessed rows.
+
+### Confirmed mismatch fixed: logical `cd` at `PATH_MAX`
+
+[Issue 8 `cd`, DESCRIPTION step 9](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/cd.html) requires converting an overlong absolute `curpath` to a relative pathname when the original directory operand fits and the old `PWD` is the prefix. Debian arm64 reproduced status 1 with `ENAMETOOLONG` for `cd -L "$child"` from a parent just below `PATH_MAX`. The shell now passes the short relative path to `chdir` and preserves the full logical path in `PWD`. `cd_uses_a_short_relative_operand_at_the_path_max_boundary` checks status, streams, the complete `PWD`, and file creation in the new directory. The regression and all 91 boundary tests passed on Debian; the three focused existing `cd` boundary tests passed on macOS. The long-path fixture is currently Linux-only.

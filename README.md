@@ -137,7 +137,7 @@ Use `trap 'cleanup_command' EXIT` to run cleanup when the shell exits. The actio
 
 Interactive `zledsh` ignores `SIGQUIT` and `SIGTERM` by default. It also ignores `SIGTTIN`, `SIGTTOU`, and `SIGTSTP` in both `set -m` and `set +m` modes. A `SIGINT` sent to the shell cancels an active line edit and otherwise has no effect unless trapped. This differs from typing Ctrl+C during a foreground job, which targets the job. These shell-only defaults do not make foreground commands ignore the same signals; explicit `trap` settings can override the shell’s defaults.
 
-`cd` and `pwd` preserve logical paths by default, including symbolic links. Use `cd -P` or `pwd -P` for physical paths. `cd -` returns to the previous directory and prints it. Set `CDPATH` to a colon-separated list to search for relative directory names; use `cd ./name` to bypass that search.
+`cd` and `pwd` preserve logical paths by default, including symbolic links. Use `cd -P` or `pwd -P` for physical paths. `cd -` returns to the previous directory and prints it. Logical `cd` uses a short relative path when the absolute path would exceed the system pathname limit and the current directory is its prefix; `PWD` still records the full logical path. Set `CDPATH` to a colon-separated list to search for relative directory names; use `cd ./name` to bypass that search.
 
 Use `pushd directory` to change directories while saving the current one, `popd` to return, and `dirs` to view the stack. Bare `pushd` swaps the top two entries; `+N` and `-N` select entries from the left or right, starting at zero.
 

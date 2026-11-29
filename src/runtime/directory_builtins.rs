@@ -72,7 +72,22 @@ impl<'a> Invocation<'a> {
         } else {
             Some(crate::directory::normalize(&previous.join(&path)).map_err(chdir_error)?)
         };
-        std::env::set_current_dir(logical.as_deref().unwrap_or(&path)).map_err(chdir_error)?;
+        let mut chdir_path = logical.as_deref().unwrap_or(&path);
+        // POSIX cd step 9: shorten an overlong logical path when PWD is
+        // its prefix, without shortening the value assigned to PWD.
+        let path_max = libc::PATH_MAX as usize;
+        if logical.is_some()
+            && chdir_path.as_os_str().as_bytes().len() >= path_max
+            && operand.as_os_str().as_bytes().len() < path_max
+            && let Ok(relative) = chdir_path.strip_prefix(&previous)
+        {
+            chdir_path = if relative.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                relative
+            };
+        }
+        std::env::set_current_dir(chdir_path).map_err(chdir_error)?;
         self.hashed_paths.clear();
         self.assign_bytes("OLDPWD", previous.into_os_string().into_vec())?;
         self.exported.insert("OLDPWD".into());
