@@ -753,3 +753,27 @@ fn isolated_sh_entry_runs_portable_code_in_each_input_mode() {
         assert!(out.stderr.is_empty(), "{mode}: {out:?}");
     }
 }
+
+#[test]
+fn blank_or_comment_only_scripts_do_not_inherit_startup_failure_status() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join(".zledshrc"), "false\n").unwrap();
+    for source in ["\t \n", " # comment only\n\n"] {
+        fs::write(home.path().join("script"), source).unwrap();
+        for args in [["-ic", source], ["-i", "./script"]] {
+            let out = shell(home.path()).args(args).output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+            assert!(
+                out.stdout.is_empty() && out.stderr.is_empty(),
+                "{args:?}: {out:?}"
+            );
+        }
+    }
+    let out = shell(home.path())
+        .args(["-ic", "# comment\nprintf '%s' \"$?\"\n"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"1");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

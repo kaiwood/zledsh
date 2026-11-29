@@ -291,12 +291,8 @@ fn run_command(
             load_forced_startup(options.interactive, &mut invocation, &mut input)?;
             let result = if invocation.exited {
                 Ok(invocation.status)
-            } else if source.is_empty() {
-                Ok(0)
             } else {
-                invocation
-                    .run_command_string(&source, &mut input)
-                    .map(|()| invocation.status)
+                invocation.run_command_string(&source, &mut input)
             };
             Ok(invocation.finish(&mut input, result))
         }
@@ -355,6 +351,7 @@ fn run_input(
     mut script: Option<(&str, BufReader<File>)>,
     interactive: bool,
 ) -> Result<u8, String> {
+    let mut had_commands = invocation.exited;
     let mut source = String::new();
     let mut continuation = syntax::ParseContinuation::default();
     let mut first_line = 1;
@@ -380,9 +377,13 @@ fn run_input(
             break;
         }
         match invocation.parse_at(&source, count != 0, first_line, Some(&mut continuation)) {
-            Ok(commands) => invocation.run(&commands, input),
+            Ok(commands) => {
+                had_commands |= !commands.is_empty();
+                invocation.run(&commands, input);
+            }
             Err(syntax::ParseError::Incomplete(_)) if count != 0 => continue,
             Err(error) if interactive => {
+                had_commands = true;
                 invocation.report_input_error(&invocation.syntax_diagnostic(error.message()));
                 invocation.status = 2;
             }
@@ -391,7 +392,7 @@ fn run_input(
         first_line += source.bytes().filter(|&byte| byte == b'\n').count();
         source.clear();
     }
-    Ok(invocation.status)
+    Ok(if had_commands { invocation.status } else { 0 })
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]

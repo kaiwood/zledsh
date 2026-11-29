@@ -195,6 +195,7 @@ impl<'a> Invocation<'a> {
             false,
             false,
         )
+        .map(|_| ())
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -213,7 +214,7 @@ impl<'a> Invocation<'a> {
         &mut self,
         source: &str,
         input: &mut impl BufRead,
-    ) -> Result<(), String> {
+    ) -> Result<u8, String> {
         self.run_source_with_descriptors(
             source,
             input,
@@ -221,6 +222,7 @@ impl<'a> Invocation<'a> {
             self.options.interactive,
             false,
         )
+        .map(|had_commands| if had_commands { self.status } else { 0 })
     }
 
     fn run_source_with_descriptors(
@@ -230,8 +232,9 @@ impl<'a> Invocation<'a> {
         descriptors: &Descriptors,
         recover_syntax: bool,
         record_history: bool,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let versions = self.descriptors.versions();
+        let mut had_commands = false;
         let mut pending = String::new();
         let mut continuation = syntax::ParseContinuation::default();
         let mut first_line = 1;
@@ -242,6 +245,7 @@ impl<'a> Invocation<'a> {
             pending.push_str(line);
             match self.parse_at(&pending, more_input, first_line, Some(&mut continuation)) {
                 Ok(commands) => {
+                    had_commands |= !commands.is_empty();
                     #[cfg(any(target_os = "macos", target_os = "linux"))]
                     if record_history && !commands.is_empty() {
                         let bytes = self.source_encoding.decode(&pending);
@@ -257,18 +261,19 @@ impl<'a> Invocation<'a> {
                 }
                 Err(ParseError::Incomplete(_)) if more_input => continue,
                 Err(error) if recover_syntax => {
+                    had_commands = true;
                     self.report_input_error(&self.syntax_diagnostic(error.message()));
                     self.status = 2;
                 }
                 Err(error) => return Err(self.syntax_diagnostic(error.message()).into_owned()),
             }
             if self.exited || self.returned || self.loop_control.is_some() {
-                return Ok(());
+                return Ok(had_commands);
             }
             first_line += pending.bytes().filter(|&byte| byte == b'\n').count();
             pending.clear();
         }
-        Ok(())
+        Ok(had_commands)
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
