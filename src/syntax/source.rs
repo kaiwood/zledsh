@@ -16,7 +16,7 @@ pub(super) struct PendingHere {
 pub(super) struct Source<'a> {
     pub(super) text: &'a str,
     pub(super) continuation: Option<&'a ParseContinuation>,
-    pub(super) chars: Peekable<Chars<'a>>,
+    chars: Peekable<Chars<'a>>,
     pub(super) offset: usize,
     pub(super) physical_offset: usize,
     pub(super) line: usize,
@@ -24,20 +24,20 @@ pub(super) struct Source<'a> {
     pub(super) more_input: bool,
     pub(super) encoding: SourceEncoding,
     pub(super) character_locale: Option<&'a Locale>,
-    pub(super) next_frame: usize,
+    next_frame: usize,
     pub(super) aliases: Option<&'a HashMap<String, String>>,
-    pub(super) replacements: Vec<Replacement<'a>>,
+    replacements: Vec<Replacement<'a>>,
     pub(super) alias_next: bool,
     pub(super) substitutions: Option<usize>,
     pub(super) pending_here: Vec<PendingHere>,
 }
 
 #[derive(Clone)]
-pub(super) struct Replacement<'a> {
-    pub(super) id: usize,
+struct Replacement<'a> {
+    id: usize,
     name: &'a str,
-    pub(super) chars: Peekable<Chars<'a>>,
-    pub(super) separator: bool,
+    chars: Peekable<Chars<'a>>,
+    separator: bool,
     trailing_blank: bool,
 }
 
@@ -61,6 +61,39 @@ impl<'a> Source<'a> {
             substitutions,
             pending_here: Vec::new(),
         }
+    }
+
+    pub(super) fn resume_physical(&mut self, offset: usize, line: usize) {
+        debug_assert!(!self.has_expanded_aliases());
+        self.chars = self.text[offset..].chars().peekable();
+        self.offset = offset;
+        self.physical_offset = offset;
+        self.line = line;
+    }
+
+    pub(super) fn has_expanded_aliases(&self) -> bool {
+        self.next_frame != 0
+    }
+
+    pub(super) fn substitution_source_len(&self, start: &Self) -> ParseResult<usize> {
+        if self
+            .replacements
+            .last()
+            .is_some_and(|frame| frame.id >= start.next_frame)
+        {
+            return Err("command substitution cannot end inside an alias replacement".into());
+        }
+        // Capture the input as it existed on entry, not replacement text inserted
+        // during this scan. The worker evaluates aliases in its own environment.
+        let remaining_bytes = |frame: &Replacement<'_>| {
+            frame.chars.clone().map(char::len_utf8).sum::<usize>() + usize::from(frame.separator)
+        };
+        let mut remaining = self.physical_offset - start.physical_offset;
+        for before in &start.replacements {
+            let after = self.replacements.iter().find(|frame| frame.id == before.id);
+            remaining += remaining_bytes(before) - after.map_or(0, remaining_bytes);
+        }
+        Ok(remaining)
     }
 
     pub(super) fn peek(&mut self) -> Option<&char> {

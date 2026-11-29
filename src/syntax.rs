@@ -10,7 +10,7 @@ pub(crate) use self::ast::{
     ArrayIndex, CaseClause, Command, Condition, ParameterOperator, Part, Redirect, RedirectKind,
     Script, Statement, Word,
 };
-use self::source::{PendingHere, Replacement, Source};
+use self::source::{PendingHere, Source};
 
 type ParseResult<T> = Result<T, ParseError>;
 
@@ -172,7 +172,7 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
         .filter(|_| {
             !stops.is_empty()
                 && input.substitutions == Some(0)
-                && input.next_frame == 0
+                && !input.has_expanded_aliases()
                 && input.pending_here.is_empty()
         })
         .map(|state| &state.prefixes);
@@ -181,16 +181,13 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
     let mut script = Vec::new();
     let mut boundary = None;
     if let Some(prefix) = prefixes.and_then(|prefixes| prefixes.borrow_mut().remove(&key)) {
-        input.chars = input.text[prefix.end..].chars().peekable();
-        input.offset = prefix.end;
-        input.physical_offset = prefix.end;
-        input.line = prefix.line;
+        input.resume_physical(prefix.end, prefix.line);
         script = prefix.script;
         boundary = Some((prefix.end, prefix.line, script.len()));
     }
     let result = list_items(input, stops, depth, &mut script, |input, len| {
         if prefixes.is_some()
-            && input.next_frame == 0
+            && !input.has_expanded_aliases()
             && input.text.as_bytes()[..input.physical_offset].ends_with(b"\n")
         {
             boundary = Some((input.physical_offset, input.line, len));
@@ -1688,26 +1685,7 @@ fn substitution(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
     if input.peek().is_none() {
         return Err(ParseError::Incomplete("unclosed command substitution"));
     }
-    if input
-        .replacements
-        .last()
-        .is_some_and(|frame| frame.id >= start.next_frame)
-    {
-        return Err("command substitution cannot end inside an alias replacement".into());
-    }
-    // Capture the input as it existed on entry, not replacement text inserted
-    // during this scan. The worker evaluates aliases in its own environment.
-    let remaining_bytes = |frame: &Replacement<'_>| {
-        frame.chars.clone().map(char::len_utf8).sum::<usize>() + usize::from(frame.separator)
-    };
-    let mut remaining = input.physical_offset - start.physical_offset;
-    for before in &start.replacements {
-        let after = input
-            .replacements
-            .iter()
-            .find(|frame| frame.id == before.id);
-        remaining += remaining_bytes(before) - after.map_or(0, remaining_bytes);
-    }
+    let mut remaining = input.substitution_source_len(&start)?;
     if input.next_if_eq(&')').is_none() {
         return Err(ParseError::Incomplete("unclosed command substitution"));
     }
