@@ -81,8 +81,15 @@ pub(crate) fn run(shell: impl FnOnce(Option<Transcript>) -> io::Result<u8>) -> i
     let mut master = -1;
     // Launch occurs before zledsh starts threads. forkpty makes the slave the
     // child's controlling terminal; foreground handoff stays in that session.
-    let pid =
-        cvt(unsafe { libc::forkpty(&mut master, std::ptr::null_mut(), &mut original, &mut size) })?;
+    // libc declares termios and winsize pointers mutable on macOS but const on Linux.
+    let pid = cvt(unsafe {
+        libc::forkpty(
+            &mut master,
+            std::ptr::null_mut(),
+            &raw mut original,
+            &raw mut size,
+        )
+    })?;
     if pid == 0 {
         drop(parent);
         return shell(Some(Transcript {
