@@ -182,7 +182,7 @@ impl Mode {
                 // should execute when the user submits the draft as a comment.
                 *line = line
                     .split_inclusive(|&byte| byte == b'\n')
-                    .flat_map(|part| [b'#'].into_iter().chain(part.iter().copied()))
+                    .flat_map(|part| (*b"#").into_iter().chain(part.iter().copied()))
                     .collect();
                 if line.is_empty() {
                     line.push(b'#');

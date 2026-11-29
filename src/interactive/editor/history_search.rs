@@ -75,7 +75,7 @@ pub(super) fn vi_search(
             .then_some(b'*')
             .into_iter()
             .chain(pattern.bytes())
-            .chain([b'*'])
+            .chain(*b"*")
             .map(|b| (b, false)),
     )
     .ok()?;
