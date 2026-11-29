@@ -46,6 +46,18 @@ fn read_and_substitution_preserve_non_utf8_values() {
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
+fn native_path_fixture_unavailable(error: &std::io::Error) -> bool {
+    if cfg!(target_os = "macos")
+        && error.raw_os_error() == Some(libc::EILSEQ)
+        && std::env::var_os("ZLEDSH_REQUIRE_NATIVE_PATH_FIXTURES").is_none()
+    {
+        eprintln!("unverified: filesystem rejected the non-UTF-8 fixture: {error}");
+        true
+    } else {
+        false
+    }
+}
+
 #[test]
 fn pathname_expansion_passes_exact_filename_bytes_in_each_execution_scope() {
     use std::os::unix::ffi::OsStrExt;
@@ -54,9 +66,7 @@ fn pathname_expansion_passes_exact_filename_bytes_in_each_execution_scope() {
     // Include a space and a metacharacter to catch re-splitting and re-globbing.
     let name = std::ffi::OsStr::from_bytes(b"f\xff *");
     if let Err(error) = fs::write(home.path().join(name), "") {
-        #[cfg(target_os = "macos")]
-        if error.raw_os_error() == Some(libc::EILSEQ) {
-            eprintln!("filesystem rejected the non-UTF-8 fixture: {error}");
+        if native_path_fixture_unavailable(&error) {
             return;
         }
         panic!("cannot create non-UTF-8 pathname: {error}");
@@ -311,9 +321,7 @@ fn redirects_use_native_path_bytes() {
     let home = tempfile::tempdir().unwrap();
     let path = std::ffi::OsStr::from_bytes(b"file\xff");
     if let Err(error) = fs::write(home.path().join(path), "seed") {
-        #[cfg(target_os = "macos")]
-        if error.raw_os_error() == Some(libc::EILSEQ) {
-            eprintln!("filesystem rejected non-UTF-8 filename: {error}");
+        if native_path_fixture_unavailable(&error) {
             return;
         }
         panic!("{error}");
@@ -365,9 +373,7 @@ fn directory_builtins_keep_native_path_bytes() {
     let base = home.path().canonicalize().unwrap();
     let child = base.join(std::ffi::OsStr::from_bytes(b"dir\xff"));
     if let Err(error) = fs::create_dir(&child) {
-        #[cfg(target_os = "macos")]
-        if error.raw_os_error() == Some(libc::EILSEQ) {
-            eprintln!("filesystem rejected non-UTF-8 directory: {error}");
+        if native_path_fixture_unavailable(&error) {
             return;
         }
         panic!("{error}");
@@ -721,9 +727,7 @@ fn dot_opens_native_paths_explicitly_and_on_path() {
         tools.join(name),
         b"state='caf\xe9'\nprintf '<%s>' \"$state\"\nreturn 17\n",
     ) {
-        #[cfg(target_os = "macos")]
-        if error.raw_os_error() == Some(libc::EILSEQ) {
-            eprintln!("filesystem rejected the non-UTF-8 dot fixture: {error}");
+        if native_path_fixture_unavailable(&error) {
             return;
         }
         panic!("cannot create native dot fixture: {error}");
@@ -1063,9 +1067,7 @@ fn command_and_hash_round_trip_native_executable_names_and_paths() {
     let home = tempfile::tempdir().unwrap();
     let native_dir = home.path().join(std::ffi::OsStr::from_bytes(b"tools\xe9"));
     if let Err(error) = fs::create_dir(&native_dir) {
-        #[cfg(target_os = "macos")]
-        if error.raw_os_error() == Some(libc::EILSEQ) {
-            eprintln!("filesystem rejected the native lookup fixture: {error}");
+        if native_path_fixture_unavailable(&error) {
             return;
         }
         panic!("cannot create native lookup fixture: {error}");
