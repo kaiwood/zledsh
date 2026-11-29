@@ -257,7 +257,7 @@ impl<'a> Invocation<'a> {
         }
         let text_args = if matches!(
             name,
-            "exec" | "export" | "cd" | "set" | "readonly" | "read" | "eval" | ":"
+            "exec" | "export" | "cd" | "set" | "readonly" | "read" | "eval" | "." | "source" | ":"
         ) {
             Vec::new()
         } else {
@@ -380,7 +380,7 @@ impl<'a> Invocation<'a> {
             }
             "." | "source" => {
                 let args = if name == "." {
-                    match builtin_short_options(args, b"") {
+                    match builtin_short_options(&argv[1..], b"") {
                         Ok((_, operands)) => operands,
                         Err(error) => {
                             self.report(&descriptors[2], &format!("{name}: {error}"));
@@ -390,9 +390,9 @@ impl<'a> Invocation<'a> {
                         }
                     }
                 } else {
-                    match args {
+                    match &argv[1..] {
                         [flag, rest @ ..] if flag == "--" => rest,
-                        _ => args,
+                        _ => &argv[1..],
                     }
                 };
                 let Some((path, args)) = args.split_first() else {
@@ -406,7 +406,9 @@ impl<'a> Invocation<'a> {
                         let saved = (!args.is_empty()).then(|| {
                             std::mem::replace(
                                 &mut self.args,
-                                args.iter().map(|arg| arg.as_bytes().to_vec()).collect(),
+                                args.iter()
+                                    .map(|arg| arg.as_encoded_bytes().to_vec())
+                                    .collect(),
                             )
                         });
                         self.sourced_depth += 1;
@@ -426,7 +428,10 @@ impl<'a> Invocation<'a> {
                         }
                     }
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("{name}: {path}: {error}"));
+                        self.report(
+                            &descriptors[2],
+                            &format!("{name}: {}: {error}", path.to_string_lossy()),
+                        );
                         self.status = 1;
                         self.special_builtin_error(direct_special);
                     }

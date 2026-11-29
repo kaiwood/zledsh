@@ -4,7 +4,7 @@ This inventory uses the individual utility clauses in [POSIX.1-2024 §2.15](http
 
 ## Utilities with an option delimiter
 
-- **`.`** takes a file and no options. It follows XBD 12.2 except for guidelines 1 and 2 (the utility name). It returns the last command's status, or zero for an empty file. Missing and unreadable files and syntax errors are diagnosed. A direct failure stops a noninteractive shell.
+- **`.`** takes a native pathname and no options. A pathname containing `/` is opened directly; otherwise `.` searches `PATH` for a readable file, whether executable or not. It follows XBD 12.2 except for guidelines 1 and 2 (the utility name). It returns the last command's status, or zero for an empty file. Missing and unreadable files and syntax errors are diagnosed. A direct failure stops a noninteractive shell.
 - **`exec`** takes no options. Without a utility it keeps its redirections and returns zero; with a utility it replaces the shell. Failed execution returns 126 or 127 as applicable and exits a noninteractive shell.
 - **`export`** and **`readonly`** take `-p` to print reusable declarations; otherwise they take variable names or assignments and write no output. `-p` does not take operands. Invalid operands, attempts to change readonly values, and listing write errors return nonzero when execution continues.
 - **`set`** supports `-` and `+` option forms, grouped short flags, and a named option after `-o` or `+o`. Bare `-o` lists options; bare `+o` prints commands to restore them. `set --` clears positional parameters if none follow, and bare `set` lists variables. Obsolescent `-h` records the option without speeding up lookup.

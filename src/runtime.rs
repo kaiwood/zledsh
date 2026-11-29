@@ -805,10 +805,10 @@ impl<'a> Invocation<'a> {
 
     fn read_source_file(
         &self,
-        path: &str,
+        path: &OsStr,
         cwd_fallback: bool,
     ) -> io::Result<(std::path::PathBuf, String)> {
-        if !path.contains('/') {
+        if !path.as_bytes().contains(&b'/') {
             for candidate in std::env::split_paths(&self.command_path()).map(|dir| dir.join(path)) {
                 if let Ok(mut file) = File::open(&candidate) {
                     if file.metadata()?.is_dir() {

@@ -714,6 +714,43 @@ fn eval_rejects_invalid_source_in_a_utf8_locale() {
 }
 
 #[test]
+fn dot_opens_native_paths_explicitly_and_on_path() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let tools = home.path().join("tools");
+    fs::create_dir(&tools).unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"-setup\xe9");
+    if let Err(error) = fs::write(
+        tools.join(name),
+        b"state='caf\xe9'\nprintf '<%s>' \"$state\"\nreturn 17\n",
+    ) {
+        #[cfg(target_os = "macos")]
+        if error.raw_os_error() == Some(libc::EILSEQ) {
+            eprintln!("filesystem rejected the non-UTF-8 dot fixture: {error}");
+            return;
+        }
+        panic!("cannot create native dot fixture: {error}");
+    }
+    for (mode, source) in [
+        ("explicit", r#". "./tools/$1""#),
+        ("PATH lookup", r#". -- "$1""#),
+    ] {
+        let source = format!("{source}\nresult=$?\nprintf '[%s]' \"$state\"\nexit \"$result\"");
+        let out = shell(home.path())
+            .env("LC_ALL", "C")
+            .env("PATH", "missing:tools:/usr/bin:/bin")
+            .args(["-c", &source, "fixture"])
+            .arg(name)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(17), "{mode}: {out:?}");
+        assert_eq!(out.stdout, b"<caf\xe9>[caf\xe9]", "{mode}");
+        assert!(out.stderr.is_empty(), "{mode}: {out:?}");
+    }
+}
+
+#[test]
 fn legacy_source_bytes_follow_startup_lc_ctype_across_input_modes_and_workers() {
     use std::io::Write;
     use std::os::unix::ffi::OsStrExt;
