@@ -528,7 +528,15 @@ pub(super) fn arithmetic_word(input: &mut Source<'_>) -> ParseResult<Word> {
             }
             '$' => parameter_at(input, &mut expression, true)?,
             '`' => backquoted(input, &mut expression, true)?,
-            '\\' if input.next_if_eq(&'\n').is_some() => {}
+            '\\' => match input.peek() {
+                Some('\n') => {
+                    input.next();
+                }
+                Some('$' | '`' | '\\') => {
+                    literal(&mut expression, input.next().unwrap(), true);
+                }
+                _ => literal(&mut expression, ch, true),
+            },
             _ => literal(&mut expression, ch, true),
         }
     }

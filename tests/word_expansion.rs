@@ -797,3 +797,29 @@ fn numeric_quote_escapes_stop_without_consuming_following_text() {
         b"argc=1\n<\x07xA2\x04gAg\xff\xfe'tail>\n",
     );
 }
+
+// XCU 2.6.4 applies double-quote backslash rules before evaluation.
+#[test]
+fn arithmetic_escaped_substitution_markers_do_not_execute_commands() {
+    for source in [
+        r#"printf '%s' "$((1 + \$( : > marker; printf 2 )))""#,
+        r#"printf '%s' "$((1 + \` : > marker; printf 2 \` ))""#,
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("LC_ALL", "C")
+            .current_dir(home.path())
+            .args(["-c", source])
+            .output()
+            .unwrap();
+        assert!(!home.path().join("marker").exists(), "{source}: {output:?}");
+        assert_eq!(output.status.code(), Some(2), "{source}: {output:?}");
+        assert!(output.stdout.is_empty(), "{source}: {output:?}");
+        assert!(
+            output.stderr.starts_with(b"zledsh: arithmetic expansion:"),
+            "{source}: {output:?}"
+        );
+    }
+}
