@@ -212,10 +212,10 @@ pub fn executable(path: &Path, source: &str) {
 
 fn test_process(role: &str) -> Command {
     let mut child = Command::new(std::env::current_exe().unwrap());
+    // With no locale set, the fixture defaults to the UTF-8 editor.
     child
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .env("LC_ALL", "C")
         .env("TERM", "xterm")
         .env(ROLE, role)
         .args(["--exact", "pty::terminal_child", "--nocapture"]);

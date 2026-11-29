@@ -143,6 +143,7 @@ impl Drop for Locale {
 pub(crate) enum SourceEncoding {
     #[default]
     Utf8,
+    Posix,
     Locale {
         name: std::rc::Rc<str>,
         utf8: bool,
@@ -158,9 +159,12 @@ impl SourceEncoding {
         let setting = ["LC_ALL", "LC_CTYPE", "LANG"]
             .into_iter()
             .find_map(|name| std::env::var(name).ok().filter(|name| !name.is_empty()));
-        let Some(name) = setting.filter(|name| !matches!(name.as_str(), "C" | "POSIX")) else {
+        let Some(name) = setting else {
             return Self::Utf8;
         };
+        if matches!(name.as_str(), "C" | "POSIX") {
+            return Self::Posix;
+        }
         let Some(locale) = Locale::category(libc::LC_CTYPE_MASK, &name) else {
             return Self::Utf8;
         };
@@ -171,7 +175,7 @@ impl SourceEncoding {
     }
 
     pub(crate) fn uses_utf8(&self) -> bool {
-        !matches!(self, Self::Locale { utf8: false, .. })
+        matches!(self, Self::Utf8 | Self::Locale { utf8: true, .. })
     }
 
     pub(crate) fn transports_bytes(&self) -> bool {
@@ -190,12 +194,28 @@ impl SourceEncoding {
         &self,
         bytes: &'a [u8],
     ) -> Result<std::borrow::Cow<'a, str>, std::str::Utf8Error> {
-        let Self::Locale { name, utf8 } = self else {
-            return std::str::from_utf8(bytes).map(Into::into);
-        };
         if bytes.is_ascii() {
             return std::str::from_utf8(bytes).map(Into::into);
         }
+        let (name, utf8) = match self {
+            Self::Utf8 => return std::str::from_utf8(bytes).map(Into::into),
+            Self::Posix => {
+                // XBD 6.2: each byte is one character, independent of libc's
+                // C-locale decoder. Only ASCII space and tab are blanks.
+                let text: String = bytes
+                    .iter()
+                    .map(|&byte| {
+                        if byte.is_ascii() {
+                            char::from(byte)
+                        } else {
+                            char::from_u32(Self::BYTE_BASE + u32::from(byte)).unwrap()
+                        }
+                    })
+                    .collect();
+                return Ok(text.into());
+            }
+            Self::Locale { name, utf8 } => (name, utf8),
+        };
         let Some(locale) = Locale::category(libc::LC_CTYPE_MASK, name) else {
             return std::str::from_utf8(bytes).map(Into::into);
         };
