@@ -196,3 +196,9 @@ cargo test --locked --test sh_invocation \
 The target matrix, the five Darwin byte-path exceptions, and the Section 2 exit gate are unchanged.
 
 At `8cd34da`, formatting and strict locked Clippy passed on macOS. The full locked serial regression suite, including real PTYs, reported 593 passes and three ignored on macOS and 598 passes and two ignored on Debian arm64. The extra macOS ignored fixture is the opt-in GID test above; its separate selection passed and is not included in the full-suite pass total.
+
+### Recheck J
+
+[Issue 8 §2.6.3](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_06_03): the ambiguity probe no longer treats each nonblank chunk of a bounded literal as a single arithmetic token. With `emit` a function and `v=tail`, `$((emit $v 1tool))` and `$((emit $v a b+0))` previously failed as arithmetic. `678a755` uses the arithmetic lexer inside the known whitespace and closing-delimiter boundaries, detecting both an invalid token and adjacent operands even when a shell word contains several arithmetic tokens. `2eac822` also detects impossible pairs such as `+ *` after an opaque expansion without rejecting valid unary `+ -`. The focused regression passed on both targets; it still checks genuine dynamic arithmetic and does not evaluate any expansion to choose a grammar.
+
+At `678a755` the full locked serial suites, including real PTYs, reported **593 passes and three ignored on macOS arm64** and **598 passes and two ignored on Debian arm64**. At `2eac822` the locked word-expansion and POSIX boundary suites reported **151 passes on macOS** and **154 on Debian**. Formatting and strict locked Clippy passed on macOS. The target matrix and sign-off remain unchanged: SH-107 still lacks a complete mixed-syntax disposition, SH-461 still needs the independent privileged Darwin UID fixture, and the five Darwin byte-path exceptions remain unverified.
