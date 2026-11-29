@@ -685,3 +685,23 @@ fn deeply_sourced_return_crosses_the_old_counter_width() {
         );
     }
 }
+
+// §§2.2, 2.3.1 and 2.6: the replacement's trailing blank makes the next
+// unquoted word eligible, but a quoted or expanded spelling is not an alias.
+#[test]
+fn alias_eligibility_distinguishes_quoted_and_expanded_arguments() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+alias show='printf "<%s>\n" '
+alias token='matched'
+word=token
+show to\
+ken
+show 'token'
+show "$word"
+"#,
+        "<matched>\n<token>\n<token>\n",
+    );
+}

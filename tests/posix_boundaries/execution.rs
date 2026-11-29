@@ -341,3 +341,22 @@ printf 'parent:%s:%s\n' "$hidden" "${transient-unset}"
     );
     assert_eq!(fs::read(root.join("sub/log")).unwrap(), b"inherited\n");
 }
+
+// §§2.7 and 2.9.1.3: opening and closing descriptors without a utility
+// creates the file but does not persist the descriptor changes.
+#[test]
+fn commandless_redirects_create_output_without_changing_persistent_descriptors() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+exec 7>persistent
+value=kept 7>temporary 7>&-
+printf '%s' "$value" >&7
+printf 'live:%s\n' "$value"
+"#,
+        "live:kept\n",
+    );
+    assert_eq!(fs::read(home.path().join("persistent")).unwrap(), b"kept");
+    assert_eq!(fs::read(home.path().join("temporary")).unwrap(), b"");
+}

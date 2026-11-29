@@ -580,3 +580,19 @@ fn kill_listing_errors_do_not_write_signal_names() {
         assert!(output.stderr.starts_with(b"zledsh: kill: "), "{output:?}");
     }
 }
+
+// §§2.8.2 and 2.13: command substitution collects the status of its own
+// environment while the invoking shell retains its positional parameters.
+#[test]
+fn assignment_reports_substitution_status_without_leaking_positionals() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+set -- parent
+value=$(set -- child; printf '%s' "$1"; exit 17)
+printf '%s:%s:%s\n' "$?" "$value" "$1"
+"#,
+        "17:child:parent\n",
+    );
+}
