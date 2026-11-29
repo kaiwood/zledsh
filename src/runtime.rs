@@ -348,7 +348,7 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn parse(&self, source: &str, more_input: bool) -> Result<Script, ParseError> {
-        self.parse_at(source, more_input, 1)
+        self.parse_at(source, more_input, 1, None)
     }
 
     pub(crate) fn parse_at(
@@ -356,6 +356,7 @@ impl<'a> Invocation<'a> {
         source: &str,
         more_input: bool,
         first_line: usize,
+        continuation: Option<&mut syntax::ParseContinuation>,
     ) -> Result<Script, ParseError> {
         syntax::parse_with_aliases(
             source,
@@ -364,6 +365,7 @@ impl<'a> Invocation<'a> {
             self.source_encoding.clone(),
             self.character_locale().as_ref(),
             first_line,
+            continuation,
         )
     }
 
@@ -407,13 +409,14 @@ impl<'a> Invocation<'a> {
     ) -> Result<(), String> {
         let versions = self.fd_versions;
         let mut pending = String::new();
+        let mut continuation = syntax::ParseContinuation::default();
         let mut first_line = 1;
         let mut lines = source.split_inclusive('\n').peekable();
         while let Some(line) = lines.next() {
             let more_input = lines.peek().is_some();
             self.verbose_input_to(line, &self.updated_descriptors(descriptors, versions)[2]);
             pending.push_str(line);
-            match self.parse_at(&pending, more_input, first_line) {
+            match self.parse_at(&pending, more_input, first_line, Some(&mut continuation)) {
                 Ok(commands) => {
                     #[cfg(any(target_os = "macos", target_os = "linux"))]
                     if record_history && !commands.is_empty() {

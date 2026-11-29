@@ -355,6 +355,7 @@ fn run_input(
     interactive: bool,
 ) -> Result<u8, String> {
     let mut source = String::new();
+    let mut continuation = syntax::ParseContinuation::default();
     let mut first_line = 1;
     while !invocation.exited {
         let start = source.len();
@@ -377,7 +378,7 @@ fn run_input(
         if count == 0 && source.is_empty() {
             break;
         }
-        match invocation.parse_at(&source, count != 0, first_line) {
+        match invocation.parse_at(&source, count != 0, first_line, Some(&mut continuation)) {
             Ok(commands) => invocation.run(&commands, input),
             Err(syntax::ParseError::Incomplete(_)) if count != 0 => continue,
             Err(error) if interactive => {

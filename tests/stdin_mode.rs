@@ -71,6 +71,48 @@ fn parser_and_read_take_turns_consuming_the_same_pipe() {
 }
 
 #[test]
+fn multiline_compound_does_not_read_ahead_or_apply_aliases_early() {
+    let home = tempfile::tempdir().unwrap();
+    let source = br#"alias say='printf "old:%s\n"'
+{
+    :
+    read -r value
+    alias say='printf "new:%s\n"'
+    say "$value"
+}
+not shell syntax )
+say next
+"#;
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", home.path())
+            .current_dir(home.path()),
+        source,
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"old:not shell syntax )\nnew:next\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn incomplete_multiline_compound_keeps_its_eof_diagnostic_without_executing() {
+    let home = tempfile::tempdir().unwrap();
+    let output = run_with_pipe(
+        Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("LC_ALL", "C")
+            .current_dir(home.path()),
+        b"{\n    : > touched\n    printf unexpected\n",
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(output.stderr, b"zledsh: expected } after group\n");
+    assert!(!home.path().join("touched").exists());
+}
+
+#[test]
 fn read_in_command_mode_keeps_partial_input_but_returns_failure_at_eof() {
     let output = from_pipe(&["-c", "read word; exit"], b"partial");
     assert_eq!(output.status.code(), Some(1));

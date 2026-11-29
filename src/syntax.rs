@@ -131,6 +131,8 @@ pub(crate) enum ArrayIndex {
 
 #[derive(Clone)]
 struct Source<'a> {
+    text: &'a str,
+    continuation: Option<&'a ParseContinuation>,
     chars: Peekable<Chars<'a>>,
     offset: usize,
     physical_offset: usize,
@@ -159,6 +161,8 @@ struct Replacement<'a> {
 impl<'a> Source<'a> {
     fn new(source: &'a str, substitutions: Option<usize>) -> Self {
         Self {
+            text: source,
+            continuation: None,
             chars: source.chars().peekable(),
             offset: 0,
             physical_offset: 0,
@@ -368,6 +372,20 @@ impl From<&str> for ParseError {
 
 pub(crate) type Script = Vec<Statement>;
 
+/// Reuse only while appending to one input unit with an unchanged parse context.
+/// A complete unit or a final error resets the continuation.
+#[derive(Default)]
+pub(crate) struct ParseContinuation {
+    checked: usize,
+    prefixes: RefCell<HashMap<(usize, usize), ListPrefix>>,
+}
+
+struct ListPrefix {
+    end: usize,
+    line: usize,
+    script: Script,
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Statement {
     Located(usize, Box<Statement>),
@@ -434,7 +452,7 @@ pub(crate) struct CaseClause {
 
 #[cfg(test)]
 pub(crate) fn parse(source: &str) -> ParseResult<Script> {
-    parse_with_aliases(source, None, false, Default::default(), None, 1)
+    parse_with_aliases(source, None, false, Default::default(), None, 1, None)
 }
 
 pub(crate) fn parse_with_aliases(
@@ -444,19 +462,33 @@ pub(crate) fn parse_with_aliases(
     encoding: SourceEncoding,
     character_locale: Option<&Locale>,
     first_line: usize,
+    continuation: Option<&mut ParseContinuation>,
 ) -> ParseResult<Script> {
-    if source.as_bytes().contains(&0) {
-        return Err("shell source contains a NUL byte".into());
+    let checked = continuation.as_ref().map_or(0, |state| state.checked);
+    let result = if source.as_bytes()[checked..].contains(&0) {
+        Err("shell source contains a NUL byte".into())
+    } else {
+        let mut input = Source::new(source, Some(0));
+        input.line = first_line;
+        input.aliases = aliases;
+        input.more_input = more_input;
+        input.encoding = encoding;
+        input.character_locale = character_locale;
+        input.continuation = continuation.as_deref();
+        list(&mut input, &[], 0).and_then(|script| {
+            input.require_here_documents()?;
+            Ok(script)
+        })
+    };
+    if let Some(state) = continuation {
+        if more_input && matches!(result, Err(ParseError::Incomplete(_))) {
+            state.checked = source.len();
+        } else {
+            state.checked = 0;
+            state.prefixes.get_mut().clear();
+        }
     }
-    let mut input = Source::new(source, Some(0));
-    input.line = first_line;
-    input.aliases = aliases;
-    input.more_input = more_input;
-    input.encoding = encoding;
-    input.character_locale = character_locale;
-    let script = list(&mut input, &[], 0)?;
-    input.require_here_documents()?;
-    Ok(script)
+    result
 }
 
 fn blank(ch: char, encoded: bool) -> bool {
@@ -535,12 +567,71 @@ fn take_head(input: &mut Source<'_>) -> ParseResult<String> {
 }
 
 fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Script> {
+    // Alias text and substitution lookahead can have cursors and queued
+    // documents that do not belong to this physical input list.
+    let prefixes = input
+        .continuation
+        .filter(|_| {
+            !stops.is_empty()
+                && input.substitutions == Some(0)
+                && input.next_frame == 0
+                && input.pending_here.is_empty()
+        })
+        .map(|state| &state.prefixes);
+    // Without alias frames, a compound list has a unique physical start at this depth.
+    let key = (input.physical_offset, depth);
     let mut script = Vec::new();
+    let mut boundary = None;
+    if let Some(prefix) = prefixes.and_then(|prefixes| prefixes.borrow_mut().remove(&key)) {
+        input.chars = input.text[prefix.end..].chars().peekable();
+        input.offset = prefix.end;
+        input.physical_offset = prefix.end;
+        input.line = prefix.line;
+        script = prefix.script;
+        boundary = Some((prefix.end, prefix.line, script.len()));
+    }
+    let result = list_items(input, stops, depth, &mut script, |input, len| {
+        if prefixes.is_some()
+            && input.next_frame == 0
+            && input.text.as_bytes()[..input.physical_offset].ends_with(b"\n")
+        {
+            boundary = Some((input.physical_offset, input.line, len));
+        }
+    });
+    if input.more_input {
+        if let (Some(prefixes), Some((end, line, len))) = (prefixes, boundary) {
+            // With a required closing token, reaching EOF is also a retry.
+            // On final input the caller still supplies its own diagnostic.
+            if matches!(result, Err(ParseError::Incomplete(_)))
+                || result.is_ok() && input.peek().is_none()
+            {
+                script.truncate(len);
+                prefixes
+                    .borrow_mut()
+                    .insert(key, ListPrefix { end, line, script });
+                result?;
+                return Err(ParseError::Incomplete(
+                    "expected more input in compound command",
+                ));
+            }
+        }
+    }
+    result.map(|()| script)
+}
+
+fn list_items(
+    input: &mut Source<'_>,
+    stops: &[&str],
+    depth: usize,
+    script: &mut Script,
+    mut newline: impl FnMut(&Source<'_>, usize),
+) -> ParseResult<()> {
     loop {
         input.expand_aliases(true)?;
         skip_space(input)?;
         if input.next_if_eq(&'\n').is_some() {
             input.read_here_documents()?;
+            newline(input, script.len());
             continue;
         }
         if input.peek().is_none() {
@@ -584,11 +675,14 @@ fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Scr
             _ => return Err("expected a command separator".into()),
         }
         script.push(statement);
+        if separator == Some('\n') {
+            newline(input, script.len());
+        }
         if separator.is_none() {
             break;
         }
     }
-    Ok(script)
+    Ok(())
 }
 
 fn at_operator_stop(input: &mut Source<'_>, stops: &[&str]) -> ParseResult<bool> {
@@ -2086,5 +2180,62 @@ mod dollar_quote_tests {
             decode_dollar_quote(r"\x1b\001\377", &encoding, reject).unwrap(),
             b"\x1b\x01\xff"
         );
+    }
+}
+
+#[cfg(test)]
+mod continuation_tests {
+    use super::*;
+
+    #[test]
+    fn compound_prefix_advances_only_past_complete_statements_and_here_documents() {
+        let mut state = ParseContinuation::default();
+        let mut source = String::new();
+        for (line, saved_statements) in [
+            ("{\n", 0),
+            (":\n", 1),
+            ("cat <<END\n", 1),
+            (") }\n", 1),
+            ("END\n", 2),
+            ("printf '%s' \\\n", 2),
+            ("  continued\n", 3),
+        ] {
+            source.push_str(line);
+            assert!(matches!(
+                parse_with_aliases(
+                    &source,
+                    None,
+                    true,
+                    Default::default(),
+                    None,
+                    1,
+                    Some(&mut state)
+                ),
+                Err(ParseError::Incomplete(_))
+            ));
+            let prefixes = state.prefixes.get_mut();
+            assert_eq!(prefixes.len(), 1);
+            assert_eq!(
+                prefixes.values().next().unwrap().script.len(),
+                saved_statements
+            );
+        }
+        source.push_str("}\n");
+        let resumed = parse_with_aliases(
+            &source,
+            None,
+            false,
+            Default::default(),
+            None,
+            1,
+            Some(&mut state),
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(resumed).unwrap(),
+            serde_json::to_value(parse(&source).ok().unwrap()).unwrap()
+        );
+        assert!(state.prefixes.get_mut().is_empty());
     }
 }
