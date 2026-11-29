@@ -298,11 +298,16 @@ fn pathname_expansion_and_append_work_past_the_32_bit_offset_boundary() {
     assert_eq!(suffix, b"end");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn startup_is_suppressed_for_independent_real_and_effective_id_mismatches() {
     if unsafe { libc::geteuid() } != 0 {
-        return; // Run this fixture as root in an isolated Linux container.
+        assert!(
+            std::env::var_os("ZLEDSH_REQUIRE_IDENTITY_FIXTURE").is_none(),
+            "the identity fixture requires a privileged test launcher"
+        );
+        eprintln!("unverified: the identity fixture requires a privileged test launcher");
+        return;
     }
     let home = tempfile::tempdir().unwrap();
     fs::set_permissions(home.path(), fs::Permissions::from_mode(0o755)).unwrap();
@@ -324,11 +329,23 @@ fn startup_is_suppressed_for_independent_real_and_effective_id_mismatches() {
         // Never run the shell with effective root. Set only child credentials.
         unsafe {
             command.pre_exec(move || {
-                if libc::setgroups(0, std::ptr::null()) == -1
-                    || libc::setresgid(gid, 65534, 65534) == -1
-                    || libc::setresuid(uid, 65534, 65534) == -1
-                {
+                if libc::setgroups(0, std::ptr::null()) == -1 {
                     return Err(io::Error::last_os_error());
+                }
+                #[cfg(target_os = "linux")]
+                let dropped = libc::setresgid(gid, 65534, 65534) == 0
+                    && libc::setresuid(uid, 65534, 65534) == 0;
+                #[cfg(target_os = "macos")]
+                let dropped = libc::setregid(gid, 65534) == 0 && libc::setreuid(uid, 65534) == 0;
+                if !dropped {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::getuid() != uid
+                    || libc::geteuid() != 65534
+                    || libc::getgid() != gid
+                    || libc::getegid() != 65534
+                {
+                    return Err(io::Error::from_raw_os_error(libc::EPERM));
                 }
                 Ok(())
             });
