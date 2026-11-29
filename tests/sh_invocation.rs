@@ -299,6 +299,79 @@ fn pathname_expansion_and_append_work_past_the_32_bit_offset_boundary() {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+fn write_identity_startup_fixtures(home: &Path) {
+    fs::create_dir(home.join(".kward")).unwrap();
+    for (path, label) in [
+        (".kward/zledshrc", "config"),
+        (".zledshrc", "personal"),
+        ("env", "env"),
+    ] {
+        let path = home.join(path);
+        fs::write(&path, format!("printf '{label}\\n'\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+}
+
+// A member of two groups can exercise the GID-only case without root.
+// The copy remains owner-accessible only, and the target group is already
+// available to the account. The temporary directory removes the copy.
+#[cfg(target_os = "macos")]
+#[test]
+fn startup_is_suppressed_for_a_native_group_mismatch_without_root() {
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
+    assert!(count >= 0, "{}", io::Error::last_os_error());
+    let mut groups = vec![0; count as usize];
+    let count = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
+    assert!(count >= 0, "{}", io::Error::last_os_error());
+    groups.truncate(count as usize);
+    let group = groups.into_iter().find(|&group| group != 0 && group != gid);
+    let Some(group) =
+        group.filter(|_| unsafe { uid != 0 && uid == libc::geteuid() && gid == libc::getegid() })
+    else {
+        assert!(
+            std::env::var_os("ZLEDSH_REQUIRE_GROUP_FIXTURE").is_none(),
+            "the native group fixture needs a non-root account with a second group"
+        );
+        eprintln!(
+            "unverified: the native group fixture needs a non-root account with a second group"
+        );
+        return;
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    write_identity_startup_fixtures(home.path());
+    let candidate = home.path().join("zledsh");
+    fs::copy(shell_binary::path(), &candidate).unwrap();
+    fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::chown(&candidate, None, Some(group)).unwrap();
+    for (mode, effective_group, startup) in
+        [(0o700, gid, "config\npersonal\nenv\n"), (0o2700, group, "")]
+    {
+        fs::set_permissions(&candidate, fs::Permissions::from_mode(mode)).unwrap();
+        let out = Command::new(&candidate)
+            .current_dir(home.path())
+            .env_clear()
+            .env("HOME", home.path())
+            .env("LC_ALL", "C")
+            .env("PATH", "/usr/bin:/bin")
+            .env("ENV", "$HOME/env")
+            .args([
+                "-ic",
+                "/usr/bin/id -ru; /usr/bin/id -u; /usr/bin/id -rg; /usr/bin/id -g; printf '%s\\n' \"$-\"",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!("{startup}{uid}\n{uid}\n{gid}\n{effective_group}\nim\n").as_bytes()
+        );
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn startup_is_suppressed_for_independent_real_and_effective_id_mismatches() {
     if unsafe { libc::geteuid() } != 0 {
@@ -311,16 +384,7 @@ fn startup_is_suppressed_for_independent_real_and_effective_id_mismatches() {
     }
     let home = tempfile::tempdir().unwrap();
     fs::set_permissions(home.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    fs::create_dir(home.path().join(".kward")).unwrap();
-    for (path, label) in [
-        (".kward/zledshrc", "config"),
-        (".zledshrc", "personal"),
-        ("env", "env"),
-    ] {
-        let path = home.path().join(path);
-        fs::write(&path, format!("printf '{label}\\n'\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
-    }
+    write_identity_startup_fixtures(home.path());
     for (uid, gid) in [(65534, 65534), (0, 65534), (65534, 0)] {
         let mut command = shell(home.path());
         command.env("ENV", "$HOME/env").args([
