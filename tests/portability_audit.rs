@@ -1154,6 +1154,15 @@ fn pathname_collation_breaks_real_locale_ties_by_byte_order() {
         eprintln!("no supported UTF-8 collation fixture installed");
         return;
     };
+    // Darwin ignores soft hyphen; glibc gives these two unassigned code points
+    // equal weights. Establish the tie independently before testing the shell.
+    let (first, second) = if cfg!(target_os = "macos") {
+        ("ax", "a\u{ad}x")
+    } else {
+        ("a\u{378}x", "a\u{379}x")
+    };
+    let first_key = CString::new(first).unwrap();
+    let second_key = CString::new(second).unwrap();
     let locale_name = CString::new(locale).unwrap();
     let locale_handle = unsafe {
         libc::newlocale(
@@ -1166,18 +1175,15 @@ fn pathname_collation_breaks_real_locale_ties_by_byte_order() {
     let equal = unsafe {
         let previous = libc::uselocale(locale_handle);
         assert!(!previous.is_null());
-        let order = libc::strcoll(c"ax".as_ptr(), c"a\u{ad}x".as_ptr());
+        let order = libc::strcoll(first_key.as_ptr(), second_key.as_ptr());
         libc::uselocale(previous);
         libc::freelocale(locale_handle);
         order
     };
-    assert_eq!(
-        equal, 0,
-        "{locale}: soft hyphen should have no collation weight"
-    );
+    assert_eq!(equal, 0, "{locale}: fixture names should collate equally");
 
     let home = tempfile::tempdir().unwrap();
-    for name in ["ax", "a\u{ad}x"] {
+    for name in [first, second] {
         OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1191,5 +1197,5 @@ fn pathname_collation_breaks_real_locale_ties_by_byte_order() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
-    assert_eq!(output.stdout, "<ax>\n<a\u{ad}x>\n".as_bytes());
+    assert_eq!(output.stdout, format!("<{first}>\n<{second}>\n").as_bytes());
 }
