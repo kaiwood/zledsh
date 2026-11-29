@@ -172,7 +172,7 @@ Use `<<'EOF'` to keep the body literal, or `<<-EOF` to strip leading tabs, not s
 
 Unquoted `~` and `cd` with no operand use the current `HOME`, not the login database, and accept native pathname bytes. Interactive startup uses the launch environment’s `HOME` to find rc files; the `%~` prompt abbreviation uses the current `HOME` as text. An explicit `~login` looks up that account’s initial directory. In assignments, both tilde forms work just after `=` or an unquoted `:`, as in `PATH=~/bin:~root/bin`. Unknown logins and quoted tildes stay literal. A backslash-newline continuation does not break a tilde prefix.
 
-Use `${#value}` to get a value’s character count. `${value:=default}` sets and substitutes the default if `value` is unset or empty; `${value:?message}` reports an error instead and exits a non-interactive shell. Without the colon, these operators test only for an unset parameter. Quote text inside an operator word when it should stay together, as in `${value:-"two words"}`.
+Use `${#value}` to get a value’s character count. `${#}` is the argument count and can itself take a modifier, as in `${#:-0}`. `${value:=default}` sets and substitutes the default if `value` is unset or empty; `${value:?message}` reports an error instead and exits a non-interactive shell. Without the colon, these operators test only for an unset parameter. Quote text inside an operator word when it should stay together, as in `${value:-"two words"}`.
 
 `${value#pattern}` removes the shortest matching prefix and `${value%pattern}` removes the shortest matching suffix. Use `##` or `%%` for the longest match. With no match, the value is unchanged. Quote the pattern itself to make its metacharacters literal, as in `${value#"*"}`.
 

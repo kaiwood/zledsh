@@ -349,26 +349,18 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
                 );
                 return Ok(());
             }
-            if input.next_if_eq(&'#').is_some() {
-                skip_continuations(input)?;
-                if input.next_if_eq(&'}').is_none() {
-                    let name = parameter_name(input)?.ok_or("expected a parameter after ${#")?;
-                    input
-                        .next_if_eq(&'}')
-                        .ok_or("expected } after parameter length")?;
+            if input.peek() == Some(&'#') {
+                let mut length = input.clone();
+                length.next();
+                skip_continuations(&mut length)?;
+                // `${#p}` needs a closing brace immediately after p. Otherwise
+                // the hash can be the parameter in a modification such as `${#:-x}`.
+                let name = parameter_name(&mut length)?;
+                if let Some(name) = name.filter(|_| length.next_if_eq(&'}').is_some()) {
+                    *input = length;
                     word.push(Part::Length(name), quoted);
-                } else {
-                    word.push(
-                        Part::Variable {
-                            name: "#".into(),
-                            default: None,
-                            if_empty: false,
-                            operator: ParameterOperator::Default,
-                        },
-                        quoted,
-                    );
+                    return Ok(());
                 }
-                return Ok(());
             }
             let name = parameter_name(input)?.ok_or("unsupported braced parameter")?;
             if input.next_if_eq(&'[').is_some() {

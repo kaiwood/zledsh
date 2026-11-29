@@ -836,3 +836,16 @@ show "$((printf separated)
         "argc=3\n<3>\n<right>\n<portable>\nargc=1\n<separated>\n",
     );
 }
+
+// XCU 2.6.2: '#' is itself a parameter, not just the string-length prefix.
+#[test]
+fn count_parameter_modifiers_are_distinct_from_string_length() {
+    assert_expansion(
+        r#"set -- 1 2 3 4 5 6 7 8 9 10
+show "${#}" "${##}" "${#-default}" "${#:-default}" "${#+alternate}" "${#:+alternate}"
+set --
+show "${#?unreachable}" "${#:+zero-is-set}" "${#-$(printf 'should not run' >&2)}""#,
+        &[],
+        "argc=6\n<10>\n<2>\n<10>\n<10>\n<alternate>\n<alternate>\nargc=3\n<0>\n<zero-is-set>\n<0>\n",
+    );
+}
