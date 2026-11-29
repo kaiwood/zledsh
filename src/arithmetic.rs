@@ -123,11 +123,15 @@ pub(crate) fn cannot_parse_prefix(prefix: &str) -> bool {
 
 // Whitespace-bounded operands in a literal after an opaque expansion cannot
 // merge with that expansion or acquire an operator between them.
-pub(crate) fn has_adjacent_literal_operands(text: &str) -> bool {
+pub(crate) fn has_adjacent_literal_operands(text: &str, at_end: bool) -> bool {
     let Some(start) = text.find(|ch: char| ch.is_ascii_whitespace()) else {
         return false;
     };
-    let end = text.rfind(|ch: char| ch.is_ascii_whitespace()).unwrap();
+    let end = if at_end {
+        text.len()
+    } else {
+        text.rfind(|ch: char| ch.is_ascii_whitespace()).unwrap()
+    };
     let mut previous = false;
     text[start..end].split_ascii_whitespace().any(|word| {
         let operand = matches!(token(word), Ok((Token::Name(_) | Token::Number(_), "")));

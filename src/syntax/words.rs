@@ -530,10 +530,10 @@ fn rejects_arithmetic_syntax(expression: &Word) -> bool {
             },
             ..,
         ] if crate::arithmetic::cannot_parse_prefix(prefix) => true,
-        parts => parts.iter().skip(1).any(|part| {
+        parts => parts.iter().enumerate().skip(1).any(|(index, part)| {
             matches!(
                 &part.kind,
-                Part::Literal(text) if crate::arithmetic::has_adjacent_literal_operands(text)
+                Part::Literal(text) if crate::arithmetic::has_adjacent_literal_operands(text, index + 1 == parts.len())
             )
         }),
     }
