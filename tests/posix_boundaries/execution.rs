@@ -394,3 +394,23 @@ fn hash_reports_a_missing_utility_without_adding_an_entry() {
         "{output:?}"
     );
 }
+
+// XSH exec() may reject an argument vector above the host ARG_MAX. Build
+// the value inside the shell so launching the fixture does not hit the limit.
+#[test]
+fn exec_argument_limit_reports_failure_without_stopping_the_shell() {
+    let home = tempfile::tempdir().unwrap();
+    let arg_max = usize::try_from(unsafe { libc::sysconf(libc::_SC_ARG_MAX) }).unwrap();
+    let rounds = arg_max.next_power_of_two().trailing_zeros() + 1;
+    let source = format!(
+        "x=a; {} /usr/bin/true \"$x\"; result=$?; printf 'continued:%s' \"$result\"",
+        "x=$x$x;".repeat(rounds as usize),
+    );
+    let output = shell(home.path()).args(["-c", &source]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"continued:126", "{output:?}");
+    assert!(
+        output.stderr.starts_with(b"zledsh: /usr/bin/true:"),
+        "{output:?}"
+    );
+}
