@@ -391,7 +391,7 @@ fn skip_newlines(input: &mut Source<'_>) -> ParseResult<()> {
     }
 }
 
-fn command_label(start: Source<'_>, end: usize) -> String {
+fn command_label(start: Source<'_>, end: usize) -> Vec<u8> {
     let encoding = start.encoding.clone();
     let mut width = end - start.offset;
     let text: String = start
@@ -404,7 +404,9 @@ fn command_label(start: Source<'_>, end: usize) -> String {
         })
         .collect();
     // Nonblank whitespace, such as a vertical tab, can be literal word data.
-    String::from_utf8_lossy(&encoding.decode(text.trim_end_matches([' ', '\t', '\n']))).into_owned()
+    encoding
+        .decode(text.trim_end_matches([' ', '\t', '\n']))
+        .into_owned()
 }
 
 fn statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {

@@ -235,7 +235,7 @@ pub(crate) struct Stage {
     pub exec: Exec,
     pub streams: [FdAction; crate::SHELL_FDS],
     pub worker_state: Option<OwnedFd>,
-    pub label: String,
+    pub label: Vec<u8>,
     pub missing: Vec<u8>,
     pub failed: Vec<u8>,
 }

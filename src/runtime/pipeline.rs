@@ -2,6 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, BufRead};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
 
 use super::descriptors::{Descriptor, Descriptors, closed_stdio, inherited_descriptors, stage};
@@ -194,7 +195,7 @@ impl<'a> Invocation<'a> {
     pub(super) fn start_async(
         &mut self,
         statement: &Statement,
-        label: &str,
+        label: &[u8],
         original: &Descriptors,
     ) -> io::Result<u8> {
         if self.agent_command() {
@@ -337,9 +338,9 @@ impl<'a> Invocation<'a> {
         }
         child.label = argv
             .iter()
-            .map(|arg| arg.as_ref().to_string_lossy())
+            .map(|arg| arg.as_ref().as_bytes())
             .collect::<Vec<_>>()
-            .join(" ");
+            .join(b" ".as_slice());
         self.start_stages(vec![child], false)
             .unwrap_or_else(|error| {
                 self.report(&descriptors[2], &format!("{name}: {error}"));

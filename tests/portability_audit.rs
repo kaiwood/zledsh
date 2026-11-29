@@ -1113,3 +1113,33 @@ command -v -- "$1" || exit 99
     assert_eq!(out.stdout, expected);
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+#[test]
+fn wait_selects_native_job_names_by_prefix_and_substring() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let home = tempfile::tempdir().unwrap();
+    // Distinct source bytes that render identically as lossy UTF-8 must not
+    // make the selectors ambiguous. Exercise both pipeline and AND-OR labels.
+    let source = [
+        b"( : caf\xe9; exit 17 ) &\n( : caf\xff; exit 19 ) &\n".as_slice(),
+        b"wait '%( : caf\xe9'; printf 'prefix:%s\\n' \"$?\"\n",
+        b"wait '%?caf\xff'; printf 'substring:%s\\n' \"$?\"\n",
+        b": log\xe9 && (exit 23) &\n: log\xff && (exit 29) &\n",
+        b"wait '%?log\xff'; printf 'async:%s\\n' \"$?\"\n",
+        b"wait '%: log\xe9'; printf 'async-prefix:%s\\n' \"$?\"\n",
+    ]
+    .concat();
+    let out = shell(home.path())
+        .env("LC_ALL", "C")
+        .arg("-c")
+        .arg(std::ffi::OsStr::from_bytes(&source))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"prefix:17\nsubstring:19\nasync:29\nasync-prefix:23\n"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

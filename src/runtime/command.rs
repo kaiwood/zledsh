@@ -263,6 +263,7 @@ impl<'a> Invocation<'a> {
                 | "getopts"
                 | "alias"
                 | "hash"
+                | "wait"
                 | ":"
         ) {
             Vec::new()
@@ -775,7 +776,7 @@ impl<'a> Invocation<'a> {
                             descriptors[1].write(text)
                         }),
                         "wait" => jobs.wait_background(
-                            args,
+                            &argv[1..],
                             self.options.interactive
                                 && self.options.notify
                                 && self.options.monitor.unwrap_or(false),

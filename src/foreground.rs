@@ -1,4 +1,6 @@
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 
 use crate::process::{Outcome, Pipeline, Stage};
 
@@ -132,7 +134,7 @@ impl Foreground {
         Ok(0)
     }
 
-    fn add(&mut self, pipeline: Pipeline, modes: Option<libc::termios>, label: String) -> usize {
+    fn add(&mut self, pipeline: Pipeline, modes: Option<libc::termios>, label: Vec<u8>) -> usize {
         let id = self.next;
         self.next += 1;
         self.activity += 1;
@@ -224,7 +226,7 @@ impl Foreground {
         } else {
             selectors
                 .iter()
-                .map(|selector| self.select(Some(selector), true))
+                .map(|selector| self.select(Some(selector.as_bytes()), true))
                 .collect::<io::Result<Vec<_>>>()?
         };
         let mut output = String::new();
@@ -268,12 +270,12 @@ impl Foreground {
         (current, newest(current))
     }
 
-    fn select(&self, selector: Option<&str>, include_done: bool) -> io::Result<usize> {
+    fn select(&self, selector: Option<&[u8]>, include_done: bool) -> io::Result<usize> {
         let eligible = |job: &Job| include_done || job.done.is_none();
         let index = match selector {
-            None | Some("%" | "%+" | "%%" | "%-") => {
+            None | Some(b"%" | b"%+" | b"%%" | b"%-") => {
                 let (current, previous) = self.current_jobs();
-                if selector == Some("%-") {
+                if selector == Some(b"%-") {
                     previous
                 } else {
                     current
@@ -281,14 +283,18 @@ impl Foreground {
             }
             Some(value)
                 if value
-                    .strip_prefix('%')
-                    .is_some_and(|text| !text.bytes().all(|byte| byte.is_ascii_digit())) =>
+                    .strip_prefix(b"%")
+                    .is_some_and(|text| !text.iter().all(u8::is_ascii_digit)) =>
             {
                 let text = &value[1..];
                 let mut matches = self.jobs.iter().enumerate().filter(|(_, job)| {
                     eligible(job)
-                        && if let Some(needle) = text.strip_prefix('?') {
-                            !needle.is_empty() && job.label.contains(needle)
+                        && if let Some(needle) = text.strip_prefix(b"?") {
+                            !needle.is_empty()
+                                && job
+                                    .label
+                                    .windows(needle.len())
+                                    .any(|window| window == needle)
                         } else {
                             job.label.starts_with(text)
                         }
@@ -304,10 +310,14 @@ impl Foreground {
             }
             Some(value) => self.jobs.iter().rposition(|job| {
                 eligible(job)
-                    && if let Some(number) = value.strip_prefix('%') {
-                        number.parse::<usize>() == Ok(job.id)
+                    && if let Some(number) = value.strip_prefix(b"%") {
+                        std::str::from_utf8(number)
+                            .ok()
+                            .and_then(|n| n.parse().ok())
+                            == Some(job.id)
                     } else {
-                        value.parse::<libc::pid_t>() == Ok(job.pipeline.last_pid())
+                        std::str::from_utf8(value).ok().and_then(|n| n.parse().ok())
+                            == Some(job.pipeline.last_pid())
                     }
             }),
         };
@@ -316,7 +326,7 @@ impl Foreground {
 
     pub fn signal_target(&mut self, selector: &str) -> io::Result<libc::pid_t> {
         self.refresh()?;
-        let index = self.select(Some(selector), false)?;
+        let index = self.select(Some(selector.as_bytes()), false)?;
         let job = &self.jobs[index];
         // Non-job-control jobs can have a private group for bookkeeping,
         // but their job IDs denote a process, not the group.
@@ -329,7 +339,7 @@ impl Foreground {
     pub fn background(&mut self, selector: Option<&str>) -> io::Result<Option<String>> {
         self.refresh()?;
         let index = match selector {
-            Some(selector) => self.select(Some(selector), false)?,
+            Some(selector) => self.select(Some(selector.as_bytes()), false)?,
             None => self
                 .jobs
                 .iter()
@@ -347,14 +357,21 @@ impl Foreground {
         self.activity += 1;
         job.activity = self.activity;
         self.last_background = Some(job.pipeline.last_pid());
-        Ok(Some(format!("[{}] {}\n", job.id, job.label)))
+        Ok(Some(format!("[{}] {}\n", job.id, job.display_label())))
     }
 
-    pub fn wait_background(&mut self, selectors: &[String], notify: bool) -> io::Result<u8> {
+    pub fn wait_background(
+        &mut self,
+        selectors: &[impl AsRef<OsStr>],
+        notify: bool,
+    ) -> io::Result<u8> {
         self.refresh()?;
-        if let Some((_, selectors)) = selectors.split_first().filter(|(flag, _)| *flag == "-n") {
+        if let Some((_, selectors)) = selectors
+            .split_first()
+            .filter(|(flag, _)| flag.as_ref() == "-n")
+        {
             let selectors = match selectors {
-                [flag, rest @ ..] if flag == "--" => rest,
+                [flag, rest @ ..] if flag.as_ref() == "--" => rest,
                 _ => selectors,
             };
             let candidates = if selectors.is_empty() {
@@ -362,13 +379,15 @@ impl Foreground {
             } else {
                 selectors
                     .iter()
-                    .filter_map(|selector| self.select(Some(selector), true).ok())
+                    .filter_map(|selector| {
+                        self.select(Some(selector.as_ref().as_bytes()), true).ok()
+                    })
                     .collect()
             };
             return self.wait_next(&candidates, notify);
         }
         let selectors = match selectors {
-            [flag, rest @ ..] if flag == "--" => rest,
+            [flag, rest @ ..] if flag.as_ref() == "--" => rest,
             _ => selectors,
         };
         let mut status = 0;
@@ -380,7 +399,7 @@ impl Foreground {
             }
         } else {
             for selector in selectors {
-                match self.select(Some(selector), true) {
+                match self.select(Some(selector.as_ref().as_bytes()), true) {
                     Ok(index) => match self.wait_job(index, notify)? {
                         Ok(code) => status = code,
                         Err(signal) => return Ok(128 + signal),
@@ -517,7 +536,7 @@ impl Foreground {
     ) -> io::Result<u8> {
         self.refresh()?;
         let index = match selector {
-            Some(selector) => self.select(Some(selector), false)?,
+            Some(selector) => self.select(Some(selector.as_bytes()), false)?,
             None => self
                 .jobs
                 .iter()
@@ -529,7 +548,7 @@ impl Foreground {
         };
         let terminal = self.terminal()?;
         let job = &mut self.jobs[index];
-        announce(&format!("{}\n", job.label))?;
+        announce(&format!("{}\n", job.display_label()))?;
         if let Some(modes) = job.modes {
             set_attributes(&modes)?;
         }
@@ -547,7 +566,7 @@ impl Foreground {
         terminal: ShellTerminal,
         cancel_on_stop: bool,
         notify: bool,
-        label: String,
+        label: Vec<u8>,
     ) -> io::Result<u8> {
         let outcome = loop {
             if notify {
@@ -635,12 +654,16 @@ struct Job {
     done: Option<(u8, Option<libc::c_int>)>,
     notified: bool,
     stop_notice: bool,
-    label: String,
+    label: Vec<u8>,
     asynchronous: bool,
     monitored: bool,
 }
 
 impl Job {
+    fn display_label(&self) -> std::borrow::Cow<'_, str> {
+        String::from_utf8_lossy(&self.label)
+    }
+
     fn listing_pid(&self) -> libc::pid_t {
         match (self.monitored, self.pipeline.group) {
             (true, Some(group)) => group,
@@ -660,7 +683,11 @@ impl Job {
         } else {
             String::new()
         };
-        format!("[{}] {marker} {pid}{state} {}", self.id, self.label)
+        format!(
+            "[{}] {marker} {pid}{state} {}",
+            self.id,
+            self.display_label()
+        )
     }
 
     fn resume(&mut self) -> io::Result<()> {
@@ -671,13 +698,13 @@ impl Job {
     }
 }
 
-fn job_label(stages: &[Stage]) -> String {
+fn job_label(stages: &[Stage]) -> Vec<u8> {
     stages
         .iter()
-        .map(|stage| stage.label.as_str())
+        .map(|stage| stage.label.as_slice())
         .filter(|label| !label.is_empty())
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join(b" | ".as_slice())
 }
 
 fn job_marker(index: usize, current: Option<usize>, previous: Option<usize>) -> char {

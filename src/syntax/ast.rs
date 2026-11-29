@@ -5,7 +5,7 @@ pub(crate) struct Command {
     pub line: usize,
     pub words: Vec<Word>,
     pub background: bool,
-    pub job_label: String,
+    pub job_label: Vec<u8>,
     pub redirects: Vec<Redirect>,
     #[serde(with = "crate::stack")]
     pub compound: Option<Box<Statement>>,
@@ -149,7 +149,7 @@ pub(crate) enum Statement {
         body: Script,
     },
     Negated(#[serde(with = "crate::stack")] Box<Statement>),
-    Async(#[serde(with = "crate::stack")] Box<Statement>, String),
+    Async(#[serde(with = "crate::stack")] Box<Statement>, Vec<u8>),
     AndOr {
         #[serde(with = "crate::stack")]
         first: Box<Statement>,
