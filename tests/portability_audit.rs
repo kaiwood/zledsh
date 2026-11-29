@@ -639,13 +639,8 @@ fn posix_source_stays_byte_oriented_after_switching_expansion_to_utf8() {
     assert!(out.stderr.is_empty(), "{out:?}");
 }
 
-#[test]
-fn legacy_source_bytes_follow_startup_lc_ctype_across_input_modes_and_workers() {
-    use std::io::Write;
-    use std::os::unix::ffi::OsStrExt;
-    use std::process::Stdio;
-
-    let locale = ["en_US.ISO8859-1", "en_US.iso88591"]
+fn installed_latin1_locale() -> Option<&'static str> {
+    ["en_US.ISO8859-1", "en_US.iso88591"]
         .into_iter()
         .find(|name| {
             let name = std::ffi::CString::new(*name).unwrap();
@@ -657,8 +652,74 @@ fn legacy_source_bytes_follow_startup_lc_ctype_across_input_modes_and_workers() 
             }
             unsafe { libc::freelocale(handle) };
             true
-        });
-    let Some(locale) = locale else {
+        })
+}
+
+#[test]
+fn eval_joins_native_source_and_retains_status_and_state() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let latin1 = installed_latin1_locale();
+    if latin1.is_none() {
+        eprintln!("no ISO-8859-1 LC_CTYPE fixture installed");
+    }
+    for locale in [Some("C"), latin1].into_iter().flatten() {
+        let home = tempfile::tempdir().unwrap();
+        let out = shell(home.path())
+            .env("LC_ALL", locale)
+            .env("PATH", "/usr/bin:/bin")
+            .args([
+                "-c",
+                r#"eval 'value="left' "$1" 'right"; printf "<%s>" "$value"; (exit 19)'
+result=$?
+printf '[%s]' "$value"
+exit "$result""#,
+                "fixture",
+            ])
+            .arg(std::ffi::OsStr::from_bytes(b"\xe9"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(19), "{locale}: {out:?}");
+        assert_eq!(
+            out.stdout, b"<left \xe9 right>[left \xe9 right]",
+            "{locale}"
+        );
+        assert!(out.stderr.is_empty(), "{locale}: {out:?}");
+    }
+}
+
+#[test]
+fn eval_rejects_invalid_source_in_a_utf8_locale() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Some(locale) = installed_utf8_locale() else {
+        eprintln!("no supported UTF-8 LC_CTYPE fixture installed");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .env("LC_ALL", locale)
+        .args(["-c", r#"eval "$1"; printf unexpected"#, "fixture"])
+        .arg(std::ffi::OsStr::from_bytes(b": > marker; printf '\xe9'"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains("eval:") && error.contains("UTF-8"),
+        "{out:?}"
+    );
+    assert!(!home.path().join("marker").exists());
+}
+
+#[test]
+fn legacy_source_bytes_follow_startup_lc_ctype_across_input_modes_and_workers() {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Stdio;
+
+    let Some(locale) = installed_latin1_locale() else {
         eprintln!("no ISO-8859-1 LC_CTYPE fixture installed");
         return;
     };

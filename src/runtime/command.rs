@@ -257,7 +257,7 @@ impl<'a> Invocation<'a> {
         }
         let text_args = if matches!(
             name,
-            "exec" | "export" | "cd" | "set" | "readonly" | "read" | ":"
+            "exec" | "export" | "cd" | "set" | "readonly" | "read" | "eval" | ":"
         ) {
             Vec::new()
         } else {
@@ -367,11 +367,13 @@ impl<'a> Invocation<'a> {
                 }
             }
             "eval" => {
-                let text = args.join(" ");
-                let encoded = self
-                    .source_encoding
-                    .encode(text.as_bytes())
-                    .expect("UTF-8 eval arguments");
+                let text = argv[1..].join(OsStr::new(" "));
+                let Ok(encoded) = self.source_encoding.encode(text.as_encoded_bytes()) else {
+                    self.report(&descriptors[2], "eval: source must be UTF-8");
+                    self.status = 2;
+                    self.special_builtin_error(direct_special);
+                    return;
+                };
                 if !self.run_nested(name, &encoded, input, &descriptors) {
                     self.special_builtin_error(direct_special);
                 }

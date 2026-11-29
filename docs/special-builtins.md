@@ -15,7 +15,7 @@ This inventory uses the individual utility clauses in [POSIX.1-2024 §2.15](http
 
 - **`break`** and **`continue`** take an optional positive decimal count and produce no output. An invalid count is an error. Behavior outside a loop is unspecified.
 - **`:`** accepts any operands, including `--`. It produces no output and returns zero after expansion and redirection succeed.
-- **`eval`** joins its operands with spaces and executes the result. It returns the executed command's status (zero for empty input); a nonzero command status is not itself an `eval` utility error.
+- **`eval`** joins its native-byte operands with single spaces and parses the result in the startup source encoding. It returns the executed command's status (zero for empty input); a nonzero command status is not itself an `eval` utility error.
 - **`exit`** terminates the current shell environment with its operand or the last status. **`return`** stops the current function or dot script with its operand or the current status. Neither prints output. The audit does not require a specific result for unspecified operands or a `return` outside a function or dot script.
 - **`shift`** takes an optional unsigned count (default 1) and produces no output. An invalid or excessive count is diagnosed; zledsh chooses to exit for a direct noninteractive error.
 - **`times`** takes no operands and prints two pairs of CPU time values. A write error returns nonzero if execution continues.
