@@ -531,7 +531,7 @@ fn ask(
                     compound: None,
                 };
                 invocation.run_pipeline(&[command], input);
-                history.record(&format!("cd {}", crate::runtime::quote_value(&directory)));
+                history.record(format!("cd {}", crate::runtime::quote_value(&directory)));
             }
             show_answer(&answer);
             Ok(draft)

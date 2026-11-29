@@ -179,7 +179,7 @@ impl History {
             } else {
                 len - 1
             }),
-            |value| select(value),
+            &select,
         )?;
         let last = last.map_or(Ok(if list { len - 1 } else { first }), |value| {
             select(value)
