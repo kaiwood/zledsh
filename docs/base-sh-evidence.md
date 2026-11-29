@@ -179,3 +179,20 @@ Formatting and strict locked Clippy passed on macOS. Full locked serial regressi
 Full locked serial regressions with real PTYs at `9e9e897`: macOS arm64 **593 passed, two ignored**; Debian arm64 **597 passed, two ignored**. At `a44211c`, the focused `posix_boundaries` and `word_expansion` suites passed on both targets (151 macOS; 154 Debian); formatting and strict locked Clippy passed on macOS. Scratch debug installs using `cargo install --debug --locked` at `a8e5386` passed the isolated `sh` entry probe and the real-PTY `plainprompt` probe on both targets. Those are installed entry checks, not the full installed release suite.
 
 The target matrix is unchanged. The checklist, locale/permission record, and installed-entry evidence are tracked; the Section 2 exit gate remains open for SH-107, a privileged Darwin run of SH-461, and the five Darwin native-byte fixtures on a filesystem that can represent the test names. The strict commands in Recheck G distinguish these missing or unavailable preconditions from a pass.
+
+### Recheck I
+
+- **SH-107, closing delimiter:** `$((emit $v with two))` failed as arithmetic even though `with` and `two` are complete adjacent operands. `d57b806` uses the closing delimiter as a token boundary in the final literal, without treating the edges of an earlier opaque expansion as fixed. The expanded regression checks both spellings, with and without a blank before `))`, and keeps the surrounding dynamic arithmetic check. The focused arithmetic tests passed on Darwin; the complete word-expansion and boundary suites passed on Debian (154 tests). This verifies the reproduced boundary, not every mixed form.
+- **SH-461, Darwin GID-only mismatch verified:** The [Issue 8 `sh` OPTIONS](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html#tag_20_110_04) permit rejecting `-i` for a credential mismatch; zledsh continues interactively without reading startup files. `9037d46` and `8cd34da` verify that behavior with an owner-only, temporary set-group-ID copy of the shell, using a group the unprivileged caller already belongs to. The witness confirms real and effective UIDs remain equal, GIDs differ, and neither rc file nor `ENV` runs. The matching-ID control loads all three. This is native Darwin evidence, not a mocked credential. The Debian strict identity regression passed again. An independent Darwin UID mismatch still requires the privileged fixture in Recheck G.
+
+To rerun the Darwin group case, use a non-root account with a supplementary group and a `TMPDIR` on a filesystem that honors set-group-ID executable mode:
+
+```sh
+cargo test --locked --test sh_invocation \
+  startup_is_suppressed_for_a_native_group_mismatch_without_root \
+  -- --ignored --exact --nocapture
+```
+
+The target matrix, the five Darwin byte-path exceptions, and the Section 2 exit gate are unchanged.
+
+At `8cd34da`, formatting and strict locked Clippy passed on macOS. The full locked serial regression suite, including real PTYs, reported 593 passes and three ignored on macOS and 598 passes and two ignored on Debian arm64. The extra macOS ignored fixture is the opt-in GID test above; its separate selection passed and is not included in the full-suite pass total.
