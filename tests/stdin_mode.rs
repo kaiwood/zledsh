@@ -20,6 +20,28 @@ fn run_with_pipe(command: &mut Command, input: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+// The invocation-mode cases may exit without reading stdin. Fill this pipe
+// before spawning so the parent never races the child to write the input.
+fn run_with_prefilled_pipe(command: &mut Command, input: &[u8]) -> Output {
+    assert!(
+        input.len() <= 512,
+        "input must fit in a POSIX pipe without a reader consuming it"
+    );
+    let mut fds = [-1; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    // SAFETY: pipe returned two distinct, newly owned descriptors.
+    let [read, mut write] = fds.map(|fd| unsafe { std::fs::File::from_raw_fd(fd) });
+    for end in [&read, &write] {
+        assert_eq!(
+            unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) },
+            0
+        );
+    }
+    write.write_all(input).unwrap();
+    drop(write);
+    command.stdin(read).output().unwrap()
+}
+
 #[test]
 fn invocation_modes_respect_operand_and_stdin_boundaries() {
     let dir = tempfile::tempdir().unwrap();
@@ -38,16 +60,16 @@ fn invocation_modes_respect_operand_and_stdin_boundaries() {
         command
     };
     for args in [&["-c", ""][..], &["comments"]] {
-        let output = run_with_pipe(shell().args(args), b"printf unexpected\n");
+        let output = run_with_prefilled_pipe(shell().args(args), b"printf unexpected\n");
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
     }
-    let output = run_with_pipe(shell().args(["-", "script", "argument"]), b"\n");
+    let output = run_with_prefilled_pipe(shell().args(["-", "script", "argument"]), b"\n");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"<script:argument>");
     assert!(output.stderr.is_empty());
-    let output = run_with_pipe(
+    let output = run_with_prefilled_pipe(
         shell().args(["-c", "printf '%s:%s' \"$0\" \"$#\""]),
         b"printf unexpected\n",
     );
