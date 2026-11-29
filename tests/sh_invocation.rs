@@ -620,6 +620,45 @@ printf '%s:%s\n' "$-" "$1"
     }
 }
 
+// Issue 8 sh OPTIONS and set -o nolog (User Portability).
+#[test]
+fn nolog_toggles_at_invocation_and_through_set() {
+    let home = tempfile::tempdir().unwrap();
+    let script = r#"
+set -o
+set -o nolog
+set -o
+saved=$(set +o)
+set +o nolog
+set -o
+eval "$saved"
+set +o
+printf 'flags:%s\n' "$-"
+"#;
+    for (options, initial) in [
+        (&[][..], "nolog off"),
+        (&["-o", "nolog"][..], "nolog on"),
+        (&["-o", "nolog", "+o", "nolog"][..], "nolog off"),
+    ] {
+        let out = shell(home.path())
+            .args(options)
+            .args(["-ec", script])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let lines: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains("nolog") || line.starts_with("flags:"))
+            .collect();
+        assert_eq!(
+            lines,
+            [initial, "nolog on", "nolog off", "set -o nolog", "flags:e"]
+        );
+    }
+}
+
 #[test]
 fn monitor_and_notify_named_and_short_options_share_state() {
     let home = tempfile::tempdir().unwrap();

@@ -171,6 +171,27 @@ fn history_status_does_not_record_controls_and_respects_the_limit() {
 }
 
 #[test]
+fn nolog_does_not_suppress_function_definitions_in_history() {
+    let mut tty = Terminal::start("nolog> ", &[], |_| {});
+    tty.expect("nolog> ");
+    for source in [
+        "set -o nolog",
+        "enabled() { :; }",
+        "set +o nolog",
+        "disabled() { :; }",
+        "fc -ln 2 4 > listed",
+    ] {
+        tty.send(&format!("{source}\n"));
+        tty.expect("\x1b[?2004hnolog> ");
+    }
+    assert_eq!(
+        fs::read_to_string(tty.home().join("listed")).unwrap(),
+        "\tenabled() { :; }\n\tset +o nolog\n\tdisabled() { :; }\n"
+    );
+    tty.finish();
+}
+
+#[test]
 fn fc_lists_numbered_history_and_respects_private_mode() {
     let mut tty = Terminal::start("fc> ", &[], |_| {});
     tty.expect("fc> ");
