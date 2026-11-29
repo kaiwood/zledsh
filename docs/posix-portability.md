@@ -5,9 +5,8 @@ This is an inventory of shell-facing requirements, not a claim that zledsh or th
 ## User Portability
 
 - [`sh` startup and history](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html): interactive `ENV`, numbered history, `HISTFILE`, and `HISTSIZE` already have coverage. Audit the precise startup and history rules separately; do not infer full coverage from the existing editor.
-- [`fc`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/fc.html): history listing is implemented (`-l`, `-n`, `-r`, and selectors). Editing and replay remain unimplemented, including `FCEDIT`, redirection scope, and how replay handles zledsh's agent requests. The external-editor shortcut does not implement `fc`.
-- [Interactive options and job control](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#set): existing foreground control and prompt-boundary notices are not `monitor` or asynchronous `notify`. Track those and the remaining [`jobs`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/jobs.html) behavior separately. Defer `ignoreeof`, `vi`, and the compatibility option `nolog` unless needed. In Issue 8, `nolog` is marked obsolescent and belongs here, not to XSI.
-- `MAIL`, `MAILCHECK`, and `MAILPATH`: defer prompt-time mailbox notifications.
+- The [README](../README.md#script-with-zledsh) documents current `fc` listing, editing, and replay; `monitor`, asynchronous `notify`, and `jobs`; `ignoreeof` and `vi`; and prompt-time mailbox notifications. This is not a full audit of their User Portability requirements.
+- The compatibility option `nolog` is not implemented. Issue 8 marks it obsolescent and places it in User Portability, not XSI.
 
 ## XSI
 
