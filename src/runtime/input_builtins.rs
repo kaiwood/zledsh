@@ -129,7 +129,7 @@ impl<'a> Invocation<'a> {
         Ok(complete)
     }
 
-    pub(super) fn getopts(&mut self, args: &[String], stderr: &Descriptor) -> Result<u8, String> {
+    pub(super) fn getopts(&mut self, args: &[OsString], stderr: &Descriptor) -> Result<u8, String> {
         let args = match args {
             [delimiter, rest @ ..] if delimiter == "--" => rest,
             _ => args,
@@ -137,10 +137,14 @@ impl<'a> Invocation<'a> {
         let [spec, name, explicit @ ..] = args else {
             return Err("expected getopts optstring name [arg ...]".into());
         };
-        if !valid_name(name) {
-            return Err("expected a variable name".into());
-        }
-        for target in [name.as_str(), "OPTARG", "OPTIND"] {
+        let spec = spec
+            .to_str()
+            .ok_or("expected a UTF-8 option specification")?;
+        let name = name
+            .to_str()
+            .filter(|name| valid_name(name))
+            .ok_or("expected a variable name")?;
+        for target in [name, "OPTARG", "OPTIND"] {
             self.ensure_writable(target)?;
         }
         let index = self
@@ -148,24 +152,16 @@ impl<'a> Invocation<'a> {
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|index| *index > 0)
             .unwrap_or(1);
-        let converted;
-        let parameters = if explicit.is_empty() {
-            converted = self
-                .args
-                .iter()
-                .cloned()
-                .map(String::from_utf8)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| "expected UTF-8 option operands")?;
-            &converted
+        let parameters: Vec<&[u8]> = if explicit.is_empty() {
+            self.args.iter().map(Vec::as_slice).collect()
         } else {
-            explicit
+            explicit.iter().map(|arg| arg.as_bytes()).collect()
         };
-        let step = crate::getopts::next(spec, parameters, index, self.getopts_offset);
+        let step = crate::getopts::next(spec, &parameters, index, self.getopts_offset);
         self.assign_value("OPTIND", step.index.to_string())?;
         self.getopts_offset = step.offset;
         if let Some(argument) = step.argument {
-            self.assign_value("OPTARG", argument)?;
+            self.assign_bytes("OPTARG", argument)?;
         } else {
             self.hide_scalar("OPTARG");
             self.exported.remove("OPTARG");

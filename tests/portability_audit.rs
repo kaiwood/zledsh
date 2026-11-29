@@ -1001,3 +1001,40 @@ fn trap_native_action_runs_and_replays_from_worker_listing() {
     assert_eq!(out.stdout, b"<caf\xe9>");
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+#[test]
+fn getopts_preserves_attached_and_separate_native_arguments() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let out = shell(home.path())
+        .env("LC_ALL", "C")
+        .args([
+            "-c",
+            r#"
+scan() {
+    OPTIND=1
+    while getopts ax: opt "$@"; do
+        printf '%s:%s:<%s>\n' "$OPTIND" "$opt" "${OPTARG-unset}"
+    done
+    printf 'end:%s\n' "$OPTIND"
+}
+OPTIND=1
+while getopts ax: opt; do
+    printf '%s:%s:<%s>\n' "$OPTIND" "$opt" "${OPTARG-unset}"
+done
+printf 'end:%s\n' "$OPTIND"
+scan "$@"
+"#,
+            "fixture",
+        ])
+        .args([b"-ax\xe9".as_slice(), b"-x", b"\xff", b"\x80"].map(std::ffi::OsStr::from_bytes))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"1:a:<unset>\n2:x:<\xe9>\n4:x:<\xff>\nend:4\n".repeat(2)
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

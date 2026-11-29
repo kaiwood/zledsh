@@ -267,6 +267,7 @@ impl<'a> Invocation<'a> {
                 | "."
                 | "source"
                 | "trap"
+                | "getopts"
                 | ":"
         ) {
             Vec::new()
@@ -622,7 +623,7 @@ impl<'a> Invocation<'a> {
                 };
             }
             "getopts" => {
-                self.status = match self.getopts(args, &descriptors[2]) {
+                self.status = match self.getopts(&argv[1..], &descriptors[2]) {
                     Ok(status) => status,
                     Err(error) => {
                         self.report_utility(&descriptors[2], "getopts", &error);
