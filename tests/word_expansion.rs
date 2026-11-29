@@ -997,3 +997,14 @@ show "$(/bin/cat trace)""#,
         "argc=2\n<3>\n<3>\nargc=1\n<chosen:value>\nargc=1\n<ab>\n",
     );
 }
+
+#[test]
+fn arithmetic_probe_preserves_a_decision_made_before_quoted_text() {
+    assert_expansion(
+        r#"emit() { printf '%s:%s' "$1" "$2"; }
+show "$((emit left \\$))" "$((emit left \\))"
+emit=5; show "$((emit))" "$((1 + 2))""#,
+        &[],
+        "argc=2\n<left:\\$>\n<left:\\>\nargc=2\n<5>\n<3>\n",
+    );
+}

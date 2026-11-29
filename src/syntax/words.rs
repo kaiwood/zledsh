@@ -585,6 +585,18 @@ fn arithmetic_expression(input: &mut Source<'_>, probe: bool) -> ParseResult<Opt
                     input.next();
                 }
                 Some('$' | '`' | '\\') => {
+                    // A later escape cannot make an already invalid prefix
+                    // valid. Check before losing the original quoting context.
+                    if probe
+                        && !had_quote_removal
+                        && matches!(
+                            expression.parts.first(),
+                            Some(WordPart { kind: Part::Literal(prefix), .. })
+                                if crate::arithmetic::cannot_parse_prefix(prefix)
+                        )
+                    {
+                        return Ok(None);
+                    }
                     had_quote_removal = true;
                     literal(&mut expression, input.next().unwrap(), true);
                 }
