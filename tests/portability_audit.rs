@@ -1157,7 +1157,7 @@ fn pathname_collation_breaks_real_locale_ties_by_byte_order() {
     let locale_name = CString::new(locale).unwrap();
     let locale_handle = unsafe {
         libc::newlocale(
-            libc::LC_COLLATE_MASK,
+            libc::LC_ALL_MASK,
             locale_name.as_ptr(),
             std::ptr::null_mut(),
         )
