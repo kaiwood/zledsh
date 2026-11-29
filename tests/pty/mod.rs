@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 const TIMEOUT: Duration = Duration::from_secs(8);
 static OPEN_PTY: Mutex<()> = Mutex::new(());
 const ROLE: &str = "ZLEDSH_TEST_TERMINAL_ROLE";
-const TEST_BINARY: &str = "ZLEDSH_TEST_BINARY";
+use crate::shell_binary;
 
 pub struct Terminal {
     child: Child,
@@ -62,20 +62,23 @@ impl Terminal {
             .iter()
             .any(|&(key, _)| key == "ZLEDSH_TEST_SESSION_LEADER");
         let mut command = if direct {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+            let mut command = Command::new(shell_binary::path());
             command
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("TERM", "dumb");
             command
         } else {
-            test_process("supervise")
+            let mut command = test_process("supervise");
+            command.envs(
+                std::env::var_os(shell_binary::OVERRIDE).map(|path| (shell_binary::OVERRIDE, path)),
+            );
+            command
         };
         command
             .env("HOME", home.path())
             .env("PROMPT", prompt)
             .envs(env.iter().copied())
-            .envs(std::env::var_os(TEST_BINARY).map(|path| (TEST_BINARY, path)))
             .current_dir(home.path())
             .stdin(slave.try_clone().unwrap())
             .stdout(slave.try_clone().unwrap())
@@ -241,14 +244,8 @@ fn terminal_child() {
     }
     let before = modes();
     let fd9 = File::create("fd9").unwrap();
-    let binary =
-        std::env::var_os(TEST_BINARY).unwrap_or_else(|| env!("CARGO_BIN_EXE_zledsh").into());
-    assert!(
-        Path::new(&binary).is_absolute(),
-        "{TEST_BINARY} must be an absolute path"
-    );
-    let mut shell = Command::new(binary);
-    shell.env_remove(TEST_BINARY);
+    let mut shell = Command::new(shell_binary::path());
+    shell.env_remove(shell_binary::OVERRIDE);
     let background = std::env::var_os("ZLEDSH_TEST_BACKGROUND_START").is_some();
     // SAFETY: these operations are async-signal-safe; fd9 stays owned.
     unsafe {

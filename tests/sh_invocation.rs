@@ -1,5 +1,8 @@
 //! POSIX.1-2024 sh: invocation, input files, startup, and output streams.
 
+#[path = "fixtures/shell_binary.rs"]
+mod shell_binary;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -11,7 +14,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn shell(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+    let mut command = Command::new(shell_binary::path());
     command
         .current_dir(home)
         .env_clear()

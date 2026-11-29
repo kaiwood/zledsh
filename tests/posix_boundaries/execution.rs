@@ -326,7 +326,7 @@ exec 4> log
 transient=one "$1" -c 'printf "cwd:%s\n" "${PWD##*/}"; printf "vars:%s:%s:%s\n" "$visible" "$transient" "${hidden-unset}"; umask; ulimit -S -f; : > created; printf "inherited\n" >&4; kill -USR1 "$$"; printf "ignored\n"; kill -USR2 "$$"; printf wrong'
 printf 'caught-reset:%s\n' "$?"
 printf 'parent:%s:%s\n' "$hidden" "${transient-unset}"
-"#, "outer", env!("CARGO_BIN_EXE_zledsh")]).output().unwrap();
+"#, "outer"]).arg(shell_binary::path()).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(out.stdout, format!("cwd:sub\nvars:exported:one:unset\n0027\n32\nignored\ncaught-reset:{}\nparent:private:unset\n", 128 + libc::SIGUSR2).as_bytes());
     assert!(out.stderr.is_empty(), "{out:?}");

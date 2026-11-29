@@ -1,8 +1,11 @@
 //! Focused boundary checks for the Issue 8 shell audit.
 use std::{fs, path::Path, process::Command};
 
+#[path = "fixtures/shell_binary.rs"]
+mod shell_binary;
+
 fn shell(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+    let mut command = Command::new(shell_binary::path());
     command
         .current_dir(home)
         .env_clear()

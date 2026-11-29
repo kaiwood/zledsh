@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "fixtures/shell_binary.rs"]
+mod shell_binary;
+
 mod pty;
 
 use pty::{Terminal, executable};

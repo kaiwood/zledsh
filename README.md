@@ -302,6 +302,8 @@ To run the same PTY tests against an installed binary, pass its absolute path:
 ZLEDSH_TEST_BINARY="$HOME/.cargo/bin/zledsh" cargo test --locked --test terminal
 ```
 
+For a clean release build and the broader installed-binary suite (including locale and invocation tests), see [installed shell verification](docs/installed-sh.md).
+
 If Git is installed on the system PATH, you can also exercise a local `git switch` branch completion callback against a temporary repository:
 
 ```sh

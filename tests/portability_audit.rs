@@ -1,7 +1,10 @@
 use std::{fs, process::Command};
 
+#[path = "fixtures/shell_binary.rs"]
+mod shell_binary;
+
 fn shell(home: &std::path::Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+    let mut command = Command::new(shell_binary::path());
     command.env_clear().env("HOME", home).current_dir(home);
     command
 }
@@ -788,13 +791,9 @@ fn legacy_source_bytes_follow_startup_lc_ctype_across_input_modes_and_workers() 
 
     let fresh = shell(home.path())
         .env("LC_CTYPE", "C")
-        .args([
-            "-c",
-            "export LC_ALL=$2; exec \"$1\" ./sourced",
-            "outer",
-            env!("CARGO_BIN_EXE_zledsh"),
-            locale,
-        ])
+        .args(["-c", "export LC_ALL=$2; exec \"$1\" ./sourced", "outer"])
+        .arg(shell_binary::path())
+        .arg(locale)
         .output()
         .unwrap();
     assert_eq!(fresh.status.code(), Some(0), "{fresh:?}");

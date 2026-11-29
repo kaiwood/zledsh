@@ -22,3 +22,30 @@ cargo install --locked --path "$scratch/source" --root "$scratch/install"
 ```
 
 Use the verification checkout containing the acceptance harness for the test commands; the binary under test is the installed one from the pinned candidate.
+
+## Run the checks
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --no-fail-fast -- --test-threads=1 --nocapture
+
+ZLEDSH_TEST_BINARY="$scratch/install/bin/zledsh" \
+  cargo test --locked --no-fail-fast \
+    --test sh_invocation --test posix_boundaries --test portability_audit --test terminal \
+    -- --test-threads=1 --nocapture
+```
+
+The override must be an absolute path. It selects the installed binary for direct launches, PTY-supervised launches, and explicit child-shell invocations in these four targets. Serial execution reduces timing interference in the PTY suite; `--nocapture` exposes fixture skips. Use `locale charmap` with each fixture's `LC_ALL` to verify the encoding before running the suite. The Debian container needs `locales` (generate `en_US.UTF-8`, `en_US.ISO8859-1`, and `ja_JP.SJIS`), `libc-bin`, and `util-linux`, as well as a working `/dev/pts`.
+
+The installed suite samples these requirements:
+
+- [`sh` OPTIONS, OPERANDS, STDIN, and INPUT FILES](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html): `sh_invocation` checks invocation, script input, and interactive boundaries. `portability_audit` checks native bytes under `C` and `POSIX`, and source/expansion behavior under UTF-8, ISO-8859-1, and Shift-JIS ([XBD §6.2](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap06.html#tag_06_02)).
+- [Shell Command Language §§2.6–2.10 and §2.15](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html): `posix_boundaries` and `portability_audit` cover expansion, grammar, redirection, lookup, native `eval` and dot operands, and substitution over 16 MiB. The ordinary `printf` cases cover decimal conversion, nonzero status and diagnostics, and byte-exact `%s` output. Probe numbered conversion separately, since it depends on the host [`printf`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/printf.html):
+
+  ```sh
+  env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$scratch/install/bin/zledsh" \
+    -c 'printf "%2$s:%1$s\n" one two'
+  ```
+
+- [§2.11 Signals and Error Handling](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_11) and [§2.13 Shell Execution Environment](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html#tag_19_13): `terminal` uses real PTYs for foreground signals, terminal handoff and restoration, background work, and substitution with terminal input. It also runs interactive startup, locale, history, editing, and extension regressions; their presence does not put UP or XSI conformance in scope.
