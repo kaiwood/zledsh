@@ -941,75 +941,81 @@ fn umask(args: &[String], output: &Descriptor) -> Result<(), String> {
     }
 }
 
-pub(crate) const BUILTINS: &[&str] = &[
-    "exit",
-    "exec",
-    "cd",
-    "pwd",
-    "pushd",
-    "popd",
-    "dirs",
-    "export",
-    "readonly",
-    "unset",
-    "read",
-    "print",
-    "printf",
-    "fg",
-    "alias",
-    "unalias",
-    "jobs",
-    "bg",
-    "wait",
-    "command",
-    ":",
-    "true",
-    "false",
-    "eval",
-    "break",
-    "continue",
-    ".",
-    "source",
-    "local",
-    "set",
-    "shift",
-    "getopts",
-    "umask",
-    "times",
-    "trap",
-    "kill",
-    "return",
-    "complete",
-    "compgen",
-    "hash",
-    "type",
-    "ulimit",
+#[derive(Clone, Copy)]
+enum Builtin {
+    Regular(&'static str),
+    Special(&'static str),
+}
+
+impl Builtin {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Regular(name) | Self::Special(name) => name,
+        }
+    }
+}
+
+use Builtin::{Regular, Special};
+
+const BUILTINS: &[Builtin] = &[
+    Special("exit"),
+    Special("exec"),
+    Regular("cd"),
+    Regular("pwd"),
+    Regular("pushd"),
+    Regular("popd"),
+    Regular("dirs"),
+    Special("export"),
+    Special("readonly"),
+    Special("unset"),
+    Regular("read"),
+    Regular("print"),
+    Regular("printf"),
+    Regular("fg"),
+    Regular("alias"),
+    Regular("unalias"),
+    Regular("jobs"),
+    Regular("bg"),
+    Regular("wait"),
+    Regular("command"),
+    Special(":"),
+    Regular("true"),
+    Regular("false"),
+    Special("eval"),
+    Special("break"),
+    Special("continue"),
+    Special("."),
+    Regular("source"),
+    Regular("local"),
+    Special("set"),
+    Special("shift"),
+    Regular("getopts"),
+    Regular("umask"),
+    Special("times"),
+    Special("trap"),
+    Regular("kill"),
+    Special("return"),
+    Regular("complete"),
+    Regular("compgen"),
+    Regular("hash"),
+    Regular("type"),
+    Regular("ulimit"),
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    "fc",
+    Regular("fc"),
 ];
 
+pub(crate) fn builtin_names() -> impl Iterator<Item = &'static str> {
+    BUILTINS.iter().copied().map(Builtin::name)
+}
+
 pub(crate) fn is_builtin(name: &str) -> bool {
-    BUILTINS.contains(&name)
+    builtin_names().any(|candidate| candidate == name)
 }
 
 pub(super) fn is_special_builtin(name: &str) -> bool {
-    matches!(
-        name,
-        ":" | "."
-            | "break"
-            | "continue"
-            | "eval"
-            | "exec"
-            | "exit"
-            | "export"
-            | "readonly"
-            | "return"
-            | "set"
-            | "shift"
-            | "times"
-            | "trap"
-            | "unset"
-    )
+    BUILTINS
+        .iter()
+        .any(|builtin| matches!(builtin, Special(candidate) if *candidate == name))
 }
 
 fn assignment_parts(field: &[u8]) -> Result<(&str, &[u8]), String> {

@@ -20,7 +20,7 @@ use crate::options::ShellOptions;
 
 use crate::syntax::{self, Command, ParseError, Script, Word};
 
-pub(crate) use self::command::{BUILTINS, is_builtin};
+pub(crate) use self::command::{builtin_names, is_builtin};
 use self::command::{direct_name, is_special_builtin, text_operands};
 use self::expansion::ifs_delimiters;
 

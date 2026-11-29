@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::runtime::{BUILTINS, Invocation};
+use crate::runtime::{Invocation, builtin_names};
 
 pub(crate) fn matches(line: &str, at_end: bool, shell: &Invocation<'_>) -> Option<Matches> {
     let Draft {
@@ -45,8 +45,7 @@ pub(crate) fn matches(line: &str, at_end: bool, shell: &Invocation<'_>) -> Optio
             return None;
         }
         matches.extend(
-            BUILTINS
-                .iter()
+            builtin_names()
                 .filter(|word| word.starts_with(&token))
                 .map(ToString::to_string),
         );
