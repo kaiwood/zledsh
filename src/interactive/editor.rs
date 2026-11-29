@@ -7,7 +7,7 @@ mod input_sequences;
 mod vi;
 
 use self::completions::{CompletionCycle, vi_pathnames};
-use self::draft::Draft;
+use self::draft::{Draft, next_char, previous_char};
 use self::external_edit::edit_draft;
 use self::history_search::{ViSearchInput, search_history, vi_search, vi_search_input};
 use self::input_sequences::{Paste, read_escape, read_paste, read_vi_escape};
@@ -512,14 +512,10 @@ fn read_keys(
             Key::ViRedraw => {}
             Key::Byte(4) if draft.line.is_empty() => return Ok(Line::EofKey),
             Key::Byte(4) | Key::Delete if draft.cursor < draft.line.len() => {
-                draft
-                    .line
-                    .drain(draft.cursor..next_char(&draft.line, draft.cursor));
+                draft.delete_forward();
             }
             Key::Byte(8 | 127) if draft.cursor > 0 => {
-                let start = previous_char(&draft.line, draft.cursor);
-                draft.line.drain(start..draft.cursor);
-                draft.cursor = start;
+                draft.backspace();
             }
             Key::Byte(11) if draft.cursor < draft.line.len() => {
                 // At an embedded newline, delete it to join the two lines.
@@ -624,11 +620,7 @@ fn read_keys(
             Key::PreviousWord => draft.cursor = previous_word(&draft.line, draft.cursor),
             Key::NextWord => draft.cursor = next_word(&draft.line, draft.cursor),
             Key::Paste => match read_paste(input)? {
-                Paste::Text(bytes) => {
-                    let len = bytes.len();
-                    draft.line.splice(draft.cursor..draft.cursor, bytes);
-                    draft.cursor += len;
-                }
+                Paste::Text(bytes) => draft.insert_bytes(&bytes),
                 Paste::Rejected => echo.write_all(b"\x07")?,
                 Paste::End => return Ok(Line::End),
             },
@@ -840,22 +832,6 @@ fn read_key(input: &mut impl BufRead, shell: &mut Invocation<'_>) -> io::Result<
         })),
         byte => Ok(byte.map(Key::Byte)),
     }
-}
-
-fn previous_char(line: &[u8], cursor: usize) -> usize {
-    let mut index = cursor.saturating_sub(1);
-    while index > 0 && line[index] & 0xc0 == 0x80 {
-        index -= 1;
-    }
-    index
-}
-
-fn next_char(line: &[u8], cursor: usize) -> usize {
-    let mut index = (cursor + 1).min(line.len());
-    while index < line.len() && line[index] & 0xc0 == 0x80 {
-        index += 1;
-    }
-    index
 }
 
 fn is_word_char(bytes: &[u8]) -> bool {
