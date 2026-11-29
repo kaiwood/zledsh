@@ -283,3 +283,13 @@ fn pathname_expansion_skips_permission_denied_and_non_directory_branches() {
     );
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+// XCU 2.14.1: hyphen at either end of the bracket list is literal.
+#[test]
+fn bracket_lists_match_literal_hyphen_at_either_end() {
+    assert_paths(
+        &["x-", "xa", "xb", "x]"],
+        "printf '<%s>\\n' x[-a] x[a-] x[!]-]",
+        "<x->\n<xa>\n<x->\n<xa>\n<xa>\n<xb>\n",
+    );
+}

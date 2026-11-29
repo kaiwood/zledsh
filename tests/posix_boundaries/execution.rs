@@ -373,3 +373,24 @@ fn pipeline_stage_redirects_override_the_pipeline_descriptors() {
     );
     assert_eq!(fs::read(home.path().join("captured")).unwrap(), b"upstream");
 }
+
+#[test]
+fn hash_reports_a_missing_utility_without_adding_an_entry() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .args([
+            "-c",
+            "PATH=/missing; hash missing-utility; result=$?; hash; exit \"$result\"",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.code().is_some_and(|code| code > 0),
+        "{output:?}"
+    );
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        output.stderr.starts_with(b"zledsh: hash: missing-utility:"),
+        "{output:?}"
+    );
+}

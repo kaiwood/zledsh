@@ -820,3 +820,26 @@ fn command_stream_read_failure_exits_both_modes_and_runs_exit_trap() {
         assert!(out.stderr.starts_with(b"zledsh:"), "{mode}: {out:?}");
     }
 }
+
+// read EXIT STATUS distinguishes a failed read from an incomplete record.
+#[test]
+fn read_reports_input_error_as_distinct_from_eof() {
+    let home = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("LC_ALL", "C")
+        .args([
+            "-c",
+            "word=old; read word < .; result=$?; printf '%s' \"$word\"; exit \"$result\"",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.code().is_some_and(|code| code > 1),
+        "{output:?}"
+    );
+    assert_eq!(output.stdout, b"old", "{output:?}");
+    assert!(output.stderr.starts_with(b"zledsh: read:"), "{output:?}");
+}

@@ -572,7 +572,6 @@ fn intrinsic_inventory_dispatches_before_path_and_after_functions() {
 
 // Issue 8 cd DESCRIPTION step 9: shorten an overlong absolute curpath
 // when the old PWD is its prefix, but retain the absolute value in PWD.
-#[cfg(target_os = "linux")]
 #[test]
 fn cd_uses_a_short_relative_operand_at_the_path_max_boundary() {
     use std::os::unix::ffi::OsStrExt;
