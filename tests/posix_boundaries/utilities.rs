@@ -647,14 +647,19 @@ printf '%s:%s:%s\n' "$opt" "$OPTARG" "$OPTIND""#,
 fn ulimit_setters_reach_children_in_kernel_units() {
     let home = tempfile::tempdir().unwrap();
     let witness = std::env::current_exe().unwrap();
+    // Darwin counts the process's existing VM mappings when lowering these
+    // limits. Use a finite value above that footprint, in KiB.
+    let memory_limit_kib: u64 = if cfg!(target_os = "macos") {
+        1 << 30
+    } else {
+        1 << 20
+    };
     for (resource, units, kernel_value) in [
         ('c', 2, 1024),
         ('n', 128, 128),
         ('s', 4096, 4 * 1024 * 1024),
-        #[cfg(target_os = "linux")]
-        ('d', 1048576, 1024 * 1024 * 1024),
-        #[cfg(target_os = "linux")]
-        ('v', 1048576, 1024 * 1024 * 1024),
+        ('d', memory_limit_kib, memory_limit_kib * 1024),
+        ('v', memory_limit_kib, memory_limit_kib * 1024),
     ] {
         let script = format!(
             "set -e; ulimit -H -{resource}; ulimit -S -{resource} {units}; ulimit -H -{resource}; ulimit -S -{resource}; \"$1\" --exact invocation_probe --nocapture"
