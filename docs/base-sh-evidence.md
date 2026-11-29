@@ -141,3 +141,5 @@ The locked serial suites with real PTYs reported 580 passes and two ignored on m
 - **`sh` OPTIONS and UP ENV, SH-461:** unchanged on Debian; macOS needs a privileged fixture launcher to create independent real/effective ID mismatches without running the shell as effective root. Noninteractive and same-ID evidence is not a substitute. No administrator access was available for this run.
 
 The ledger now has 578 scoped dispositions and 32 open rows. The Section 2 exit gate remains open.
+
+At `25fb026`, `cargo test --locked -j 2 --test sh_invocation --test posix_grammar -- --test-threads=1` reported 34 passes on macOS arm64 and 35 on Debian arm64 (the Debian run also used `--nocapture`). These close the named rule 7b and `system()` call-shape checks, not libc `system()` itself. The ledger now has 580 scoped dispositions and 30 open rows.
