@@ -264,6 +264,7 @@ impl<'a> Invocation<'a> {
                 | "alias"
                 | "hash"
                 | "fc"
+                | "type"
                 | "bg"
                 | "fg"
                 | "jobs"
@@ -561,9 +562,9 @@ impl<'a> Invocation<'a> {
                 }
             }
             "type" => {
-                let names = match args {
+                let names = match &argv[1..] {
                     [flag, rest @ ..] if flag == "--" => rest,
-                    _ => args,
+                    names => names,
                 };
                 if names.is_empty() {
                     self.report_utility(&descriptors[2], "type", "expected a command name");

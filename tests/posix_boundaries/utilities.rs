@@ -686,3 +686,60 @@ fn ulimit_setters_reach_children_in_kernel_units() {
         );
     }
 }
+
+#[test]
+fn xsi_type_handles_native_misses_and_later_operands() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .env("LC_ALL", "C")
+        .arg("-c")
+        .arg(std::ffi::OsStr::from_bytes(
+            b"type -- ./missing-\xff : /bin/cat",
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b": is a special builtin\n/bin/cat is /bin/cat\n"
+    );
+    assert!(output.stderr.ends_with(b": not found\n"), "{output:?}");
+}
+
+#[test]
+fn xsi_type_reports_native_executable_path_without_running_it() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"native-\xff");
+    let path = home.path().join(name);
+    match std::fs::write(&path, b"touch executed\n") {
+        Ok(()) => {}
+        Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => {
+            eprintln!("unverified: filesystem rejected the non-UTF-8 type fixture: {error}");
+            return;
+        }
+        Err(error) => panic!("type fixture: {error}"),
+    }
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let output = shell(home.path())
+        .env("LC_ALL", "C")
+        .env("PATH", home.path())
+        .arg("-c")
+        .arg(std::ffi::OsStr::from_bytes(b"type native-\xff"))
+        .output()
+        .unwrap();
+    let expected = [
+        b"native-\xff is ".as_slice(),
+        path.as_os_str().as_bytes(),
+        b"\n",
+    ]
+    .concat();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, expected);
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert!(!home.path().join("executed").exists());
+}
