@@ -71,6 +71,22 @@ pub(super) fn word(input: &mut Source<'_>) -> ParseResult<Word> {
     Ok(word)
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn editor_word(
+    text: &str,
+    encoding: SourceEncoding,
+    character_locale: Option<&Locale>,
+) -> ParseResult<Word> {
+    let mut source = Source::new(text, None);
+    source.encoding = encoding;
+    source.character_locale = character_locale;
+    let word = word(&mut source)?;
+    if source.peek().is_some() {
+        return Err("expected one shell word".into());
+    }
+    Ok(word)
+}
+
 fn tilde(
     input: &mut Source<'_>,
     word: &mut Word,

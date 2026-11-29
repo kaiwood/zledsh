@@ -84,13 +84,13 @@ pub(super) fn vi_search(
             history
                 .entries()
                 .take(at)
-                .rposition(|text| pattern.matches(text.as_bytes()))
+                .rposition(|text| pattern.matches(text))
         } else {
             history
                 .entries()
                 .enumerate()
                 .skip(at + 1)
-                .find_map(|(index, text)| pattern.matches(text.as_bytes()).then_some(index))
+                .find_map(|(index, text)| pattern.matches(text).then_some(index))
         }
     };
     if let Some(locale) = shell.matching_locale() {
@@ -101,7 +101,7 @@ pub(super) fn vi_search(
 }
 
 pub(super) struct SearchExit<'a> {
-    pub(super) selected: Option<(&'a str, usize)>,
+    pub(super) selected: Option<(&'a [u8], usize)>,
     pub(super) next: Key,
 }
 
@@ -120,8 +120,8 @@ pub(super) fn search_history<'a>(
     loop {
         let direction = if backward { "reverse" } else { "forward" };
         let prompt = format!("({direction}-i-search)`{}': ", display(&query));
-        let text = found.map_or("", |(_, text, _)| text);
-        let visible = display(text.as_bytes());
+        let text = found.map_or(&[][..], |(_, text, _)| text);
+        let visible = display(text);
         write!(echo, "{prompt}{visible}")?;
         echo.flush()?;
         let Some(key) = read_key(input, shell)? else {
@@ -174,13 +174,10 @@ pub(super) fn search_history<'a>(
                 }));
             }
         };
-        let pattern = std::str::from_utf8(&query)
-            .ok()
-            .filter(|text| !text.is_empty());
-        if let Some(pattern) = pattern {
+        if !query.is_empty() {
             let current = repeat.then_some(found).flatten().map(|(index, _, _)| index);
             let mut entries = history.entries().enumerate();
-            let mut matching = |(index, text): (usize, &'a str)| {
+            let mut matching = |(index, text): (usize, &'a [u8])| {
                 let within = if let Some(current) = current {
                     if backward {
                         index < current
@@ -197,7 +194,7 @@ pub(super) fn search_history<'a>(
                     })
                 };
                 within
-                    .then(|| text.find(pattern))
+                    .then(|| text.windows(query.len()).position(|bytes| bytes == query))
                     .flatten()
                     .map(|position| (index, text, position))
             };

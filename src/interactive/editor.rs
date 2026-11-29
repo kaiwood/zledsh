@@ -285,9 +285,7 @@ fn read_keys(
                     if let Some(number) = number {
                         selected = history.as_deref_mut().filter(|h| !h.paused).and_then(|h| {
                             h.refresh();
-                            h.entries()
-                                .nth(h.numbered(number)?)
-                                .map(|s| s.as_bytes().to_vec())
+                            h.entries().nth(h.numbered(number)?).map(<[u8]>::to_vec)
                         });
                         if selected.is_none() {
                             echo.write_all(b"\x07")?;
@@ -332,9 +330,14 @@ fn read_keys(
                     let at = history_index.unwrap_or(len);
                     let amount = count.unwrap_or(1);
                     if op == b'_' {
-                        let word = history.entries().next_back().and_then(|s| match count {
-                            Some(count) => s.split_ascii_whitespace().nth(count - 1),
-                            None => s.split_ascii_whitespace().next_back(),
+                        let word = history.entries().next_back().and_then(|s| {
+                            let mut words = s
+                                .split(u8::is_ascii_whitespace)
+                                .filter(|word| !word.is_empty());
+                            match count {
+                                Some(count) => words.nth(count - 1),
+                                None => words.next_back(),
+                            }
                         });
                         if let Some(word) = word {
                             let at = next_char(&draft.line, draft.cursor);
@@ -342,7 +345,7 @@ fn read_keys(
                                 &mut draft.line,
                                 &mut draft.cursor,
                                 at..at,
-                                format!(" {word}").as_bytes(),
+                                &[b" ", word].concat(),
                             );
                             screen.draw(echo, &draft.line, draft.cursor, None)?;
                         } else {
@@ -394,10 +397,10 @@ fn read_keys(
                         }
                         if target != at {
                             history_index = (target < len).then_some(target);
-                            (draft.line, draft.cursor) = history.entries().nth(target).map_or_else(
-                                || saved_draft.clone(),
-                                |s| (s.as_bytes().to_vec(), 0),
-                            );
+                            (draft.line, draft.cursor) = history
+                                .entries()
+                                .nth(target)
+                                .map_or_else(|| saved_draft.clone(), |s| (s.to_vec(), 0));
                             mode.copied();
                         }
                     } else {
@@ -456,7 +459,7 @@ fn read_keys(
                 return Ok(Line::End);
             };
             if let Some((text, position)) = result.selected {
-                draft.line = text.as_bytes().to_vec();
+                draft.line = text.to_vec();
                 draft.cursor = position;
                 history_index = None;
             }
@@ -705,6 +708,7 @@ fn read_keys(
                 let Some(word) = history
                     .entries()
                     .next_back()
+                    .and_then(|text| std::str::from_utf8(text).ok())
                     .and_then(syntax::last_argument)
                 else {
                     continue;
@@ -725,9 +729,8 @@ fn read_keys(
                     history.refresh();
                     saved_draft = (draft.line.clone(), draft.cursor);
                 }
-                let matches_prefix = |text: &str| {
-                    !prefix_only || text.as_bytes().starts_with(&saved_draft.0[..saved_draft.1])
-                };
+                let matches_prefix =
+                    |text: &[u8]| !prefix_only || text.starts_with(&saved_draft.0[..saved_draft.1]);
                 if backward {
                     let bound = history_index.unwrap_or_else(|| history.entries().len());
                     history_index = history
@@ -748,10 +751,7 @@ fn read_keys(
                 draft.clear_undo();
                 (draft.line, draft.cursor) = history_index
                     .and_then(|index| history.entries().nth(index))
-                    .map_or_else(
-                        || saved_draft.clone(),
-                        |text| (text.as_bytes().to_vec(), text.len()),
-                    );
+                    .map_or_else(|| saved_draft.clone(), |text| (text.to_vec(), text.len()));
             }
             Key::Byte(byte @ (b' '..=b'~' | 128..=255 | b'\t')) => {
                 draft.insert_byte(byte);

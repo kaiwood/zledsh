@@ -17,6 +17,8 @@ pub(crate) use self::simple_command::descriptor_number;
 pub(crate) use self::simple_command::last_argument;
 use self::simple_command::{redirect, simple_command};
 use self::source::Source;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use self::words::editor_word;
 use self::words::{arithmetic_word, continued_name, word};
 pub(crate) use self::words::{decode_dollar_quote, here_word, parameter_text, push_named_control};
 

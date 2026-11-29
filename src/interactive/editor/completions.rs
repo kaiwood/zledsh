@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 
 use super::{completion_menu, display, next_char, vi};
 use crate::{completion, runtime::Invocation};
@@ -27,7 +28,7 @@ impl CompletionCycle {
 }
 
 pub(super) fn vi_pathnames(
-    shell: &Invocation<'_>,
+    shell: &mut Invocation<'_>,
     mode: &mut vi::Mode,
     op: u8,
     line: &mut Vec<u8>,
@@ -38,6 +39,34 @@ pub(super) fn vi_pathnames(
     let Some(vi::PathnameWord(range, mut word)) = vi::pathname_word(line, *cursor) else {
         return Ok(false);
     };
+    let implicit_star = !word
+        .iter()
+        .any(|&(byte, quoted)| !quoted && matches!(byte, b'?' | b'*' | b'['));
+    if op == b'=' {
+        let mut source = line[range].to_vec();
+        if implicit_star {
+            source.push(b'*');
+        }
+        let Ok(paths) = shell.expand_vi_word(&source) else {
+            return Ok(false);
+        };
+        if paths.is_empty() {
+            return Ok(false);
+        }
+        screen.draw(echo, line, line.len(), None)?;
+        echo.write_all(b"\r\n")?;
+        for path in paths {
+            let suffix = if std::path::Path::new(&path).is_dir() && !path.as_bytes().ends_with(b"/")
+            {
+                "/"
+            } else {
+                ""
+            };
+            write!(echo, "{}{suffix}\r\n", display(path.as_bytes()))?;
+        }
+        *screen = std::mem::replace(screen, completion_menu::Screen::new("", "")).at_start();
+        return Ok(true);
+    }
     let home = word
         .starts_with(&[(b'~', false), (b'/', false)])
         .then(|| shell.variable("HOME"))
@@ -45,10 +74,7 @@ pub(super) fn vi_pathnames(
     if let Some(home) = home {
         word.splice(..1, home.bytes().map(|byte| (byte, true)));
     }
-    if !word
-        .iter()
-        .any(|&(byte, quoted)| !quoted && matches!(byte, b'?' | b'*' | b'['))
-    {
+    if implicit_star {
         word.push((b'*', false));
     }
     let glob = || {
@@ -93,14 +119,6 @@ pub(super) fn vi_pathnames(
         }
     };
     match op {
-        b'=' => {
-            screen.draw(echo, line, line.len(), None)?;
-            echo.write_all(b"\r\n")?;
-            for (path, _) in paths {
-                write!(echo, "{}\r\n", display(path.as_bytes()))?;
-            }
-            *screen = std::mem::replace(screen, completion_menu::Screen::new("", "")).at_start();
-        }
         b'*' => {
             let words = paths
                 .iter()

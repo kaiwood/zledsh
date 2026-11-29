@@ -231,3 +231,22 @@ fn vi_option_on_dumb_term_keeps_canonical_input() {
     tty.expect("vi-dumb> ");
     tty.finish();
 }
+
+#[test]
+fn vi_equals_expands_a_parameter_without_editing_the_draft() {
+    let mut tty = Terminal::start("vi-expand> ", &[], |home| {
+        fs::write(home.join("target-one"), "").unwrap();
+        fs::create_dir(home.join("target-dir")).unwrap();
+    });
+    tty.expect("vi-expand> ");
+    tty.send("prefix=target; set -f -o vi\n");
+    tty.expect("\x1b[?2004hvi-expand> ");
+    tty.send("printf 'word:%s\\n' \"$prefix\"\x1b=\n");
+    let output = tty.expect("\r\nword:target\r\n").replace("\r\r\n", "\r\n");
+    assert!(
+        output.contains("\r\ntarget-dir/\r\ntarget-one\r\n"),
+        "{output:?}"
+    );
+    tty.expect("vi-expand> ");
+    tty.finish();
+}

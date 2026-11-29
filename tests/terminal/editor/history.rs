@@ -489,3 +489,82 @@ COMMANDS
     );
     tty.finish();
 }
+
+#[test]
+fn fc_preserves_native_operands_and_reloads_native_history() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut editor = false;
+    let mut tty = Terminal::start(
+        "native-fc> ",
+        &[("LC_ALL", "C"), ("HISTFILE", "native-history")],
+        |home| {
+            let path = home.join(OsStr::from_bytes(b"edit-\xfe"));
+            match fs::write(
+                &path,
+                b"printf \"printf '%%s' '\\377' > edited\\n\" > \"$1\"\n",
+            ) {
+                Ok(()) => {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+                    editor = true;
+                }
+                Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => {
+                    eprintln!("unverified: filesystem rejected the non-UTF-8 editor path: {error}");
+                }
+                Err(error) => panic!("editor fixture: {error}"),
+            }
+        },
+    );
+    tty.expect("native-fc> ");
+    tty.send_bytes(b"printf '%s' '\xff\xff' > original\n");
+    tty.expect("native-fc> ");
+    tty.send_bytes(b"fc -ln \"printf '%s' '\xff\" > listing\n");
+    tty.expect("native-fc> ");
+    assert_eq!(fs::read(tty.home().join("original")).unwrap(), b"\xff\xff");
+    assert_eq!(
+        fs::read(tty.home().join("listing")).unwrap(),
+        b"\tprintf '%s' '\xff\xff' > original\n"
+    );
+    tty.send_bytes(b"fc -s '\xff=\xfe' 1\n");
+    tty.expect("native-fc> ");
+    assert_eq!(fs::read(tty.home().join("original")).unwrap(), b"\xfe\xff");
+    if editor {
+        tty.send_bytes(b"fc -e ./edit-\xfe 1\n");
+        tty.expect("native-fc> ");
+        assert_eq!(fs::read(tty.home().join("edited")).unwrap(), b"\xff");
+        fs::remove_file(tty.home().join("edited")).unwrap();
+        tty.send_bytes(b"FCEDIT=./edit-\xfe fc 1\n");
+        tty.expect("native-fc> ");
+        assert_eq!(fs::read(tty.home().join("edited")).unwrap(), b"\xff");
+    }
+    tty.finish();
+}
+
+#[test]
+fn fc_lists_multiline_and_duplicate_commands_with_stable_numbers() {
+    let mut tty = Terminal::start("number-fc> ", &[("HISTFILE", "history.jsonl")], |_| {});
+    tty.expect("number-fc> ");
+    for line in ["if true; then", "  :", "fi", ":", ":"] {
+        tty.send(&format!("{line}\n"));
+        tty.expect(if matches!(line, "fi" | ":") {
+            "number-fc> "
+        } else {
+            "> "
+        });
+    }
+    tty.send("fc -l 1 3 > listing\n");
+    tty.expect("number-fc> ");
+    assert_eq!(
+        fs::read(tty.home().join("listing")).unwrap(),
+        b"1\tif true; then\n\t  :\n\tfi\n2\t:\n3\t:\n"
+    );
+    tty.send("fc -s -999; printf 'miss:%s\\n' \"$?\"\n");
+    tty.expect("no matching history entry");
+    tty.expect("\r\nmiss:1\r\n");
+    tty.expect("number-fc> ");
+    let history = fs::read_to_string(tty.home().join("history.jsonl")).unwrap();
+    assert!(history.contains("fc -s -999;"));
+    tty.finish();
+}

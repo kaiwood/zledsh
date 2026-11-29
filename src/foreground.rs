@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 
@@ -206,7 +206,7 @@ impl Foreground {
         });
     }
 
-    pub fn listing(&mut self, args: &[String]) -> io::Result<String> {
+    pub fn listing(&mut self, args: &[OsString]) -> io::Result<String> {
         use std::fmt::Write;
 
         let (pids_only, long, selectors) = match args {
@@ -336,7 +336,7 @@ impl Foreground {
         })
     }
 
-    pub fn background(&mut self, selector: Option<&str>) -> io::Result<Option<String>> {
+    pub fn background(&mut self, selector: Option<&OsStr>) -> io::Result<Option<String>> {
         self.refresh()?;
         let index = match selector {
             Some(selector) => self.select(Some(selector.as_bytes()), false)?,
@@ -530,7 +530,7 @@ impl Foreground {
 
     pub fn resume(
         &mut self,
-        selector: Option<&str>,
+        selector: Option<&OsStr>,
         notify: bool,
         announce: impl FnOnce(&str) -> io::Result<()>,
     ) -> io::Result<u8> {

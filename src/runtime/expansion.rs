@@ -196,6 +196,16 @@ impl<'a> Invocation<'a> {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn parameter_bytes(&mut self, value: &[u8]) -> Result<Vec<u8>, String> {
+        let source = self
+            .source_encoding
+            .encode(value)
+            .map_err(|err| err.to_string())?;
+        self.expand_bytes(&crate::syntax::parameter_text(&source)?, &mut None)
+            .map(|fields| fields.join(&b' '))
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn expand_prompt(&mut self, value: &str) -> Result<String, String> {
         let source = self
             .source_encoding
@@ -249,6 +259,20 @@ impl<'a> Invocation<'a> {
         Ok(fields)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn expand_vi_word(&mut self, source: &[u8]) -> Result<Vec<OsString>, String> {
+        let source = self
+            .source_encoding
+            .encode(source)
+            .map_err(|err| err.to_string())?;
+        let locale = self.character_locale();
+        let word = syntax::editor_word(&source, self.source_encoding.clone(), locale.as_ref())
+            .map_err(|err| err.message().to_owned())?;
+        let mut output = Vec::new();
+        self.expand_argument_fields(&word, &mut None, &mut output, true)?;
+        Ok(output)
+    }
+
     pub(super) fn expand_argument(
         &mut self,
         word: &Word,
@@ -260,11 +284,11 @@ impl<'a> Invocation<'a> {
                 return Err("brace expansion must be submitted by the user".into());
             }
             for alternative in alternatives {
-                self.expand_argument_fields(&alternative, status, output)?;
+                self.expand_argument_fields(&alternative, status, output, false)?;
             }
             return Ok(());
         }
-        self.expand_argument_fields(word, status, output)
+        self.expand_argument_fields(word, status, output, false)
     }
 
     fn expand_argument_fields(
@@ -272,6 +296,7 @@ impl<'a> Invocation<'a> {
         word: &Word,
         status: &mut Option<u8>,
         output: &mut Vec<OsString>,
+        force_glob: bool,
     ) -> Result<(), String> {
         let fields = self.expand_parts(word, status, true, false)?;
         let ifs = self.variable_os("IFS");
@@ -286,7 +311,7 @@ impl<'a> Invocation<'a> {
         let delimiters = ifs_delimiters(ifs, locale.as_ref());
         for field in fields {
             for field in split_field(field, &delimiters, locale.as_ref()) {
-                if self.options.noglob && !self.agent_command() {
+                if self.options.noglob && !force_glob && !self.agent_command() {
                     output.push(OsString::from_vec(field_bytes(field)));
                     continue;
                 }

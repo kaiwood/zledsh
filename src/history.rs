@@ -1,13 +1,31 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::runtime::Invocation;
 
-type Entry = (usize, String);
+type Entry = (usize, HistoryText);
+
+// Retain the existing JSONL string representation for UTF-8 commands.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum HistoryText {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+impl HistoryText {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(text) => text.as_bytes(),
+            Self::Bytes(bytes) => bytes,
+        }
+    }
+}
 
 pub struct History {
     entries: Vec<Entry>,
@@ -18,10 +36,10 @@ pub struct History {
 }
 
 pub(crate) enum Fc {
-    List(String),
+    List(Vec<u8>),
     Replay {
-        source: String,
-        editor: Option<Option<String>>,
+        source: Vec<u8>,
+        editor: Option<Option<OsString>>,
     },
 }
 
@@ -47,8 +65,8 @@ impl History {
         history
     }
 
-    pub fn entries(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
-        self.entries.iter().map(|(_, command)| command.as_str())
+    pub fn entries(&self) -> impl DoubleEndedIterator<Item = &[u8]> + ExactSizeIterator {
+        self.entries.iter().map(|(_, command)| command.as_bytes())
     }
 
     pub(crate) fn numbered(&self, number: usize) -> Option<usize> {
@@ -57,35 +75,36 @@ impl History {
             .ok()
     }
 
-    pub(crate) fn fc(&mut self, args: &[String]) -> Result<Fc, String> {
+    pub(crate) fn fc(&mut self, args: &[OsString]) -> Result<Fc, String> {
         if self.paused {
             return Err("history is paused".into());
         }
         let (mut list, mut numbers, mut reverse, mut replay) = (false, true, false, false);
         let mut editor = None;
-        let mut args = args.iter().peekable();
-        while let Some(flag) = args.next_if(|arg| {
-            arg.starts_with('-') && arg.len() > 1 && !arg.as_bytes()[1].is_ascii_digit()
-        }) {
-            if flag == "--" {
+        let mut args = args.iter().map(|arg| arg.as_bytes()).peekable();
+        while let Some(flag) =
+            args.next_if(|arg| arg.starts_with(b"-") && arg.len() > 1 && !arg[1].is_ascii_digit())
+        {
+            if flag == b"--" {
                 break;
             }
-            let mut options = flag[1..].chars();
-            while let Some(option) = options.next() {
+            let mut options = flag[1..].iter();
+            while let Some(&option) = options.next() {
                 match option {
-                    'l' => list = true,
-                    'n' => numbers = false,
-                    'r' => reverse = true,
-                    's' => replay = true,
-                    'e' => {
-                        editor = Some(if options.as_str().is_empty() {
-                            args.next().ok_or("-e requires an editor")?.clone()
+                    b'l' => list = true,
+                    b'n' => numbers = false,
+                    b'r' => reverse = true,
+                    b's' => replay = true,
+                    b'e' => {
+                        editor = Some(if options.as_slice().is_empty() {
+                            OsStr::from_bytes(args.next().ok_or("-e requires an editor")?)
+                                .to_owned()
                         } else {
-                            options.as_str().to_owned()
+                            OsStr::from_bytes(options.as_slice()).to_owned()
                         });
                         break;
                     }
-                    _ => return Err(format!("unsupported option: -{option}")),
+                    _ => return Err(format!("unsupported option: -{}", char::from(option))),
                 }
             }
         }
@@ -96,8 +115,11 @@ impl History {
             return Err("incompatible fc options".into());
         }
         let replacement = if replay {
-            args.next_if(|arg| arg.contains('='))
-                .and_then(|arg| arg.split_once('='))
+            args.next_if(|arg| arg.contains(&b'=')).and_then(|arg| {
+                arg.iter()
+                    .position(|&b| b == b'=')
+                    .map(|i| (&arg[..i], &arg[i + 1..]))
+            })
         } else {
             None
         };
@@ -109,22 +131,26 @@ impl History {
         let len = self.entries.len();
         if len == 0 {
             return if list && first.is_none() {
-                Ok(Fc::List(String::new()))
+                Ok(Fc::List(Vec::new()))
             } else {
                 Err("no history entries".into())
             };
         }
-        let select = |selector: &str| -> Result<usize, String> {
-            let digits = selector.strip_prefix(['+', '-']).unwrap_or(selector);
-            if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                let number = digits
+        let select = |selector: &[u8]| -> Result<usize, String> {
+            let digits = selector
+                .strip_prefix(b"+")
+                .or_else(|| selector.strip_prefix(b"-"))
+                .unwrap_or(selector);
+            if !digits.is_empty() && digits.iter().all(u8::is_ascii_digit) {
+                let number = std::str::from_utf8(digits)
+                    .unwrap()
                     .parse::<usize>()
                     .map_err(|_| "history number is too large")?;
                 if number == 0 {
                     return Err("history numbers must be nonzero".into());
                 }
                 let range = list || last.is_some();
-                if selector.starts_with('-') {
+                if selector.starts_with(b"-") {
                     return if !range && number > len {
                         Err("no matching history entry".into())
                     } else {
@@ -144,7 +170,7 @@ impl History {
             }
             self.entries
                 .iter()
-                .rposition(|(_, command)| command.starts_with(selector))
+                .rposition(|(_, command)| command.as_bytes().starts_with(selector))
                 .ok_or_else(|| "no matching history entry".into())
         };
         let first = first.map_or(
@@ -160,7 +186,7 @@ impl History {
         })?;
         reverse ^= first > last;
         let entries = &self.entries[first.min(last)..=first.max(last)];
-        let mut output = String::new();
+        let mut output = Vec::new();
         for index in 0..entries.len() {
             let (number, command) = &entries[if reverse {
                 entries.len() - index - 1
@@ -168,24 +194,31 @@ impl History {
                 index
             }];
             if !list {
-                output.push_str(command);
-                output.push('\n');
+                output.extend_from_slice(command.as_bytes());
+                output.push(b'\n');
                 continue;
             }
             if numbers {
-                output.push_str(&number.to_string());
+                output.extend_from_slice(number.to_string().as_bytes());
             }
-            for line in command.split('\n') {
-                output.push('\t');
-                output.push_str(line);
-                output.push('\n');
+            for line in command.as_bytes().split(|&b| b == b'\n') {
+                output.push(b'\t');
+                output.extend_from_slice(line);
+                output.push(b'\n');
             }
         }
         if list {
             Ok(Fc::List(output))
         } else {
             if let Some((old, new)) = replacement {
-                output = output.replacen(old, new, 1);
+                let start = if old.is_empty() {
+                    Some(0)
+                } else {
+                    output.windows(old.len()).position(|bytes| bytes == old)
+                };
+                if let Some(start) = start {
+                    output.splice(start..start + old.len(), new.iter().copied());
+                }
             }
             Ok(Fc::Replay {
                 source: output,
@@ -216,11 +249,16 @@ impl History {
         }
     }
 
-    pub fn record(&mut self, source: &str) {
-        if self.paused || source.trim().is_empty() {
+    pub fn record(&mut self, source: impl AsRef<[u8]>) {
+        let source = source.as_ref();
+        if self.paused || source.iter().all(u8::is_ascii_whitespace) {
             return;
         }
-        let text = source.strip_suffix('\n').unwrap_or(source).to_owned();
+        let source = source.strip_suffix(b"\n").unwrap_or(source);
+        let text = match std::str::from_utf8(source) {
+            Ok(text) => HistoryText::Text(text.to_owned()),
+            Err(_) => HistoryText::Bytes(source.to_vec()),
+        };
         let next = self.next;
         let limit = self.limit;
         if let Some(entries) = self.disk(|path| {

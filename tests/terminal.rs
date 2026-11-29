@@ -820,3 +820,32 @@ fn fg_restores_job_modes_and_separates_announcement_from_errors() {
     assert_eq!(read("fg-err"), "");
     tty.finish();
 }
+
+#[test]
+fn up_job_utilities_select_native_prefix_and_substring() {
+    let mut tty = Terminal::start("native-job> ", &[("LC_ALL", "C")], |home| {
+        executable(&home.join("hold"), "kill -STOP \"$$\"; exit 23\n");
+    });
+    tty.expect("native-job> ");
+    tty.send_bytes(b"./hold \xff\n");
+    tty.expect("Stopped");
+    tty.expect("native-job> ");
+    tty.send_bytes(b"jobs -p -- \"%./hold \xff\" > prefix; jobs -p '%?\xff' > substring\n");
+    tty.expect("native-job> ");
+    let prefix = std::fs::read_to_string(tty.home().join("prefix")).unwrap();
+    assert!(prefix.trim().parse::<u32>().is_ok());
+    assert_eq!(
+        std::fs::read_to_string(tty.home().join("substring")).unwrap(),
+        prefix
+    );
+    tty.send_bytes(b"bg '%?\xff'; printf 'bg-status:%s\\n' \"$?\"; wait %1\n");
+    tty.expect("\r\nbg-status:0\r\n");
+    tty.expect("native-job> ");
+    tty.send_bytes(b"./hold \xff\n");
+    tty.expect("Stopped");
+    tty.expect("native-job> ");
+    tty.send_bytes(b"fg -- \"%./hold \xff\"; printf 'fg-status:%s\\n' \"$?\"\n");
+    tty.expect("\r\nfg-status:23\r\n");
+    tty.expect("native-job> ");
+    tty.finish();
+}

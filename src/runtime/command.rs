@@ -263,6 +263,10 @@ impl<'a> Invocation<'a> {
                 | "getopts"
                 | "alias"
                 | "hash"
+                | "fc"
+                | "bg"
+                | "fg"
+                | "jobs"
                 | "wait"
                 | ":"
         ) {
@@ -551,7 +555,7 @@ impl<'a> Invocation<'a> {
             }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             "fc" => {
-                if let Err(error) = self.fc(args, input, &descriptors) {
+                if let Err(error) = self.fc(&argv[1..], input, &descriptors) {
                     self.report_utility(&descriptors[2], "fc", &error.to_string());
                     self.status = 1;
                 }
@@ -724,9 +728,9 @@ impl<'a> Invocation<'a> {
             }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             "fg" | "bg" | "jobs" | "wait" => {
-                let args = match args {
+                let args = match &argv[1..] {
                     [flag, rest @ ..] if flag == "--" && matches!(name, "fg" | "bg") => rest,
-                    _ => args,
+                    _ => &argv[1..],
                 };
                 if pipeline_stage && name != "jobs" {
                     self.report_utility(&descriptors[2], name, "not available in a pipeline stage");
@@ -746,7 +750,7 @@ impl<'a> Invocation<'a> {
                     self.status = 0;
                     let selectors = args
                         .iter()
-                        .map(|arg| Some(arg.as_str()))
+                        .map(|arg| Some(arg.as_os_str()))
                         .chain(args.is_empty().then_some(None));
                     for selector in selectors {
                         let result = jobs.background(selector).and_then(|announcement| {
@@ -754,7 +758,9 @@ impl<'a> Invocation<'a> {
                         });
                         if let Err(error) = result {
                             let detail = match selector {
-                                Some(selector) => format!("{selector}: {error}"),
+                                Some(selector) => {
+                                    format!("{}: {error}", selector.to_string_lossy())
+                                }
                                 None => error.to_string(),
                             };
                             let _ = descriptors[2].write(&messages.utility(
@@ -767,7 +773,7 @@ impl<'a> Invocation<'a> {
                     }
                     return;
                 }
-                let selector = args.first().map(String::as_str);
+                let selector = args.first().map(OsString::as_os_str);
                 let result = if name == "fg" && args.len() > 1 {
                     Err(io::Error::other("unexpected job arguments"))
                 } else {

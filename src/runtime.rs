@@ -250,7 +250,7 @@ impl<'a> Invocation<'a> {
                     if record_history && !commands.is_empty() {
                         let bytes = self.source_encoding.decode(&pending);
                         if let Some(history) = &mut self.interactive_history {
-                            history.record(&String::from_utf8_lossy(&bytes));
+                            history.record(&bytes);
                         }
                     }
                     let current = self.descriptors.resolve(descriptors, versions);
@@ -605,7 +605,7 @@ impl<'a> Invocation<'a> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn fc(
         &mut self,
-        args: &[String],
+        args: &[OsString],
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) -> Result<(), String> {
@@ -619,7 +619,7 @@ impl<'a> Invocation<'a> {
             crate::history::Fc::List(listing) => {
                 self.listed_history = true;
                 descriptors[1]
-                    .write(&listing)
+                    .write_bytes(&listing)
                     .map_err(|error| error.to_string())?;
                 self.status = 0;
             }
@@ -630,16 +630,20 @@ impl<'a> Invocation<'a> {
                     let editor = match editor {
                         Some(editor) => editor,
                         None => {
-                            let template = self.variable("FCEDIT").unwrap_or_default();
-                            let value = self.parameter_text(&template)?;
-                            if value.is_empty() { "ed".into() } else { value }
+                            let template = self.variable_os("FCEDIT").unwrap_or_default();
+                            let value = self.parameter_bytes(template.as_bytes())?;
+                            if value.is_empty() {
+                                "ed".into()
+                            } else {
+                                OsString::from_vec(value)
+                            }
                         }
                     };
                     let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
                     let path = directory.path().join("commands");
                     std::fs::write(&path, &source).map_err(|error| error.to_string())?;
                     self.status = self.external(
-                        &[editor.into(), path.clone().into_os_string()],
+                        &[editor, path.clone().into_os_string()],
                         descriptors.clone(),
                         false,
                         false,
@@ -661,12 +665,12 @@ impl<'a> Invocation<'a> {
                         return Err("editor output is not a regular file".into());
                     }
                     source.clear();
-                    std::io::Read::read_to_string(&mut file, &mut source)
+                    std::io::Read::read_to_end(&mut file, &mut source)
                         .map_err(|error| error.to_string())?;
                 }
                 let encoded = self
                     .source_encoding
-                    .encode(source.as_bytes())
+                    .encode(&source)
                     .map_err(|error| error.to_string())?;
                 self.run_nested("fc", &encoded, input, descriptors);
             }

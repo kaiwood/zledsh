@@ -322,7 +322,7 @@ fn run_shell(
         let source_bytes = invocation.source_encoding.decode(&source);
         let history_source = String::from_utf8_lossy(&source_bytes);
         if !invocation.replayed_history {
-            history.record(&history_source);
+            history.record(&source_bytes);
         }
         if record_context && !invocation.replayed_history {
             last_command = Some(LastCommand {
@@ -740,7 +740,7 @@ mod tests {
         );
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
         assert_eq!(last_command.unwrap().source, command);
-        assert_eq!(history.entries().collect::<Vec<_>>(), [&command]);
+        assert_eq!(history.entries().collect::<Vec<_>>(), [command.as_bytes()]);
     }
 
     struct BeforeExecution<'a> {
