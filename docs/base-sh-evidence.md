@@ -75,7 +75,7 @@ The release index is not yet a fully dispositioned matrix. Continue the same spl
 
 ### Confirmed mismatch fixed: blank script status
 
-[`sh` INPUT FILES and EXIT STATUS](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html#tag_20_110_14) require status zero for a script containing only blank lines or comments. A `.zledshrc` ending in `false` followed by a blank-only `-ic` string previously returned 1. `blank_or_comment_only_scripts_do_not_inherit_startup_failure_status` now passes for `-ic` and `-i` with a named script on both arm64 targets. The same test checks that the first real command can still observe the startup status via `$?`. Interactive prompt sessions are not part of this fix.
+[`sh` INPUT FILES and EXIT STATUS](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html#tag_20_110_14) require status zero for a script containing only blank lines or comments. A `.zledshrc` ending in `false` followed by a blank-only `-ic` string previously returned 1. `blank_or_comment_only_scripts_do_not_inherit_startup_failure_status` now passes for `-ic` and `-i` with a named script on both arm64 targets. The same test checks that the first real command can still observe the startup status via `$?`. The same regression now covers `-is` with non-terminal stdin: startup failure no longer supplies the status of a blank or comment-only input file. Real terminal sessions keep their last status on EOF.
 
 ### Redirection rows: disposition and evidence
 

@@ -782,6 +782,15 @@ fn blank_or_comment_only_scripts_do_not_inherit_startup_failure_status() {
                 "{args:?}: {out:?}"
             );
         }
+        let out = shell(home.path())
+            .args(["-is"])
+            .env("PS1", "p> ")
+            .stdin(File::open(home.path().join("script")).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert_eq!(out.stderr, b"p> ".repeat(source.lines().count() + 1));
     }
     let out = shell(home.path())
         .args(["-ic", "# comment\nprintf '%s' \"$?\"\n"])

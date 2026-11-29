@@ -1,6 +1,6 @@
 mod editor;
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -111,6 +111,8 @@ fn run_shell(
     } else {
         session
     };
+    let script_input = !terminal && !io::stdin().is_terminal();
+    let mut had_commands = false;
     let mut source = String::new();
     let mut history = invocation
         .interactive_history
@@ -221,6 +223,7 @@ fn run_shell(
             .strip_prefix('?')
             .filter(|_| primary && !invocation.options.plainprompt)
         {
+            had_commands = true;
             if history.paused {
                 eprintln!(
                     "Shell agent unavailable while history is paused. Use history resume first."
@@ -272,6 +275,7 @@ fn run_shell(
             continue;
         }
         if !invocation.options.plainprompt && history.control(&source) {
+            had_commands = true;
             if history.paused {
                 last_command = None;
                 conversation.clear();
@@ -286,6 +290,7 @@ fn run_shell(
         if matches!(parsed, Err(ParseError::Incomplete(_))) {
             continue;
         }
+        had_commands |= !matches!(&parsed, Ok(commands) if commands.is_empty());
         let record_context =
             !history.paused && !matches!(&parsed, Ok(commands) if commands.is_empty());
         let mut capture = transcript
@@ -332,10 +337,12 @@ fn run_shell(
         // EOF completes a logical line ending in a removed continuation.
         match invocation.parse(&source, false) {
             Ok(commands) => {
+                had_commands |= !commands.is_empty();
                 invocation.interactive_history = Some(history);
                 invocation.run(&commands, input);
             }
             Err(error) => {
+                had_commands = true;
                 let message = match error {
                     ParseError::Incomplete(_) => "incomplete command at end of input",
                     _ => error.message(),
@@ -345,7 +352,12 @@ fn run_shell(
             }
         }
     }
-    Ok(invocation.finish(input, Ok(invocation.status)))
+    let status = if script_input && !had_commands {
+        0
+    } else {
+        invocation.status
+    };
+    Ok(invocation.finish(input, Ok(status)))
 }
 
 struct AgentShell<'a, 'invocation> {
