@@ -360,3 +360,16 @@ printf 'live:%s\n' "$value"
     assert_eq!(fs::read(home.path().join("persistent")).unwrap(), b"kept");
     assert_eq!(fs::read(home.path().join("temporary")).unwrap(), b"");
 }
+
+// §2.9.2: pipeline-connected descriptors are assigned before command redirects.
+#[test]
+fn pipeline_stage_redirects_override_the_pipeline_descriptors() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("input"), b"file").unwrap();
+    check(
+        home.path(),
+        "printf upstream >captured | cat; printf ignored | cat <input",
+        "file",
+    );
+    assert_eq!(fs::read(home.path().join("captured")).unwrap(), b"upstream");
+}
