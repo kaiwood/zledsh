@@ -2,10 +2,29 @@
 
 ## Unreleased
 
+## 0.5.0
+
+### Shell
+
 - `printf` now resolves through `PATH` instead of using a limited builtin. Install a POSIX.1-2024 `printf` for Issue 8 formatting and diagnostics.
 - `LC_ALL=C` and `LC_ALL=POSIX` now read shell source byte by byte, including non-UTF-8 bytes. These locales use canonical terminal input; select an installed UTF-8 locale to use the line editor.
 - `eval` parses native source bytes in the startup encoding. `.` and `source` can open non-UTF-8 pathnames on filesystems that support them.
 - Removed the fixed 16 MiB command-substitution cap and fixed nesting counts for command substitutions, compound commands, and parameter expansions. Actual stack and other operating-system resource limits still apply.
+- Native bytes now survive more builtin operations, including `getopts` arguments, alias and trap replay, command lookup, and job selectors.
+- Fixed arithmetic expansion parsing around adjacent parentheses and backslash quoting, and corrected the exit status of blank scripts after startup.
+
+### Interactive
+
+- History persistence and `fc` listing, prefix selection, and substitution/replay now preserve native bytes. Opening a non-UTF-8 editor path still requires filesystem support.
+- In vi mode, `=` displays shell word expansions without changing the draft. It can evaluate command substitutions in the selected word.
+
+### Install
+
+```sh
+cargo install --locked --git https://github.com/kaiwood/zledsh.git --tag v0.5.0
+```
+
+This is a source release for macOS and Linux. Open a new terminal after upgrading. See the [current limits](https://github.com/kaiwood/zledsh/blob/v0.5.0/README.md#current-limits); zledsh does not claim POSIX conformance or drop-in compatibility with Bash.
 
 ## 0.4.0
 
