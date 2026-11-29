@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Run the frozen Section 3 checks, writing one JSON result per requirement."""
+import fcntl
 import json
 import os
 from pathlib import Path
 import pty
 import re
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -323,26 +326,65 @@ def probe(name, binary, path):
     return result
 
 
+def entry(name, binary, supervise=False):
+    import services
+
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch)
+        setup(path)
+        try:
+            if supervise and name in services.NAMES:
+                return services.probe(name, binary, path)
+            return probe(name, binary, path)
+        except services.FixtureBlocked as error:
+            return dict(name=name, status='blocked', reason=str(error))
+        except (AssertionError, OSError, subprocess.SubprocessError) as error:
+            return dict(name=name, status='failed', reason=str(error))
+
+
 def main():
+    import services
+
     if not __debug__:
         raise SystemExit('the Section 3 fixtures require assertions enabled')
     binary = sys.argv[1]
     assert os.path.isabs(binary) and os.access(binary, os.X_OK)
-    assert os.geteuid() != 0, 'run as the isolated unprivileged fixture account'
     names = [line.split('|', 1)[0] for line in Path(__file__).with_name('requirements.txt').read_text().splitlines()]
     assert len(names) == len(set(names)) == 112
     assert set(names) == set(CASES) | set(SHELL) | set(BLOCKERS) | {
         'ar', 'chgrp', 'chmod', 'chown', 'mesg', 'pax', 'renice', 'stty', 'tty',
     }, set(names) - set(CASES) - set(SHELL) - set(BLOCKERS)
+    assert set(BLOCKERS) == services.NAMES
+    if len(sys.argv) == 4 and sys.argv[2] == '--entry':
+        assert os.geteuid() != 0 and sys.argv[3] in names
+        print(json.dumps(entry(sys.argv[3], binary)))
+        return 0
+    options = sys.argv[2:]
+    assert options in ([], ['--services'], ['--services-only']) or (
+        len(options) == 2 and options[0] == '--services-only' and options[1] in services.NAMES
+    )
+    supervise = bool(options)
+    if supervise:
+        assert os.geteuid() == 0 and Path('/.dockerenv').exists(), 'use the disposable container'
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            for _, interface in socket.if_nameindex():
+                flags = fcntl.ioctl(sock, 0x8913, struct.pack('16sh', interface.encode(), 0))
+                assert interface == 'lo' or not struct.unpack_from('H', flags, 16)[0] & 1, (
+                    'run with docker --network none'
+                )
+    else:
+        assert os.geteuid() != 0, 'run as the isolated unprivileged fixture account'
+    if options and options[0] == '--services-only':
+        names = [name for name in names if name in services.NAMES and (len(options) == 1 or name == options[1])]
     success = True
     for name in names:
-        with tempfile.TemporaryDirectory() as scratch:
-            path = Path(scratch)
-            setup(path)
-            try:
-                result = probe(name, binary, path)
-            except (AssertionError, OSError, subprocess.SubprocessError) as error:
-                result = dict(name=name, status='failed', reason=str(error))
+        if supervise and name not in services.NAMES:
+            worker = subprocess.run([sys.executable, __file__, binary, '--entry', name],
+                                    capture_output=True, timeout=30, **services.ACCOUNT)
+            result = (json.loads(worker.stdout) if worker.returncode == 0 else
+                      dict(name=name, status='failed', reason=repr(worker)))
+        else:
+            result = entry(name, binary, supervise)
         print(json.dumps(result), flush=True)
         success &= result['status'] == 'verified-fixture'
     return 0 if success else 1
