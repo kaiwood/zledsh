@@ -230,7 +230,8 @@ fn input_accepts_long_lines_but_reports_descriptor_and_nesting_limits() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let expected = "x".repeat(128 * 1024);
-    fs::write(home.join("long"), format!("printf '%s' '{expected}'\n")).unwrap();
+    // Keep the large operand inside the shell; external argv has its own limits.
+    fs::write(home.join("long"), format!("print -rn -- '{expected}'\n")).unwrap();
     let output = shell(home).arg("long").output().unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
     assert_eq!(output.stdout, expected.as_bytes());
@@ -616,6 +617,26 @@ fn posix_source_preserves_all_high_bytes_across_input_modes() {
             assert_eq!(fs::read(home.path().join("artifact")).unwrap(), high_bytes);
         }
     }
+}
+
+#[test]
+fn posix_source_stays_byte_oriented_after_switching_expansion_to_utf8() {
+    let Some(utf8) = installed_utf8_locale() else {
+        eprintln!("no supported UTF-8 LC_CTYPE fixture installed");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let source = b"word='\xc3\xa9'\nprintf '%s\\n' \"${#word}\"\nLC_CTYPE=$1\nprintf '%s:%s\\n' \"$(printf '%s' '\xe9')\" \"${#word}\"\n";
+    fs::write(home.path().join("script"), source).unwrap();
+    let out = shell(home.path())
+        .env("LC_CTYPE", "POSIX")
+        .env("PATH", "/usr/bin:/bin")
+        .args(["-e", "script", utf8])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{utf8}: {out:?}");
+    assert_eq!(out.stdout, b"2\n\xe9:1\n");
+    assert!(out.stderr.is_empty(), "{out:?}");
 }
 
 #[test]

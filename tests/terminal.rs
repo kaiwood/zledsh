@@ -269,6 +269,17 @@ fn bg_resumes_multiple_suspended_jobs_and_continues_after_a_missing_job() {
 }
 
 #[test]
+fn posix_locale_accepts_high_bytes_from_a_terminal() {
+    let mut tty = Terminal::start("posix> ", &[("LC_ALL", "POSIX")], |_| {});
+    tty.expect("posix> ");
+    tty.send_bytes(b"printf '%s' '\xe9' > result; printf 'status:%s\\n' \"$?\"\n");
+    tty.expect("\r\nstatus:0\r\n");
+    tty.expect("posix> ");
+    assert_eq!(std::fs::read(tty.home().join("result")).unwrap(), b"\xe9");
+    tty.finish();
+}
+
+#[test]
 fn native_locale_accepts_canonical_terminal_input() {
     let locale = ["ja_JP.SJIS", "ja_JP.sjis", "ja_JP.Shift_JIS"]
         .into_iter()
