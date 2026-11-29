@@ -7,22 +7,61 @@ use super::Invocation;
 use super::descriptors::{Descriptor, Descriptors, here_input, open_noclobber};
 use crate::syntax::{self, Redirect, RedirectKind};
 
-impl<'a> Invocation<'a> {
-    pub(super) fn updated_descriptors(
-        &self,
-        base: &Descriptors,
-        versions: [u64; crate::SHELL_FDS],
-    ) -> Descriptors {
+type Versions = [u64; crate::SHELL_FDS];
+type ExpansionView = (Descriptors, Versions);
+
+pub(super) struct DescriptorState {
+    persistent: Descriptors,
+    versions: Versions,
+    expansion: Option<ExpansionView>,
+}
+
+impl DescriptorState {
+    pub(super) fn new(persistent: Descriptors) -> Self {
+        Self {
+            persistent,
+            versions: [0; crate::SHELL_FDS],
+            expansion: None,
+        }
+    }
+
+    pub(super) fn persistent(&self) -> &Descriptors {
+        &self.persistent
+    }
+
+    pub(super) fn versions(&self) -> Versions {
+        self.versions
+    }
+
+    pub(super) fn resolve(&self, base: &Descriptors, versions: Versions) -> Descriptors {
         // Keep command-local redirects except where exec has since replaced a descriptor.
         std::array::from_fn(|fd| {
-            if self.fd_versions[fd] == versions[fd] {
+            if self.versions[fd] == versions[fd] {
                 base[fd].clone()
             } else {
-                self.persistent_fds[fd].clone()
+                self.persistent[fd].clone()
             }
         })
     }
 
+    pub(super) fn for_expansion(&self) -> Descriptors {
+        self.expansion.as_ref().map_or_else(
+            || self.persistent.clone(),
+            |(base, versions)| self.resolve(base, *versions),
+        )
+    }
+
+    fn replace_expansion(&mut self, base: Descriptors) -> Option<ExpansionView> {
+        self.expansion.replace((base, self.versions))
+    }
+
+    fn commit(&mut self, fd: usize, descriptor: Descriptor) {
+        self.versions[fd] += 1;
+        self.persistent[fd] = descriptor;
+    }
+}
+
+impl Invocation<'_> {
     pub(super) fn commit_exec_redirects(
         &mut self,
         redirects: &[Redirect],
@@ -34,9 +73,19 @@ impl<'a> Invocation<'a> {
                 | Redirect::Here { fd, .. }
                 | Redirect::HereString { fd, .. } => *fd,
             };
-            self.fd_versions[fd] += 1;
-            self.persistent_fds[fd] = descriptors[fd].clone();
+            self.descriptors.commit(fd, descriptors[fd].clone());
         }
+    }
+
+    pub(super) fn with_expansion_descriptors<T>(
+        &mut self,
+        base: Descriptors,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.descriptors.replace_expansion(base);
+        let result = run(self);
+        self.descriptors.expansion = previous;
+        result
     }
 
     pub(super) fn redirect(
@@ -45,12 +94,9 @@ impl<'a> Invocation<'a> {
         descriptors: &mut Descriptors,
         status: &mut Option<u8>,
     ) -> Result<(), String> {
-        let previous = self
-            .expansion_fds
-            .replace((descriptors.clone(), self.fd_versions));
-        let result = self.apply_redirects(redirects, descriptors, status);
-        self.expansion_fds = previous;
-        result
+        self.with_expansion_descriptors(descriptors.clone(), |shell| {
+            shell.apply_redirects(redirects, descriptors, status)
+        })
     }
 
     fn apply_redirects(
@@ -60,7 +106,7 @@ impl<'a> Invocation<'a> {
         status: &mut Option<u8>,
     ) -> Result<(), String> {
         for redirect in redirects {
-            self.expansion_fds = Some((descriptors.clone(), self.fd_versions));
+            self.descriptors.replace_expansion(descriptors.clone());
             let (fd, target, kind) = match redirect {
                 Redirect::File { fd, target, kind } => (*fd, target, *kind),
                 Redirect::Here { fd, document } => {

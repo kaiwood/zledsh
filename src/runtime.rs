@@ -25,6 +25,7 @@ use crate::syntax::{self, Command, ParseError, Script};
 pub(crate) use self::command::{builtin_names, is_builtin};
 use self::command::{direct_name, is_special_builtin, text_operands};
 
+use self::redirection::DescriptorState;
 use self::variables::SavedVariable;
 
 use self::descriptors::{Descriptor, Descriptors, inherited_descriptors};
@@ -47,9 +48,7 @@ pub(crate) struct Invocation<'a> {
     args: Vec<Vec<u8>>,
     getopts_offset: usize,
     lineno_disabled: bool,
-    persistent_fds: Descriptors,
-    fd_versions: [u64; crate::SHELL_FDS],
-    expansion_fds: Option<(Descriptors, [u64; crate::SHELL_FDS])>,
+    descriptors: DescriptorState,
     variables: HashMap<String, Vec<u8>>,
     arrays: HashMap<String, BTreeMap<usize, String>>,
     hashed_paths: BTreeMap<String, Vec<u8>>,
@@ -134,9 +133,7 @@ impl<'a> Invocation<'a> {
             args: args.to_vec(),
             getopts_offset: 0,
             lineno_disabled: false,
-            persistent_fds: inherited_descriptors(),
-            fd_versions: [0; crate::SHELL_FDS],
-            expansion_fds: None,
+            descriptors: DescriptorState::new(inherited_descriptors()),
             variables,
             arrays: HashMap::new(),
             hashed_paths: BTreeMap::new(),
@@ -193,13 +190,19 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn run_source(&mut self, source: &str, input: &mut impl BufRead) -> Result<(), String> {
-        self.run_source_with_descriptors(source, input, &self.persistent_fds.clone(), false, false)
+        self.run_source_with_descriptors(
+            source,
+            input,
+            &self.descriptors.persistent().clone(),
+            false,
+            false,
+        )
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn run_vi_edit(&mut self, source: &str, input: &mut impl BufRead) {
         self.status = 0;
-        let descriptors = self.persistent_fds.clone();
+        let descriptors = self.descriptors.persistent().clone();
         if let Err(error) =
             self.run_source_with_descriptors(source, input, &descriptors, false, true)
         {
@@ -216,7 +219,7 @@ impl<'a> Invocation<'a> {
         self.run_source_with_descriptors(
             source,
             input,
-            &self.persistent_fds.clone(),
+            &self.descriptors.persistent().clone(),
             self.options.interactive,
             false,
         )
@@ -230,14 +233,14 @@ impl<'a> Invocation<'a> {
         recover_syntax: bool,
         record_history: bool,
     ) -> Result<(), String> {
-        let versions = self.fd_versions;
+        let versions = self.descriptors.versions();
         let mut pending = String::new();
         let mut continuation = syntax::ParseContinuation::default();
         let mut first_line = 1;
         let mut lines = source.split_inclusive('\n').peekable();
         while let Some(line) = lines.next() {
             let more_input = lines.peek().is_some();
-            self.verbose_input_to(line, &self.updated_descriptors(descriptors, versions)[2]);
+            self.verbose_input_to(line, &self.descriptors.resolve(descriptors, versions)[2]);
             pending.push_str(line);
             match self.parse_at(&pending, more_input, first_line, Some(&mut continuation)) {
                 Ok(commands) => {
@@ -248,7 +251,7 @@ impl<'a> Invocation<'a> {
                             history.record(&String::from_utf8_lossy(&bytes));
                         }
                     }
-                    let current = self.updated_descriptors(descriptors, versions);
+                    let current = self.descriptors.resolve(descriptors, versions);
                     self.run_with_descriptors(&commands, input, &current);
                     if self.script_depth == 0 {
                         self.clear_suspension();
@@ -316,7 +319,7 @@ impl<'a> Invocation<'a> {
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn dispatch_idle_traps(&mut self, input: &mut dyn BufRead) {
-        self.dispatch_traps(input, &self.persistent_fds.clone());
+        self.dispatch_traps(input, &self.descriptors.persistent().clone());
     }
 
     fn dispatch_traps(&mut self, input: &mut dyn BufRead, descriptors: &Descriptors) {
@@ -364,17 +367,17 @@ impl<'a> Invocation<'a> {
         self.status = match result {
             Ok(status) => status,
             Err(error) => {
-                self.report(&self.persistent_fds[2], &error);
+                self.report(&self.descriptors.persistent()[2], &error);
                 2
             }
         };
         if self.parse_only() {
             return self.status;
         }
-        self.dispatch_traps(input, &self.persistent_fds.clone());
+        self.dispatch_traps(input, &self.descriptors.persistent().clone());
         if let Some(action) = self.traps.take_exit() {
             self.exited = false;
-            self.run_trap_action(&action, input, &self.persistent_fds.clone());
+            self.run_trap_action(&action, input, &self.descriptors.persistent().clone());
             self.exited = true;
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -480,7 +483,7 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn verbose_input(&self, text: &str) {
-        self.verbose_input_to(text, &self.persistent_fds[2]);
+        self.verbose_input_to(text, &self.descriptors.persistent()[2]);
     }
 
     fn verbose_input_to(&self, text: &str, stderr: &Descriptor) {
@@ -520,7 +523,7 @@ impl<'a> Invocation<'a> {
     }
 
     pub fn report_input_error(&self, message: &str) {
-        self.report(&self.persistent_fds[2], message);
+        self.report(&self.descriptors.persistent()[2], message);
     }
 
     pub fn command_read_failed(&mut self, message: &str) -> u8 {
@@ -532,17 +535,17 @@ impl<'a> Invocation<'a> {
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn reads_inherited_stdin(&self) -> bool {
-        matches!(self.persistent_fds[0], Descriptor::Inherited(0))
+        matches!(self.descriptors.persistent()[0], Descriptor::Inherited(0))
     }
 
     pub fn read_stdin_line(&self, input: &mut dyn BufRead, text: &mut String) -> io::Result<usize> {
-        if matches!(self.persistent_fds[0], Descriptor::Inherited(0)) {
+        if matches!(self.descriptors.persistent()[0], Descriptor::Inherited(0)) {
             return self.source_encoding.read_line(input, text);
         }
-        if matches!(self.persistent_fds[0], Descriptor::Closed) {
+        if matches!(self.descriptors.persistent()[0], Descriptor::Closed) {
             return Ok(0);
         }
-        let fd = self.persistent_fds[0].duplicate()?;
+        let fd = self.descriptors.persistent()[0].duplicate()?;
         self.source_encoding
             .read_line(&mut BufReader::with_capacity(1, File::from(fd)), text)
     }

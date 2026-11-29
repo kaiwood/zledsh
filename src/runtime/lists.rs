@@ -9,7 +9,7 @@ use crate::syntax::{self, CaseClause, Statement, Word};
 
 impl<'a> Invocation<'a> {
     pub fn run(&mut self, script: &[Statement], input: &mut impl BufRead) {
-        self.run_with_descriptors(script, input, &self.persistent_fds.clone());
+        self.run_with_descriptors(script, input, &self.descriptors.persistent().clone());
         self.clear_suspension();
     }
 
@@ -26,11 +26,9 @@ impl<'a> Invocation<'a> {
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) {
-        let previous = self
-            .expansion_fds
-            .replace((descriptors.clone(), self.fd_versions));
-        self.run_list(script, input, descriptors);
-        self.expansion_fds = previous;
+        self.with_expansion_descriptors(descriptors.clone(), |shell| {
+            shell.run_list(script, input, descriptors);
+        });
     }
 
     pub(super) fn run_list(
@@ -39,13 +37,13 @@ impl<'a> Invocation<'a> {
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) {
-        let versions = self.fd_versions;
+        let versions = self.descriptors.versions();
         for statement in script {
             if self.interrupted() {
                 break;
             }
             let base = descriptors;
-            let current = self.updated_descriptors(base, versions);
+            let current = self.descriptors.resolve(base, versions);
             self.dispatch_traps(input, &current);
             if self.interrupted() {
                 break;
@@ -61,7 +59,7 @@ impl<'a> Invocation<'a> {
                 Statement::Located(..) => unreachable!("command location already unwrapped"),
                 Statement::Pipeline(pipeline) => {
                     self.run_pipeline_with_descriptors(pipeline, input, descriptors);
-                    self.dispatch_traps(input, &self.updated_descriptors(base, versions));
+                    self.dispatch_traps(input, &self.descriptors.resolve(base, versions));
                     self.check_errexit();
                 }
                 Statement::Conditional(condition) => {
@@ -134,7 +132,7 @@ impl<'a> Invocation<'a> {
                             break;
                         }
                         if (self.status == 0) == *on_success {
-                            let current = self.updated_descriptors(base, versions);
+                            let current = self.descriptors.resolve(base, versions);
                             let descriptors = &current;
                             let command = std::slice::from_ref(statement);
                             if index + 1 == rest.len() {
@@ -188,7 +186,7 @@ impl<'a> Invocation<'a> {
                         self.run_with_descriptors(
                             body,
                             input,
-                            &self.updated_descriptors(base, versions),
+                            &self.descriptors.resolve(base, versions),
                         );
                         if !self.next_iteration() {
                             break;
@@ -207,7 +205,7 @@ impl<'a> Invocation<'a> {
                         self.run_tested_list(
                             condition,
                             input,
-                            &self.updated_descriptors(base, versions),
+                            &self.descriptors.resolve(base, versions),
                         );
                         if self.interrupted() {
                             last = self.status;
@@ -222,7 +220,7 @@ impl<'a> Invocation<'a> {
                         self.run_with_descriptors(
                             body,
                             input,
-                            &self.updated_descriptors(base, versions),
+                            &self.descriptors.resolve(base, versions),
                         );
                         last = self.status;
                         if !self.next_iteration() {
@@ -240,7 +238,7 @@ impl<'a> Invocation<'a> {
                                 self.run_with_descriptors(
                                     &clause.body,
                                     input,
-                                    &self.updated_descriptors(base, versions),
+                                    &self.descriptors.resolve(base, versions),
                                 );
                                 ran_body = true;
                             }
@@ -268,7 +266,7 @@ impl<'a> Invocation<'a> {
                         self.run_tested_list(
                             condition,
                             input,
-                            &self.updated_descriptors(base, versions),
+                            &self.descriptors.resolve(base, versions),
                         );
                         if self.interrupted() {
                             return;
@@ -284,7 +282,7 @@ impl<'a> Invocation<'a> {
                         self.run_with_descriptors(
                             selected,
                             input,
-                            &self.updated_descriptors(base, versions),
+                            &self.descriptors.resolve(base, versions),
                         );
                     }
                 }

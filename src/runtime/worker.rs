@@ -9,6 +9,7 @@ use super::Invocation;
 use super::descriptors::{
     Descriptor, Descriptors, closed_stdio, inherited_descriptors, stage, worker_descriptors,
 };
+use super::redirection::DescriptorState;
 use crate::{
     options::ShellOptions,
     process,
@@ -77,7 +78,7 @@ impl<'a> Invocation<'a> {
         let state: PipelineWorkerState = serde_json::from_reader(BufReader::new(state))?;
         let mut shell = Invocation::from_worker_context(&state.name, state.context);
         let descriptors = worker_descriptors(closed);
-        shell.persistent_fds = descriptors.clone();
+        shell.descriptors = DescriptorState::new(descriptors.clone());
         shell.run_pipeline_with_descriptors(std::slice::from_ref(command), input, &descriptors);
         Ok(shell.finish(input, Ok(shell.status)))
     }
@@ -122,7 +123,7 @@ impl<'a> Invocation<'a> {
             shell.relay_job_stops = shell.options.monitor.unwrap_or(false)
                 && !matches!(saved.task, WorkerTask::Script(_));
             let descriptors = worker_descriptors(closed);
-            shell.persistent_fds = descriptors.clone();
+            shell.descriptors = DescriptorState::new(descriptors.clone());
             let mut input = BufReader::with_capacity(1, process::Stdin);
             match saved.task {
                 WorkerTask::List(body) => {
@@ -309,10 +310,7 @@ impl<'a> Invocation<'a> {
     fn substitution_command(&self, source: &str) -> io::Result<std::process::Command> {
         use std::os::unix::process::CommandExt;
 
-        let descriptors = self.expansion_fds.as_ref().map_or_else(
-            || self.persistent_fds.clone(),
-            |(base, versions)| self.updated_descriptors(base, *versions),
-        );
+        let descriptors = self.descriptors.for_expansion();
         let state = worker_payload(&self.worker_state(WorkerTask::Script(source.into())))?;
         let state_fd = process::duplicate(state.as_raw_fd())?;
         let closed = closed_stdio(&descriptors) & !(1 << 1);

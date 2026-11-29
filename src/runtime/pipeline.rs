@@ -13,7 +13,7 @@ use crate::{
 
 impl<'a> Invocation<'a> {
     pub fn run_pipeline(&mut self, pipeline: &[Command], input: &mut impl BufRead) {
-        self.run_pipeline_with_descriptors(pipeline, input, &self.persistent_fds.clone());
+        self.run_pipeline_with_descriptors(pipeline, input, &self.descriptors.persistent().clone());
     }
 
     pub(super) fn run_pipeline_with_descriptors(
