@@ -3,10 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead};
 
 use super::descriptors::{Descriptor, Descriptors, read_from};
-use super::{
-    Invocation, LoopControl, TrapError, builtin_short_options, listing_operands, quote_value,
-    valid_name,
-};
+use super::{Invocation, LoopControl, TrapError, builtin_short_options, quote_value, valid_name};
 use crate::syntax::{Command, Redirect};
 
 impl<'a> Invocation<'a> {
@@ -626,107 +623,20 @@ impl<'a> Invocation<'a> {
                     }
                 };
             }
-            "export" => {
-                let operands = match listing_operands(&argv[1..]) {
-                    Ok(Some(operands)) => operands,
-                    Ok(None) => {
-                        self.status = match self.list_exports(&descriptors[1]) {
-                            Ok(()) => 0,
-                            Err(error) => {
-                                self.report(&descriptors[2], &format!("export: {error}"));
-                                self.special_builtin_error(direct_special);
-                                2
-                            }
-                        };
-                        return;
-                    }
+            "export" | "unset" => {
+                let result = if name == "export" {
+                    self.export_variables(&argv[1..], &descriptors[1])
+                } else {
+                    self.unset_variables(args)
+                };
+                self.status = match result {
+                    Ok(()) => 0,
                     Err(error) => {
-                        self.report(&descriptors[2], &format!("export: {error}"));
+                        self.report(&descriptors[2], &format!("{name}: {error}"));
                         self.special_builtin_error(direct_special);
-                        self.status = 2;
-                        return;
+                        2
                     }
                 };
-                self.status = 0;
-                for arg in operands {
-                    let bytes = arg.as_encoded_bytes();
-                    let boundary = bytes
-                        .iter()
-                        .position(|&byte| byte == b'=')
-                        .unwrap_or(bytes.len());
-                    let name = std::str::from_utf8(&bytes[..boundary]).unwrap_or_default();
-                    if !valid_name(name) {
-                        self.report(
-                            &descriptors[2],
-                            "export: expected a variable name or assignment",
-                        );
-                        self.status = 2;
-                        break;
-                    }
-                    if let Some(value) = bytes.get(boundary + 1..) {
-                        if let Err(error) = self.assign_bytes(name, value.to_vec()) {
-                            self.report(&descriptors[2], &format!("export: {error}"));
-                            self.status = 2;
-                            break;
-                        }
-                    }
-                    self.exported.insert(name.to_owned());
-                }
-                if self.status != 0 {
-                    self.special_builtin_error(direct_special);
-                }
-            }
-            "unset" => {
-                self.status = 0;
-                let (flags, operands) = match builtin_short_options(args, b"fv") {
-                    Ok(options) => options,
-                    Err(error) => {
-                        self.report(&descriptors[2], &format!("unset: {error}"));
-                        self.special_builtin_error(direct_special);
-                        self.status = 2;
-                        return;
-                    }
-                };
-                let functions = flags.last() == Some(&b'f');
-                for name in operands {
-                    if functions {
-                        if !valid_name(name) {
-                            self.report(&descriptors[2], "unset: expected a function name");
-                            self.status = 2;
-                            break;
-                        }
-                        self.functions.remove(name);
-                        continue;
-                    }
-                    if let Some((array, index)) =
-                        name.strip_suffix(']').and_then(|name| name.split_once('['))
-                    {
-                        if let Ok(index) = index.parse::<usize>() {
-                            if let Err(error) = self.ensure_writable(array) {
-                                self.report(&descriptors[2], &format!("unset: {error}"));
-                                self.status = 2;
-                                break;
-                            }
-                            if let Some(values) = self.arrays.get_mut(array) {
-                                values.remove(&index);
-                            }
-                            continue;
-                        }
-                    }
-                    if !valid_name(name) {
-                        self.report(&descriptors[2], "unset: expected a variable name");
-                        self.status = 2;
-                        break;
-                    }
-                    if let Err(error) = self.unset_variable(name) {
-                        self.report(&descriptors[2], &format!("unset: {error}"));
-                        self.status = 2;
-                        break;
-                    }
-                }
-                if self.status != 0 {
-                    self.special_builtin_error(direct_special);
-                }
             }
             "complete" => {
                 self.status = match args {
