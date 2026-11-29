@@ -800,3 +800,43 @@ fn blank_or_comment_only_scripts_do_not_inherit_startup_failure_status() {
     assert_eq!(out.stdout, b"1");
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+// sh OPTIONS: leading plus reverses the option letters derived from set.
+#[test]
+fn invocation_accepts_each_set_option_with_either_sign() {
+    let home = tempfile::tempdir().unwrap();
+    for flag in ['a', 'b', 'C', 'e', 'f', 'h', 'm', 'u', 'v', 'x'] {
+        // Avoid relying on the order of option letters or on -c appearing in $-.
+        let script = format!("case $- in *{flag}*) printf enabled;; *) printf disabled;; esac");
+        let enable = format!("-{flag}");
+        let disable = format!("+{flag}");
+        for (flags, expected) in [
+            (&[enable.as_str()][..], "enabled"),
+            (&[&enable[..], &disable][..], "disabled"),
+        ] {
+            let output = shell(home.path())
+                .args(flags)
+                .args(["-c", &script])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(0), "{flags:?}: {output:?}");
+            assert_eq!(output.stdout, expected.as_bytes(), "{flags:?}: {output:?}");
+            if !matches!((flag, expected), ('v' | 'x', "enabled")) {
+                assert!(output.stderr.is_empty(), "{flags:?}: {output:?}");
+            }
+        }
+    }
+    for (flags, expected) in [
+        (&["-n"][..], &b""[..]),
+        (&["-n", "+n"][..], &b"executed"[..]),
+    ] {
+        let output = shell(home.path())
+            .args(flags)
+            .args(["-c", "printf executed"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{flags:?}: {output:?}");
+        assert_eq!(output.stdout, expected, "{flags:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{flags:?}: {output:?}");
+    }
+}

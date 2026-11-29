@@ -622,3 +622,22 @@ fn cd_uses_a_short_relative_operand_at_the_path_max_boundary() {
     assert!(out.stderr.is_empty(), "{out:?}");
     assert!(marker.status.success(), "{marker:?}");
 }
+
+// getopts DESCRIPTION requires a new shell to initialize OPTIND to one.
+#[test]
+fn getopts_ignores_an_inherited_scan_position_at_shell_startup() {
+    let home = tempfile::tempdir().unwrap();
+    let output = shell(home.path())
+        .env("OPTIND", "17")
+        .args([
+            "-c",
+            r#"printf 'initial:%s\n' "$OPTIND"
+getopts x: opt -x value tail || exit 42
+printf '%s:%s:%s\n' "$opt" "$OPTARG" "$OPTIND""#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, b"initial:1\nx:value:3\n");
+}

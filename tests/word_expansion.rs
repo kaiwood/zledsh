@@ -770,3 +770,30 @@ show "${value#[[.ch.]]}" "${value##[[.ch.]]*}" "${value%[[:digit:]]}"
         "equivalent:a\nequivalent:á\nelement:ch\nrun:ch7\nrun:chmiddle7\nargc=3\n<middle7>\n<>\n<chmiddle>\n".as_bytes(),
     );
 }
+
+// XCU 2.2: test the escape and quote contexts independently of glob results.
+#[test]
+fn quoting_preserves_portable_metacharacters_and_contextual_punctuation() {
+    assert_expansion(
+        r#"show \|\&\;\<\>\(\)\$\`\\\"\'\ \*\?\[\]\^\-\!\#\~\=\%\{\,\}
+show '|&;<>()$`\" 	.
+' 'a'\''b'
+show "literal*?[#~{};'" "\$\`\\\"\!" "$'literal'"
+show "$(printf '%s' ')')" "${missing:-a\}b}" "${missing:-'q'}"
+v='a*tail'; p='a*'; show "${v#$p}" "${v#"$p"}" "${v##$p}" "${v##"$p"}""#,
+        &[],
+        "argc=1\n<|&;<>()$`\\\"' *?[]^-!#~=%{,}>\nargc=2\n<|&;<>()$`\\\" \t.\n>\n<a'b>\nargc=3\n<literal*?[#~{};'>\n<$`\\\"\\!>\n<$'literal'>\nargc=3\n<)>\n<a}b>\n<'q'>\nargc=4\n<*tail>\n<tail>\n<>\n<tail>\n",
+    );
+}
+
+// XCU 2.2.4: octal stops at three digits; hex stops at a non-digit.
+// More than two hex digits are unspecified and are not part of this test.
+#[test]
+fn numeric_quote_escapes_stop_without_consuming_following_text() {
+    assert_expansion_bytes(
+        r"show $'\7x\1012\x4g\x41g\377\xFE\'tail'",
+        &[],
+        "POSIX",
+        b"argc=1\n<\x07xA2\x04gAg\xff\xfe'tail>\n",
+    );
+}

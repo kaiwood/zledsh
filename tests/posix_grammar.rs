@@ -433,3 +433,62 @@ fn published_productions_reject_missing_symbols_and_wrong_separators() {
         ("here-document requires delimiter word", ": > touched <<"),
     ]);
 }
+
+// XCU 2.10.2: exercise minimal alternatives that can share output only
+// when the parser accepts them in the prescribed positions.
+#[test]
+fn grammar_distinguishes_case_items_words_and_redirection_prefixes() {
+    check(&[
+        (
+            "single wordlist word",
+            "for k in a; do printf %s \"$k\"; done",
+            "a",
+        ),
+        ("case empty final item", "case x in x)\nesac", ""),
+        (
+            "case final item with unterminated body",
+            "case x in x) (printf x) esac",
+            "x",
+        ),
+        (
+            "case terminated items",
+            "case x in y);; x) printf x;; esac",
+            "x",
+        ),
+        (
+            "literal esac pattern",
+            "case esac in (esac) printf x;; esac",
+            "x",
+        ),
+        (
+            "recursive pattern list",
+            "case esac in a|b|esac) printf x;; esac",
+            "x",
+        ),
+        (
+            "cmd_prefix followed by cmd_word without suffix",
+            ">out v=x :; test -f out; printf %s \"$v\"",
+            "x",
+        ),
+        (
+            "repeated redirects before cmd_word",
+            ">out >other printf x; /bin/cat out other",
+            "x",
+        ),
+        (
+            "repeated assignments before cmd_word",
+            "x=a y=b :; printf %s \"$x$y\"",
+            "ab",
+        ),
+        (
+            "assignment and redirect suffix interleave",
+            "x=a printf '%s' >out x; /bin/cat out",
+            "x",
+        ),
+        (
+            "embedded equals does not make an assignment",
+            "unset v; ${v:-printf$(unused='='; :)} '%s' '='",
+            "=",
+        ),
+    ]);
+}
