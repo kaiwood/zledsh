@@ -529,8 +529,13 @@ fn rejects_arithmetic_syntax(expression: &Word) -> bool {
                 ..
             },
             ..,
-        ] => crate::arithmetic::cannot_parse_prefix(prefix),
-        _ => false,
+        ] if crate::arithmetic::cannot_parse_prefix(prefix) => true,
+        parts => parts.iter().skip(1).any(|part| {
+            matches!(
+                &part.kind,
+                Part::Literal(text) if crate::arithmetic::has_adjacent_literal_operands(text)
+            )
+        }),
     }
 }
 
