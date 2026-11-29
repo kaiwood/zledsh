@@ -1,3 +1,13 @@
+/// Split a signed option group into its toggle, short flags, and optional name.
+/// An empty name after `o` means the caller must handle the next operand.
+pub(crate) fn split_group(flag: &str) -> (bool, &str, Option<&str>) {
+    let group = &flag[1..];
+    let (short, named) = group
+        .split_once('o')
+        .map_or((group, None), |(short, named)| (short, Some(named)));
+    (flag.starts_with('-'), short, named)
+}
+
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ShellOptions {
     pub interactive: bool,

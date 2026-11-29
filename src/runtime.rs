@@ -2831,54 +2831,38 @@ impl<'a> Invocation<'a> {
         let mut options = self.options;
         while let [flag, rest @ ..] = remaining {
             match flag.to_str() {
-                Some("-o" | "+o") => {
-                    let enabled = flag == "-o";
-                    if let Some((name, rest)) = rest.split_first() {
-                        options.set_named(
-                            name.to_str().ok_or("expected UTF-8 option name")?,
-                            enabled,
-                        )?;
-                        remaining = rest;
-                    } else {
-                        for (name, active) in options.named() {
-                            let line = if enabled {
-                                format!("{name} {}\n", if active { "on" } else { "off" })
-                            } else {
-                                format!("set {}o {name}\n", if active { '-' } else { '+' })
-                            };
-                            output.write(&line).map_err(|error| error.to_string())?;
-                        }
-                        break;
+                Some("-o" | "+o") if rest.is_empty() => {
+                    for (name, active) in options.named() {
+                        let line = if flag == "-o" {
+                            format!("{name} {}\n", if active { "on" } else { "off" })
+                        } else {
+                            format!("set {}o {name}\n", if active { '-' } else { '+' })
+                        };
+                        output.write(&line).map_err(|error| error.to_string())?;
                     }
+                    break;
                 }
                 Some("--") => {
                     self.args = rest.iter().map(|arg| arg.as_bytes().to_vec()).collect();
                     break;
                 }
                 Some(value) if value.len() > 1 && value.starts_with(['-', '+']) => {
-                    let enabled = value.starts_with('-');
-                    let mut group = value[1..].chars();
-                    while let Some(letter) = group.next() {
-                        if letter == 'o' {
-                            let attached = group.as_str();
-                            let option = if attached.is_empty() {
-                                rest.first()
-                                    .ok_or("expected an option name after o")?
-                                    .to_str()
-                                    .ok_or("expected UTF-8 option name")?
-                            } else {
-                                attached
-                            };
-                            options.set_named(option, enabled)?;
-                            remaining = if attached.is_empty() {
-                                &rest[1..]
-                            } else {
-                                rest
-                            };
-                            break;
-                        }
+                    let (enabled, short, named) = crate::options::split_group(value);
+                    for letter in short.chars() {
                         options.set_short(letter, enabled)?;
-                        remaining = rest;
+                    }
+                    remaining = rest;
+                    if let Some(name) = named {
+                        let name = if name.is_empty() {
+                            let (name, tail) = rest
+                                .split_first()
+                                .ok_or("expected an option name after o")?;
+                            remaining = tail;
+                            name.to_str().ok_or("expected UTF-8 option name")?
+                        } else {
+                            name
+                        };
+                        options.set_named(name, enabled)?;
                     }
                 }
                 None if flag.as_bytes().len() > 1 && flag.as_bytes().starts_with(b"-") => {

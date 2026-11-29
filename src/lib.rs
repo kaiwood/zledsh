@@ -168,29 +168,26 @@ fn run_command(
             Some(flag)
                 if flag.len() > 1 && flag.starts_with(['-', '+']) && !flag.starts_with("--") =>
             {
-                let enabled = flag.starts_with('-');
-                let mut group = flag[1..].chars();
-                while let Some(letter) = group.next() {
-                    if letter == 'o' {
-                        let attached = group.as_str();
-                        if attached.is_empty() {
-                            let name = args
-                                .next()
-                                .ok_or("-o and +o require an option name at invocation")?;
-                            options.set_named(
-                                name.to_str().ok_or("option name must be UTF-8")?,
-                                enabled,
-                            )?;
-                        } else {
-                            options.set_named(attached, enabled)?;
-                        }
-                        break;
-                    }
+                let (enabled, short, named) = options::split_group(flag);
+                for letter in short.chars() {
                     match (letter, enabled) {
                         ('i', true) => options.interactive = true,
                         ('s', true) => read_stdin = true,
                         ('c', true) => command_string = true,
                         _ => options.set_short(letter, enabled)?,
+                    }
+                }
+                if let Some(name) = named {
+                    if name.is_empty() {
+                        let name = args
+                            .next()
+                            .ok_or("-o and +o require an option name at invocation")?;
+                        options.set_named(
+                            name.to_str().ok_or("option name must be UTF-8")?,
+                            enabled,
+                        )?;
+                    } else {
+                        options.set_named(name, enabled)?;
                     }
                 }
             }

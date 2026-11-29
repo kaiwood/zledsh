@@ -598,6 +598,29 @@ printf 'still:%s\n' "${LINENO-absent}"
 }
 
 #[test]
+fn grouped_named_options_preserve_following_operands() {
+    let home = tempfile::tempdir().unwrap();
+    let script = r#"
+printf '%s:%s:%s\n' "$-" "$0" "$1"
+set +fo nounset -- -first
+printf '%s:%s\n' "$-" "$1"
+set -f -o nounset
+set +fonounset -- -second
+printf '%s:%s\n' "$-" "$1"
+"#;
+    for group in [&["-fonounset"][..], &["-fo", "nounset"][..]] {
+        let out = shell(home.path())
+            .args(group)
+            .args(["-c", script, "label", "-original"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(out.stdout, b"fu:label:-original\n:-first\n:-second\n");
+    }
+}
+
+#[test]
 fn monitor_and_notify_named_and_short_options_share_state() {
     let home = tempfile::tempdir().unwrap();
     let script = r#"
