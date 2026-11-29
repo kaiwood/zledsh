@@ -19,6 +19,9 @@ fn signals_and_resume(suffix: &str) {
     tty.send("\x1a");
     tty.expect(" Stopped (");
     tty.expect("jobs> ");
+    tty.send("kill -l \"$?\"\n");
+    tty.expect("\r\nTSTP\r\n");
+    tty.expect("jobs> ");
     tty.send("fg\n");
     tty.expect("fg\x1b[?2004l\r\n");
     tty.send("after resume\n");

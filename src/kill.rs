@@ -1,4 +1,4 @@
-use std::io;
+use std::{borrow::Cow, io};
 
 pub(crate) enum Action<'a> {
     List(Option<&'a str>),
@@ -23,7 +23,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Action<'_>, String> {
             let signal = if !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()) {
                 name.parse::<libc::c_int>()
                     .ok()
-                    .filter(|number| *number == 0 || names().any(|(_, signal)| signal == *number))
+                    .and_then(shorthand_signal)
                     .ok_or_else(|| format!("unknown signal number: {name}"))?
             } else {
                 // A full XSI signal name such as -stop takes precedence over
@@ -44,14 +44,60 @@ pub(crate) fn parse(args: &[String]) -> Result<Action<'_>, String> {
     Ok(Action::Send(signal, operands))
 }
 
-pub(crate) fn names() -> impl Iterator<Item = (&'static str, libc::c_int)> {
-    let standard = crate::traps::SIGNALS
+fn shorthand_signal(number: libc::c_int) -> Option<libc::c_int> {
+    // XSI numeric options are symbolic numbers; `-l` instead uses native numbers.
+    match number {
+        0 => Some(0),
+        1 => Some(libc::SIGHUP),
+        2 => Some(libc::SIGINT),
+        3 => Some(libc::SIGQUIT),
+        6 => Some(libc::SIGABRT),
+        9 => Some(libc::SIGKILL),
+        14 => Some(libc::SIGALRM),
+        15 => Some(libc::SIGTERM),
+        n => names().any(|(_, signal)| signal == n).then_some(n),
+    }
+}
+
+pub(crate) fn names() -> impl Iterator<Item = (Cow<'static, str>, libc::c_int)> {
+    const EXTRA: &[(&str, libc::c_int)] = &[
+        ("IO", libc::SIGIO),
+        #[cfg(target_os = "macos")]
+        ("EMT", libc::SIGEMT),
+        #[cfg(target_os = "macos")]
+        ("INFO", libc::SIGINFO),
+        #[cfg(target_os = "linux")]
+        ("PWR", libc::SIGPWR),
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "arm",
+                target_arch = "aarch64"
+            )
+        ))]
+        ("STKFLT", libc::SIGSTKFLT),
+    ];
+    let native = crate::traps::SIGNALS
         .iter()
         .copied()
-        .filter(|&(_, n)| n != 0);
+        .filter(|&(_, n)| n != 0)
+        .chain(EXTRA.iter().copied())
+        .map(|(name, n)| (Cow::Borrowed(name), n));
     #[cfg(target_os = "linux")]
-    let standard = standard.chain([("RTMIN", libc::SIGRTMIN()), ("RTMAX", libc::SIGRTMAX())]);
-    standard
+    let native = native.chain({
+        let (min, max) = (libc::SIGRTMIN(), libc::SIGRTMAX());
+        (min..=max).map(move |n| {
+            let name = match n {
+                _ if n == min => Cow::Borrowed("RTMIN"),
+                _ if n == max => Cow::Borrowed("RTMAX"),
+                _ => Cow::Owned(format!("RTMIN+{}", n - min)),
+            };
+            (name, n)
+        })
+    });
+    native
 }
 
 fn symbolic(name: &str) -> Result<libc::c_int, String> {
@@ -66,7 +112,15 @@ fn symbolic(name: &str) -> Result<libc::c_int, String> {
 
 pub(crate) fn listing(status: Option<&str>) -> Result<String, String> {
     let Some(status) = status else {
-        return Ok(names().map(|(name, _)| name).collect::<Vec<_>>().join(" ") + "\n");
+        let mut listing = String::new();
+        for (name, _) in names() {
+            if !listing.is_empty() {
+                listing.push(' ');
+            }
+            listing.push_str(&name);
+        }
+        listing.push('\n');
+        return Ok(listing);
     };
     let number = status
         .parse::<libc::c_int>()

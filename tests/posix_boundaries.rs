@@ -1805,3 +1805,108 @@ wait "$pid" || :
         "[1] + Running /bin/sleep 30\n",
     );
 }
+
+#[test]
+fn kill_lists_native_signal_names_and_translates_every_listed_signal_number() {
+    let home = tempfile::tempdir().unwrap();
+    let mut signals = vec![
+        ("ABRT", libc::SIGABRT),
+        ("ALRM", libc::SIGALRM),
+        ("BUS", libc::SIGBUS),
+        ("CHLD", libc::SIGCHLD),
+        ("CONT", libc::SIGCONT),
+        ("FPE", libc::SIGFPE),
+        ("HUP", libc::SIGHUP),
+        ("ILL", libc::SIGILL),
+        ("INT", libc::SIGINT),
+        ("KILL", libc::SIGKILL),
+        ("PIPE", libc::SIGPIPE),
+        ("POLL", libc::SIGIO),
+        ("PROF", libc::SIGPROF),
+        ("QUIT", libc::SIGQUIT),
+        ("SEGV", libc::SIGSEGV),
+        ("STOP", libc::SIGSTOP),
+        ("SYS", libc::SIGSYS),
+        ("TERM", libc::SIGTERM),
+        ("TRAP", libc::SIGTRAP),
+        ("TSTP", libc::SIGTSTP),
+        ("TTIN", libc::SIGTTIN),
+        ("TTOU", libc::SIGTTOU),
+        ("URG", libc::SIGURG),
+        ("USR1", libc::SIGUSR1),
+        ("USR2", libc::SIGUSR2),
+        ("VTALRM", libc::SIGVTALRM),
+        ("WINCH", libc::SIGWINCH),
+        ("XCPU", libc::SIGXCPU),
+        ("XFSZ", libc::SIGXFSZ),
+    ];
+    #[cfg(target_os = "macos")]
+    signals.extend([("EMT", libc::SIGEMT), ("INFO", libc::SIGINFO)]);
+    #[cfg(target_os = "linux")]
+    signals.push(("PWR", libc::SIGPWR));
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "arm",
+            target_arch = "aarch64"
+        )
+    ))]
+    signals.push(("STKFLT", libc::SIGSTKFLT));
+    let signals: Vec<_> = signals
+        .into_iter()
+        .map(|(name, n)| (name.to_owned(), n))
+        .collect();
+    #[cfg(target_os = "linux")]
+    let signals = {
+        let mut signals = signals;
+        let (min, max) = (libc::SIGRTMIN(), libc::SIGRTMAX());
+        signals.push(("RTMIN".into(), min));
+        signals.extend((min + 1..max).map(|n| (format!("RTMIN+{}", n - min), n)));
+        signals.push(("RTMAX".into(), max));
+        signals
+    };
+
+    let output = shell(home.path()).args(["-c", "kill -l"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let listing = std::str::from_utf8(&output.stdout).unwrap();
+    let mut actual: Vec<_> = listing
+        .strip_suffix('\n')
+        .unwrap()
+        .split([' ', '\n'])
+        .collect();
+    assert!(
+        actual
+            .iter()
+            .all(|entry| !entry.is_empty() && !entry.starts_with("SIG"))
+    );
+    actual.sort_unstable();
+    let mut expected: Vec<_> = signals
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain(["IO"])
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+
+    let mut source = String::new();
+    let mut expected = String::new();
+    for (name, number) in signals {
+        source.push_str(&format!("kill -l -- {number} || exit 91\n"));
+        expected.push_str(&format!("{name}\n"));
+    }
+    check(home.path(), &source, &expected);
+}
+
+#[test]
+fn kill_listing_errors_do_not_write_signal_names() {
+    let home = tempfile::tempdir().unwrap();
+    for source in ["kill -l 15 2", "kill -l >&-"] {
+        let output = shell(home.path()).args(["-c", source]).output().unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(output.stderr.starts_with(b"zledsh: kill: "), "{output:?}");
+    }
+}
