@@ -718,24 +718,11 @@ impl<'a> Invocation<'a> {
                         self.status = 2;
                         break;
                     }
-                    if let Err(error) = self.ensure_writable(name) {
+                    if let Err(error) = self.unset_variable(name) {
                         self.report(&descriptors[2], &format!("unset: {error}"));
                         self.status = 2;
                         break;
                     }
-                    if name == "OPTIND" {
-                        self.getopts_offset = 0;
-                    }
-                    if name == "PATH" {
-                        self.hashed_paths.clear();
-                    }
-                    if name == "LINENO" {
-                        self.lineno_disabled = true;
-                    }
-                    self.arrays.remove(name);
-                    self.variables.remove(name);
-                    self.exported.remove(name);
-                    self.unset.insert(name.clone());
                 }
                 if self.status != 0 {
                     self.special_builtin_error(direct_special);

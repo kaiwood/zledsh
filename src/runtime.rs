@@ -749,8 +749,7 @@ impl<'a> Invocation<'a> {
         if local {
             self.save_local(name)?;
         }
-        self.variables.remove(name);
-        self.unset.insert(name.into());
+        self.hide_scalar(name);
         self.arrays
             .insert(name.into(), values.into_iter().enumerate().collect());
         Ok(status.unwrap_or(0))
@@ -1222,9 +1221,8 @@ impl<'a> Invocation<'a> {
         if let Some(argument) = step.argument {
             self.assign_value("OPTARG", argument)?;
         } else {
-            self.variables.remove("OPTARG");
+            self.hide_scalar("OPTARG");
             self.exported.remove("OPTARG");
-            self.unset.insert("OPTARG".into());
         }
         self.assign_value(name, step.option.to_string())?;
         if let Some(diagnostic) = step.diagnostic {
@@ -1284,6 +1282,31 @@ impl<'a> Invocation<'a> {
 
     fn assign_bytes(&mut self, name: &str, value: Vec<u8>) -> Result<(), String> {
         self.ensure_writable(name)?;
+        self.note_scalar_assignment_or_unset(name);
+        self.variables.insert(name.into(), value);
+        if self.options.allexport {
+            self.exported.insert(name.into());
+        }
+        Ok(())
+    }
+
+    fn unset_variable(&mut self, name: &str) -> Result<(), String> {
+        self.ensure_writable(name)?;
+        self.note_scalar_assignment_or_unset(name);
+        self.arrays.remove(name);
+        self.hide_scalar(name);
+        self.exported.remove(name);
+        Ok(())
+    }
+
+    // Hide both a shell scalar and any inherited environment value, without
+    // touching an array of the same name or its variable attributes.
+    fn hide_scalar(&mut self, name: &str) {
+        self.variables.remove(name);
+        self.unset.insert(name.into());
+    }
+
+    fn note_scalar_assignment_or_unset(&mut self, name: &str) {
         if name == "LINENO" {
             self.lineno_disabled = true;
         }
@@ -1293,11 +1316,6 @@ impl<'a> Invocation<'a> {
         if name == "OPTIND" {
             self.getopts_offset = 0;
         }
-        self.variables.insert(name.into(), value);
-        if self.options.allexport {
-            self.exported.insert(name.into());
-        }
-        Ok(())
     }
 
     pub(crate) fn variable_os(&self, name: &str) -> Option<OsString> {
