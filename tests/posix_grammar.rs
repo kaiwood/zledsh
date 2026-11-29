@@ -492,3 +492,32 @@ fn grammar_distinguishes_case_items_words_and_redirection_prefixes() {
         ),
     ]);
 }
+
+#[test]
+fn rule_seven_requires_a_portable_name_before_the_assignment_equals() {
+    use std::os::unix::fs::symlink;
+
+    let home = tempfile::tempdir().unwrap();
+    for name in ["=leading", "invalid-name=value", "quoted=value"] {
+        symlink("/bin/echo", home.path().join(name)).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", ".:/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .args([
+            "-c",
+            r#"=leading leading
+invalid-name=value invalid
+quoted\=value quoted
+A_2='one two' /usr/bin/printenv A_2
+${unset:-printf$(nested='='; :)} '%s\n' nested"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"leading\ninvalid\nquoted\none two\nnested\n");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

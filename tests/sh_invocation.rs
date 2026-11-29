@@ -840,3 +840,22 @@ fn invocation_accepts_each_set_option_with_either_sign() {
         assert!(output.stderr.is_empty(), "{flags:?}: {output:?}");
     }
 }
+
+// XSH system() invokes the shell as `sh -c -- command`. A command string
+// beginning with a hyphen must not be interpreted as another shell option.
+#[test]
+fn system_style_invocation_preserves_a_hyphen_leading_command_operand() {
+    let home = tempfile::tempdir().unwrap();
+    let utility = home.path().join("-dash");
+    fs::write(&utility, "printf '%s:%s' \"$1\" \"$2\"; exit 37\n").unwrap();
+    fs::set_permissions(&utility, fs::Permissions::from_mode(0o700)).unwrap();
+    let out = shell(home.path())
+        .arg0("sh")
+        .env("PATH", ".:/usr/bin:/bin")
+        .args(["-c", "--", "-dash \"$0\" 'one two'"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(37), "{out:?}");
+    assert_eq!(out.stdout, b"sh:one two");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
