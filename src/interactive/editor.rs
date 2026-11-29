@@ -1,7 +1,9 @@
 mod completion_menu;
+mod draft;
 mod input_sequences;
 mod vi;
 
+use self::draft::Draft;
 use self::input_sequences::{Paste, read_escape, read_paste, read_vi_escape};
 
 use std::collections::VecDeque;
@@ -215,15 +217,12 @@ fn read_keys(
     let (header, input_prompt) = prompt.split_at(prompt.rfind('\n').map_or(0, |end| end + 1));
     let mut consecutive_cut = false;
     let mut yank = None;
-    let mut undo = VecDeque::new();
-    let mut before_edit: Option<(Vec<u8>, usize)> = None;
     let mut history_index = None;
     let mut saved_draft = (Vec::new(), 0);
     let mut completion: Option<CompletionCycle> = None;
     echo.write_all(display_draft(draft.as_bytes()).as_bytes())?;
     echo.flush()?;
-    let mut line = draft.into_bytes();
-    let mut cursor = line.len();
+    let mut draft = Draft::new(draft.into_bytes());
     let mut vi = shell.options.vi.then(vi::Mode::default);
     let mut pending_vi_byte = None;
     loop {
@@ -246,10 +245,12 @@ fn read_keys(
             key = Key::Escape;
         }
         if let Some(mode) = &mut vi {
-            let mut screen =
-                completion_menu::Screen::new(input_prompt, &display_draft(&line[..cursor]));
+            let mut screen = completion_menu::Screen::new(
+                input_prompt,
+                &display_draft(&draft.line[..draft.cursor]),
+            );
             let locale = shell.matching_locale();
-            let action = || mode.key(key, &mut line, &mut cursor, vi_session, cooked);
+            let action = || mode.key(key, &mut draft.line, &mut draft.cursor, vi_session, cooked);
             let action = match locale {
                 Some(locale) => locale.with(action),
                 None => action(),
@@ -279,7 +280,15 @@ fn read_keys(
                     }
                 }
                 vi::Action::Complete(op) => {
-                    if vi_pathnames(shell, mode, op, &mut line, &mut cursor, echo, &mut screen)? {
+                    if vi_pathnames(
+                        shell,
+                        mode,
+                        op,
+                        &mut draft.line,
+                        &mut draft.cursor,
+                        echo,
+                        &mut screen,
+                    )? {
                         Key::ViRedraw
                     } else {
                         Key::Bell
@@ -305,11 +314,12 @@ fn read_keys(
                             continue;
                         }
                     }
-                    screen.draw(echo, &line, line.len(), None)?;
+                    screen.draw(echo, &draft.line, draft.line.len(), None)?;
                     echo.write_all(b"\x1b[?2004l\n")?;
                     echo.flush()?;
                     set_attributes(cooked)?;
-                    let edited = edit_draft(shell, selected.as_deref().unwrap_or(&line), true);
+                    let edited =
+                        edit_draft(shell, selected.as_deref().unwrap_or(&draft.line), true);
                     set_attributes(raw)?;
                     match edited {
                         Ok(Some(mut text)) => {
@@ -324,7 +334,7 @@ fn read_keys(
                     echo.write_all(b"\x1b[?2004h")?;
                     echo.write_all(header.as_bytes())?;
                     screen = completion_menu::Screen::new(input_prompt, "").at_start();
-                    screen.draw(echo, &line, cursor, None)?;
+                    screen.draw(echo, &draft.line, draft.cursor, None)?;
                     echo.flush()?;
                     continue;
                 }
@@ -346,14 +356,14 @@ fn read_keys(
                             None => s.split_ascii_whitespace().next_back(),
                         });
                         if let Some(word) = word {
-                            let at = next_char(&line, cursor);
+                            let at = next_char(&draft.line, draft.cursor);
                             mode.insert(
-                                &mut line,
-                                &mut cursor,
+                                &mut draft.line,
+                                &mut draft.cursor,
                                 at..at,
                                 format!(" {word}").as_bytes(),
                             );
-                            screen.draw(echo, &line, cursor, None)?;
+                            screen.draw(echo, &draft.line, draft.cursor, None)?;
                         } else {
                             echo.write_all(b"\x07")?;
                         }
@@ -399,11 +409,11 @@ fn read_keys(
                     };
                     if let Some(target) = target {
                         if history_index.is_none() && target < len {
-                            saved_draft = (line.clone(), cursor);
+                            saved_draft = (draft.line.clone(), draft.cursor);
                         }
                         if target != at {
                             history_index = (target < len).then_some(target);
-                            (line, cursor) = history.entries().nth(target).map_or_else(
+                            (draft.line, draft.cursor) = history.entries().nth(target).map_or_else(
                                 || saved_draft.clone(),
                                 |s| (s.as_bytes().to_vec(), 0),
                             );
@@ -415,7 +425,7 @@ fn read_keys(
                     if bell {
                         echo.write_all(b"\x07")?;
                     }
-                    screen.draw(echo, &line, cursor, None)?;
+                    screen.draw(echo, &draft.line, draft.cursor, None)?;
                     echo.flush()?;
                     continue;
                 }
@@ -425,31 +435,19 @@ fn read_keys(
             }
             // vi moved the buffer before dispatching the redraw or submission.
             if key == Key::ViSubmit {
-                screen.draw(echo, &line, line.len(), None)?;
-                line.push(b'\n');
-                return String::from_utf8(line)
+                screen.draw(echo, &draft.line, draft.line.len(), None)?;
+                draft.line.push(b'\n');
+                return String::from_utf8(draft.line)
                     .map(Line::Submitted)
                     .map_err(io::Error::other);
             }
             if matches!(key, Key::ViRedraw) {
-                screen.draw(echo, &line, cursor, None)?;
+                screen.draw(echo, &draft.line, draft.cursor, None)?;
                 echo.flush()?;
                 continue;
             }
         }
-        if let Some(before) = before_edit.take().filter(|(text, _)| *text != line) {
-            undo.push_back(before);
-            if undo.len() > 32 {
-                undo.pop_front();
-            }
-        }
-        if key.edits_draft() {
-            if line.len() > 64 * 1024 {
-                undo.clear();
-            } else if std::str::from_utf8(&line).is_ok() {
-                before_edit = Some((line.clone(), cursor));
-            }
-        }
+        draft.prepare_key(key.edits_draft());
         let previous_yank = yank.take();
         let previous_cut = std::mem::take(&mut consecutive_cut);
         if !matches!(key, Key::Byte(b'\t') | Key::BackTab) {
@@ -462,7 +460,7 @@ fn read_keys(
                 continue;
             };
             history.refresh();
-            completion_menu::Screen::new(input_prompt, &display_draft(&line[..cursor]))
+            completion_menu::Screen::new(input_prompt, &display_draft(&draft.line[..draft.cursor]))
                 .clear(echo)?;
             let Some(result) = search_history(
                 input,
@@ -477,29 +475,29 @@ fn read_keys(
                 return Ok(Line::End);
             };
             if let Some((text, position)) = result.selected {
-                line = text.as_bytes().to_vec();
-                cursor = position;
+                draft.line = text.as_bytes().to_vec();
+                draft.cursor = position;
                 history_index = None;
             }
             completion_menu::Screen::new(input_prompt, "")
                 .at_start()
-                .draw(echo, &line, cursor, None)?;
+                .draw(echo, &draft.line, draft.cursor, None)?;
             echo.flush()?;
             key = result.next;
         }
         if let Key::Byte(byte @ (b' '..=b'~' | 128..=255))
         | Key::Literal(byte @ (b' '..=b'~' | 128..=255)) = key
         {
-            if cursor == line.len() {
-                line.push(byte);
-                cursor += 1;
+            if draft.cursor == draft.line.len() {
+                draft.line.push(byte);
+                draft.cursor += 1;
                 echo.write_all(&[byte])?;
                 echo.flush()?;
                 continue;
             }
         }
         let mut screen =
-            completion_menu::Screen::new(input_prompt, &display_draft(&line[..cursor]));
+            completion_menu::Screen::new(input_prompt, &display_draft(&draft.line[..draft.cursor]));
         match key {
             Key::Trap => {
                 screen.clear(echo)?;
@@ -515,59 +513,59 @@ fn read_keys(
                 screen = completion_menu::Screen::new(input_prompt, "").at_start();
             }
             Key::Byte(b'\n' | b'\r') => {
-                if cursor != line.len() {
-                    screen.draw(echo, &line, line.len(), None)?;
+                if draft.cursor != draft.line.len() {
+                    screen.draw(echo, &draft.line, draft.line.len(), None)?;
                 }
-                line.push(b'\n');
-                return String::from_utf8(line)
+                draft.line.push(b'\n');
+                return String::from_utf8(draft.line)
                     .map(Line::Submitted)
                     .map_err(io::Error::other);
             }
             Key::Byte(3) | Key::Interrupt => {
-                if cursor != line.len() {
-                    screen.draw(echo, &line, line.len(), None)?;
+                if draft.cursor != draft.line.len() {
+                    screen.draw(echo, &draft.line, draft.line.len(), None)?;
                 }
                 return Ok(Line::Cancelled);
             }
             Key::ViEof => return Ok(Line::EofKey),
             Key::ViRedraw => {}
-            Key::Byte(4) if line.is_empty() => return Ok(Line::EofKey),
-            Key::Byte(4) | Key::Delete if cursor < line.len() => {
-                line.drain(cursor..next_char(&line, cursor));
+            Key::Byte(4) if draft.line.is_empty() => return Ok(Line::EofKey),
+            Key::Byte(4) | Key::Delete if draft.cursor < draft.line.len() => {
+                draft
+                    .line
+                    .drain(draft.cursor..next_char(&draft.line, draft.cursor));
             }
-            Key::Byte(8 | 127) if cursor > 0 => {
-                let start = previous_char(&line, cursor);
-                line.drain(start..cursor);
-                cursor = start;
+            Key::Byte(8 | 127) if draft.cursor > 0 => {
+                let start = previous_char(&draft.line, draft.cursor);
+                draft.line.drain(start..draft.cursor);
+                draft.cursor = start;
             }
-            Key::Byte(11) if cursor < line.len() => {
+            Key::Byte(11) if draft.cursor < draft.line.len() => {
                 // At an embedded newline, delete it to join the two lines.
-                let end = line[cursor..]
+                let end = draft.line[draft.cursor..]
                     .iter()
                     .position(|&byte| byte == b'\n')
-                    .map_or(line.len(), |offset| cursor + offset.max(1));
+                    .map_or(draft.line.len(), |offset| draft.cursor + offset.max(1));
                 consecutive_cut = cut(
-                    &mut line,
-                    cursor..end,
+                    &mut draft.line,
+                    draft.cursor..end,
                     kills.as_deref_mut(),
                     previous_cut,
                     false,
                 );
             }
             Key::ClearLine => {
-                line.clear();
-                cursor = 0;
+                draft.line.clear();
+                draft.cursor = 0;
             }
             Key::Literal(byte) if byte != 0 => {
-                line.insert(cursor, byte);
-                cursor += 1;
+                draft.insert_byte(byte);
             }
             Key::Bell => echo.write_all(b"\x07")?,
             Key::Byte(31) => {
-                let Some(previous) = undo.pop_back() else {
+                if !draft.undo() {
                     continue;
-                };
-                (line, cursor) = previous;
+                }
                 history_index = None;
             }
             Key::Byte(12) => {
@@ -577,25 +575,25 @@ fn read_keys(
             }
             Key::Byte(21) => {
                 consecutive_cut = cut(
-                    &mut line,
-                    0..cursor,
+                    &mut draft.line,
+                    0..draft.cursor,
                     kills.as_deref_mut(),
                     previous_cut,
                     true,
                 );
-                cursor = 0;
+                draft.cursor = 0;
             }
             Key::Byte(23) => {
-                let end = cursor;
-                while cursor > 0 && line[cursor - 1].is_ascii_whitespace() {
-                    cursor -= 1;
+                let end = draft.cursor;
+                while draft.cursor > 0 && draft.line[draft.cursor - 1].is_ascii_whitespace() {
+                    draft.cursor -= 1;
                 }
-                while cursor > 0 && !line[cursor - 1].is_ascii_whitespace() {
-                    cursor -= 1;
+                while draft.cursor > 0 && !draft.line[draft.cursor - 1].is_ascii_whitespace() {
+                    draft.cursor -= 1;
                 }
                 consecutive_cut = cut(
-                    &mut line,
-                    cursor..end,
+                    &mut draft.line,
+                    draft.cursor..end,
                     kills.as_deref_mut(),
                     previous_cut,
                     true,
@@ -604,15 +602,15 @@ fn read_keys(
             Key::KillWord | Key::BackwardKillWord => {
                 let backward = key == Key::BackwardKillWord;
                 let range = if backward {
-                    let start = previous_word(&line, cursor);
-                    let range = start..cursor;
-                    cursor = start;
+                    let start = previous_word(&draft.line, draft.cursor);
+                    let range = start..draft.cursor;
+                    draft.cursor = start;
                     range
                 } else {
-                    cursor..next_word(&line, cursor)
+                    draft.cursor..next_word(&draft.line, draft.cursor)
                 };
                 consecutive_cut = cut(
-                    &mut line,
+                    &mut draft.line,
                     range,
                     kills.as_deref_mut(),
                     previous_cut,
@@ -627,61 +625,69 @@ fn read_keys(
                     let Some((start, index)) = previous_yank else {
                         continue;
                     };
-                    (start, cursor, (index + 1) % kills.entries.len())
+                    (start, draft.cursor, (index + 1) % kills.entries.len())
                 } else {
-                    (cursor, cursor, 0)
+                    (draft.cursor, draft.cursor, 0)
                 };
                 let Some(text) = kills.entry(index) else {
                     continue;
                 };
-                line.splice(start..end, text.iter().copied());
-                cursor = start + text.len();
+                draft.line.splice(start..end, text.iter().copied());
+                draft.cursor = start + text.len();
                 yank = Some((start, index));
             }
-            Key::Byte(1) | Key::Home => cursor = 0,
-            Key::Byte(5) | Key::End => cursor = line.len(),
-            Key::Byte(2) | Key::Left => cursor = previous_char(&line, cursor),
-            Key::Byte(6) | Key::Right => cursor = next_char(&line, cursor),
-            Key::PreviousWord => cursor = previous_word(&line, cursor),
-            Key::NextWord => cursor = next_word(&line, cursor),
+            Key::Byte(1) | Key::Home => draft.cursor = 0,
+            Key::Byte(5) | Key::End => draft.cursor = draft.line.len(),
+            Key::Byte(2) | Key::Left => draft.cursor = previous_char(&draft.line, draft.cursor),
+            Key::Byte(6) | Key::Right => draft.cursor = next_char(&draft.line, draft.cursor),
+            Key::PreviousWord => draft.cursor = previous_word(&draft.line, draft.cursor),
+            Key::NextWord => draft.cursor = next_word(&draft.line, draft.cursor),
             Key::Paste => match read_paste(input)? {
                 Paste::Text(bytes) => {
                     let len = bytes.len();
-                    line.splice(cursor..cursor, bytes);
-                    cursor += len;
+                    draft.line.splice(draft.cursor..draft.cursor, bytes);
+                    draft.cursor += len;
                 }
                 Paste::Rejected => echo.write_all(b"\x07")?,
                 Paste::End => return Ok(Line::End),
             },
             Key::Byte(b'\t') | Key::BackTab
-                if primary && (cursor == line.len() || line[cursor].is_ascii_whitespace()) =>
+                if primary
+                    && (draft.cursor == draft.line.len()
+                        || draft.line[draft.cursor].is_ascii_whitespace()) =>
             {
                 if let Some(cycle) = &mut completion {
-                    cursor = cycle.advance(&mut line, cursor, key == Key::BackTab);
-                    cycle.menu_offset =
-                        screen.draw(echo, &line, cursor, Some((&cycle.matches, cycle.selected)))?;
+                    draft.cursor =
+                        cycle.advance(&mut draft.line, draft.cursor, key == Key::BackTab);
+                    cycle.menu_offset = screen.draw(
+                        echo,
+                        &draft.line,
+                        draft.cursor,
+                        Some((&cycle.matches, cycle.selected)),
+                    )?;
                     echo.flush()?;
                     continue;
                 } else {
-                    let Some(matches) =
-                        std::str::from_utf8(&line[..cursor])
-                            .ok()
-                            .and_then(|prefix| {
-                                completion::matches(prefix, cursor == line.len(), shell)
-                            })
+                    let Some(matches) = std::str::from_utf8(&draft.line[..draft.cursor])
+                        .ok()
+                        .and_then(|prefix| {
+                            completion::matches(prefix, draft.cursor == draft.line.len(), shell)
+                        })
                     else {
                         continue;
                     };
                     let mut suffix = matches.extension(None);
-                    if cursor < line.len() && suffix.ends_with(' ') {
+                    if draft.cursor < draft.line.len() && suffix.ends_with(' ') {
                         suffix.pop();
                     }
-                    let anchor = cursor;
-                    line.splice(cursor..cursor, suffix.bytes());
-                    cursor += suffix.len();
+                    let anchor = draft.cursor;
+                    draft
+                        .line
+                        .splice(draft.cursor..draft.cursor, suffix.bytes());
+                    draft.cursor += suffix.len();
                     if matches.len() > 1 {
                         let menu_offset =
-                            screen.draw(echo, &line, cursor, Some((&matches, None)))?;
+                            screen.draw(echo, &draft.line, draft.cursor, Some((&matches, None)))?;
                         completion = Some(CompletionCycle {
                             matches,
                             anchor,
@@ -697,18 +703,18 @@ fn read_keys(
                 if history.as_deref().is_none_or(|history| history.paused) {
                     continue;
                 }
-                if cursor != line.len() {
-                    screen.draw(echo, &line, line.len(), None)?;
+                if draft.cursor != draft.line.len() {
+                    screen.draw(echo, &draft.line, draft.line.len(), None)?;
                 }
                 echo.write_all(b"\x1b[?2004l\n")?;
                 echo.flush()?;
                 set_attributes(cooked)?;
-                let edited = edit_draft(shell, &line, false);
+                let edited = edit_draft(shell, &draft.line, false);
                 set_attributes(raw)?;
                 match edited {
                     Ok(Some(text)) => {
-                        line = text;
-                        cursor = line.len();
+                        draft.line = text;
+                        draft.cursor = draft.line.len();
                         history_index = None;
                     }
                     Ok(None) => {}
@@ -730,8 +736,8 @@ fn read_keys(
                 else {
                     continue;
                 };
-                line.splice(cursor..cursor, word.bytes());
-                cursor += word.len();
+                draft.line.splice(draft.cursor..draft.cursor, word.bytes());
+                draft.cursor += word.len();
             }
             Key::Up | Key::Down | Key::Byte(14 | 16) => {
                 let backward = matches!(key, Key::Up | Key::Byte(16));
@@ -744,7 +750,7 @@ fn read_keys(
                         continue;
                     }
                     history.refresh();
-                    saved_draft = (line.clone(), cursor);
+                    saved_draft = (draft.line.clone(), draft.cursor);
                 }
                 let matches_prefix = |text: &str| {
                     !prefix_only || text.as_bytes().starts_with(&saved_draft.0[..saved_draft.1])
@@ -766,8 +772,8 @@ fn read_keys(
                         .skip(index + 1)
                         .find_map(|(index, text)| matches_prefix(text).then_some(index));
                 }
-                undo.clear();
-                (line, cursor) = history_index
+                draft.clear_undo();
+                (draft.line, draft.cursor) = history_index
                     .and_then(|index| history.entries().nth(index))
                     .map_or_else(
                         || saved_draft.clone(),
@@ -775,15 +781,14 @@ fn read_keys(
                     );
             }
             Key::Byte(byte @ (b' '..=b'~' | 128..=255 | b'\t')) => {
-                line.insert(cursor, byte);
-                cursor += 1;
+                draft.insert_byte(byte);
             }
             _ => continue,
         }
-        if vi.as_ref().is_some_and(|mode| mode.command) && cursor == line.len() {
-            cursor = previous_char(&line, cursor);
+        if vi.as_ref().is_some_and(|mode| mode.command) && draft.cursor == draft.line.len() {
+            draft.cursor = previous_char(&draft.line, draft.cursor);
         }
-        screen.draw(echo, &line, cursor, None)?;
+        screen.draw(echo, &draft.line, draft.cursor, None)?;
         echo.flush()?;
     }
     if let Some(down) = completion.and_then(|cycle| cycle.menu_offset) {
