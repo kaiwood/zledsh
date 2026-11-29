@@ -104,6 +104,29 @@ ln -sfn /opt/zledsh /usr/bin/sh
 
 [The probe](../scripts/probe-host-utilities.sh) compares direct and `command -p` status and streams, allowing only the absolute executable prefix to differ in diagnostics. Dispatched calls use a nonexistent caller `PATH`. The unchanged image exited 1: `sh` was the host shell, numbered `printf` failed, and `bc`/`pax` were missing. In a fresh disposable overlay the probe exited 0: the default `sh` identified the candidate, numbered `printf` and a diagnostic case passed, decimal `bc` and ustar `pax` passed, and `wc` counted beyond 4 GiB. These are smoke tests, not the full mandatory inventory or a host qualification. The base image build, complete provider inventory and utility-by-utility behavior still need to be pinned and verified before using this overlay for deployment.
 
+### Pinned Debian utility candidate
+
+The [candidate Dockerfile](../scripts/host-utilities.Dockerfile) replaces the manual overlay for new experiments. It pins the Rust 1.95 Bookworm image by digest, the signed Debian archive to `20260501T000000Z`, the versions of `bc`, `pax`, `ed`, and `sharutils`, and `uu_printf` 0.12.0 with its Cargo lockfile. Build from a Git archive so local artifacts and uncommitted files cannot change the build context. The pinning makes the inputs repeatable; byte-identical images across builders have not been established.
+
+```sh
+revision=$(git rev-parse HEAD)
+git archive "$revision" | docker build --platform linux/arm64 \
+  -f scripts/host-utilities.Dockerfile -t zled-issue8-probe -
+docker run --rm --platform linux/arm64 zled-issue8-probe
+```
+
+The default entry runs the independent `/bin/dash` smoke harness. At `2c19cfa` a fresh build context and container passed all eight smoke checks, including the `ed` output and saved file and a binary `uuencode`/`uudecode` round trip. The selected `zledsh` SHA-256 was `8ea46dfc3e7c9fd338172fc06e7f7f2a8ea83d538fed429f650867e71695daca`; the `printf` SHA-256 was `d995ac027205feccb15801d82fb049b48a71655935367bc30eed6d6cd1c1c5e6`. The local image ID was `sha256:b8072051d5dea2121d702320158755d2b59dcc8c1badcad5e30fe14547ca5e7d`. The documented `git archive` build was also rerun and passed all eight checks in a fresh container. This candidate is for audit only; it is not a distribution image or a fully assessed host.
+
+Run the lookup inventory separately, from the same revision as the image:
+
+```sh
+docker run --rm --platform linux/arm64 --entrypoint /bin/dash \
+  -v "$PWD/scripts:/audit:ro" zled-issue8-probe \
+  /audit/inventory-host-utilities.sh /opt/zledsh >utility-lookup.tsv
+```
+
+The list is extracted from the [Issue 8 XCU contents](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/contents.html#tag_20); it includes optional Chapter 3 entries. Chapter 2 special built-ins are handled by the shell ledger. With a nonexistent caller `PATH`, the expanded candidate resolved 98 entries to executable paths and 19 to shell names; 38 were unresolved. The lookup does not invoke or qualify those providers. The [individual utility pages](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap03.html) still control scope and behavior: for example `at`, `batch`, `crontab`, `gettext`, `lp`, `mailx`, `msgfmt`, `ngettext`, `time`, and `write` have base synopsis forms and remain unresolved on this image. Do not count a matching optional name as a base pass or assume that all 38 missing names are required.
+
 ### Claim review
 
 Keep the README disclaimer. The results establish that the pinned **shell component** passed the selected checks on these hosts. The Debian **shell and utility environment** has concrete gaps, and the macOS environment was only sampled. **Full POSIX conformance** additionally covers system interfaces and requires the documentation and coverage in [XBD §2.1](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap02.html#tag_02_01). For context, the host `getconf _POSIX_VERSION` reported `200112` on macOS and `200809` on Debian, not Issue 8's `202405`. Neither User Portability nor XSI was assessed as a profile.
