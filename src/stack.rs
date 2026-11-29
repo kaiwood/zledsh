@@ -3,12 +3,24 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub(crate) const EXHAUSTED: &str = "shell stack space exhausted";
 
+thread_local! {
+    static BOTTOM: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn invalidate_bounds() {
+    BOTTOM.set(None);
+}
+
 pub(crate) fn available() -> bool {
     // Leave room to report an error and drop the partially built syntax tree.
     const RESERVE: usize = 256 * 1024;
-    thread_local! { static BOTTOM: Option<usize> = stack_bottom(); }
     let marker = 0u8;
-    BOTTOM.with(|bottom| {
+    BOTTOM.with(|cached| {
+        let bottom = cached.get().or_else(|| {
+            let bottom = stack_bottom();
+            cached.set(bottom);
+            bottom
+        });
         bottom.is_some_and(|bottom| (&raw const marker as usize).saturating_sub(bottom) >= RESERVE)
     })
 }

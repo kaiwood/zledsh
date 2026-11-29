@@ -659,6 +659,24 @@ fn command_substitution_can_read_the_inherited_foreground_terminal() {
 }
 
 #[test]
+fn terminal_command_substitution_captures_more_than_sixteen_mib() {
+    let mut tty = Terminal::start(
+        "capture-size> ",
+        &[("ZLEDSH_TEST_SESSION_LEADER", "1"), ("LC_ALL", "C")],
+        |home| {
+            let mut bytes = vec![b'x'; 17 * 1024 * 1024];
+            bytes.extend_from_slice(b"\n\n");
+            std::fs::write(home.join("payload"), bytes).unwrap();
+        },
+    );
+    tty.expect("capture-size> ");
+    tty.send("value=$(/bin/cat payload); printf 'size:%s:%s\\n' \"$?\" \"${#value}\"\n");
+    tty.expect("\r\nsize:0:17825792\r\n");
+    tty.expect("capture-size> ");
+    tty.finish();
+}
+
+#[test]
 fn interactive_signal_dispositions_cover_editing_and_foreground_execution() {
     let mut tty = Terminal::start("signal-policy> ", &[], |home| {
         executable(

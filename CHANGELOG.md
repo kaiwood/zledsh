@@ -5,6 +5,7 @@
 - `printf` now resolves through `PATH` instead of using a limited builtin. Install a POSIX.1-2024 `printf` for Issue 8 formatting and diagnostics.
 - `LC_ALL=C` and `LC_ALL=POSIX` now read shell source byte by byte, including non-UTF-8 bytes. These locales use canonical terminal input; select an installed UTF-8 locale to use the line editor.
 - `eval` parses native source bytes in the startup encoding. `.` and `source` can open non-UTF-8 pathnames on filesystems that support them.
+- Removed the fixed 16 MiB command-substitution cap and fixed nesting counts for command substitutions, compound commands, and parameter expansions. Actual stack and other operating-system resource limits still apply.
 
 ## 0.4.0
 

@@ -65,6 +65,9 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
     if unsafe { libc::setrlimit(resource as _, &limits) } != 0 {
         return Err(io::Error::last_os_error().to_string());
     }
+    if resource == libc::RLIMIT_STACK as libc::c_int {
+        crate::stack::invalidate_bounds();
+    }
     Ok(String::new())
 }
 

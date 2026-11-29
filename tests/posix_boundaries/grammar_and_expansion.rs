@@ -99,6 +99,25 @@ fn deeply_nested_source_does_not_crash_when_stack_space_runs_out() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn lowering_the_stack_limit_refreshes_the_resource_guard() {
+    let home = tempfile::tempdir().unwrap();
+    let source = format!(
+        "ulimit -S -s 384 || exit 1\n{}:{}\n",
+        "{ ".repeat(2048),
+        "; }".repeat(2048)
+    );
+    fs::write(home.path().join("deep"), source).unwrap();
+    let out = shell(home.path()).arg("deep").output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("shell stack space exhausted"),
+        "{out:?}"
+    );
+}
+
 #[test]
 fn quote_removal_preserves_literal_and_expansion_produced_quotes() {
     let home = tempfile::tempdir().unwrap();
