@@ -868,3 +868,29 @@ fn unquoted_at_with_empty_ifs_keeps_nonempty_arguments_distinct() {
         "argc=2\n<a b>\n<c:d>\nargc=2\n<prea b>\n<c:dpost>\n",
     );
 }
+
+#[test]
+fn parameter_length_counts_shift_jis_characters_not_trail_bytes() {
+    let Some(locale) = available_locale(&["ja_JP.SJIS", "ja_JP.sjis"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"value=$1; show "${#value}" "${#1}"
+LC_ALL=POSIX; show "${#value}" "${#1}""#,
+        &[b"a\x83\x5cb"],
+        locale,
+        b"argc=2\n<3>\n<3>\nargc=2\n<4>\n<4>\n",
+    );
+}
+
+#[test]
+fn arithmetic_precedence_and_associativity_follow_c_operator_groups() {
+    assert_expansion(
+        r#"show "$((20 / 5 * 2 % 3))" "$((20 - 8 - 3))" "$((1 + 2 << 2 + 1))" "$((32 >> 2 >> 1))"
+show "$((2 == 1 < 2))" "$((1&2==2))" "$((7^3&1))" "$((1|2^3))" "$((0 && 1 | 1))" "$((1 || 0 && 0))"
+show "$((0 ? 8 : 1 ? 2 : 3))" "$((!0 + -2 * +3 + (~0 == -1)))"
+a=0; b=0; show "$((a=b=7, a+=1, a+b))" "$a" "$b""#,
+        &[],
+        "argc=4\n<2>\n<9>\n<24>\n<4>\nargc=6\n<0>\n<1>\n<6>\n<1>\n<0>\n<1>\nargc=2\n<2>\n<-4>\nargc=3\n<15>\n<8>\n<7>\n",
+    );
+}

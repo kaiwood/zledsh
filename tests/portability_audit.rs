@@ -1143,3 +1143,53 @@ fn wait_selects_native_job_names_by_prefix_and_substring() {
     );
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+// XCU 2.14.3: equal locale weights fall back to POSIX byte ordering.
+#[test]
+fn pathname_collation_breaks_real_locale_ties_by_byte_order() {
+    use std::ffi::CString;
+    use std::fs::OpenOptions;
+
+    let Some(locale) = installed_utf8_locale() else {
+        eprintln!("no supported UTF-8 collation fixture installed");
+        return;
+    };
+    let locale_name = CString::new(locale).unwrap();
+    let locale_handle = unsafe {
+        libc::newlocale(
+            libc::LC_COLLATE_MASK,
+            locale_name.as_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(!locale_handle.is_null());
+    let equal = unsafe {
+        let previous = libc::uselocale(locale_handle);
+        assert!(!previous.is_null());
+        let order = libc::strcoll(c"ax".as_ptr(), c"a\u{ad}x".as_ptr());
+        libc::uselocale(previous);
+        libc::freelocale(locale_handle);
+        order
+    };
+    assert_eq!(
+        equal, 0,
+        "{locale}: soft hyphen should have no collation weight"
+    );
+
+    let home = tempfile::tempdir().unwrap();
+    for name in ["ax", "a\u{ad}x"] {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(home.path().join(name))
+            .unwrap();
+    }
+    let output = shell(home.path())
+        .env("LC_ALL", locale)
+        .args(["-c", "printf '<%s>\\n' a*x"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, "<ax>\n<a\u{ad}x>\n".as_bytes());
+}
