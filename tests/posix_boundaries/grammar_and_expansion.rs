@@ -1,5 +1,25 @@
 use super::*;
 
+// Issue 8 §2.6.3: preserve captured output except for trailing newlines.
+#[test]
+fn assigns_more_than_sixteen_mib_from_command_substitution() {
+    let home = tempfile::tempdir().unwrap();
+    let mut expected = vec![b'x'; 17 * 1024 * 1024];
+    expected[1] = b'\n';
+    let mut payload = expected.clone();
+    payload.extend_from_slice(b"\n\n\n");
+    fs::write(home.path().join("payload"), payload).unwrap();
+    check(
+        home.path(),
+        r#"set -e
+value=$(/bin/cat payload)
+printf '%s\n' "${#value}"
+print -rn -- "$value" > captured"#,
+        "17825792\n",
+    );
+    assert_eq!(fs::read(home.path().join("captured")).unwrap(), expected);
+}
+
 #[test]
 fn quote_removal_preserves_literal_and_expansion_produced_quotes() {
     let home = tempfile::tempdir().unwrap();

@@ -354,7 +354,6 @@ impl<'a> Invocation<'a> {
     }
 
     pub(super) fn substitute(&self, source: &str) -> Result<(Vec<u8>, u8), String> {
-        const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
         if self.agent_command() {
             return Err("command substitutions must be submitted by the user".into());
         }
@@ -366,17 +365,12 @@ impl<'a> Invocation<'a> {
             command.stdout(Stdio::piped());
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Some(tty) = self.foreground.as_ref().filter(|tty| tty.has_terminal()) {
-                return tty.capture(command, MAX_OUTPUT);
+                return tty.capture(command);
             }
             let mut child = command.spawn()?;
             let mut bytes = Vec::new();
-            let read = child
-                .stdout
-                .take()
-                .unwrap()
-                .take(MAX_OUTPUT + 1)
-                .read_to_end(&mut bytes);
-            if read.is_err() || bytes.len() as u64 > MAX_OUTPUT {
+            let read = child.stdout.take().unwrap().read_to_end(&mut bytes);
+            if read.is_err() {
                 let _ = child.kill();
             }
             let status = child.wait().map(process::status_code)?;
@@ -385,9 +379,6 @@ impl<'a> Invocation<'a> {
         };
         let (mut bytes, status) =
             capture().map_err(|error| format!("command substitution: {error}"))?;
-        if bytes.len() as u64 > MAX_OUTPUT {
-            return Err("command substitution exceeds 16 MiB".into());
-        }
         if bytes.contains(&0) {
             return Err("command substitution contains a NUL byte".into());
         }

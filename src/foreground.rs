@@ -445,11 +445,7 @@ impl Foreground {
         )
     }
 
-    pub fn capture(
-        &self,
-        mut command: std::process::Command,
-        limit: u64,
-    ) -> io::Result<(Vec<u8>, u8)> {
+    pub fn capture(&self, mut command: std::process::Command) -> io::Result<(Vec<u8>, u8)> {
         use std::{io::Read, os::fd::AsRawFd, os::unix::process::CommandExt};
 
         let terminal = self.terminal()?;
@@ -459,14 +455,14 @@ impl Foreground {
             command.pre_exec(move || crate::terminal_modes::enter_child(fd.as_raw_fd()));
         }
         let mut child = command.spawn()?;
-        let stdout = child.stdout.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
         let group = child.id() as libc::pid_t;
         let mut job = Pipeline::from_foreground_child(child);
         let (bytes, status) = std::thread::scope(|scope| -> io::Result<_> {
             let reader = scope.spawn(move || {
                 let mut bytes = Vec::new();
-                let result = stdout.take(limit + 1).read_to_end(&mut bytes);
-                if result.is_err() || bytes.len() as u64 > limit {
+                let result = stdout.read_to_end(&mut bytes);
+                if result.is_err() {
                     unsafe { libc::kill(-group, libc::SIGKILL) };
                 }
                 result.map(|_| bytes)
