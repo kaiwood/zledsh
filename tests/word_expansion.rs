@@ -905,3 +905,55 @@ show "$((1 + $(printf 2)))" "$((3 + ${missing:-4}))""#,
         "argc=3\n<word>\n<(((>\n<nested>\nargc=2\n<3>\n<7>\n",
     );
 }
+
+#[test]
+fn arithmetic_probe_accepts_nonidentifier_command_names_and_shell_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("/bin/echo", dir.path().join("1tool")).unwrap();
+    let source = r#"printf '<%s>\n' "$((1tool native))" "$((printf a; printf b # (((
+))" "$((printf '%s' "$((1 + 2))"))""#;
+    let out = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("LC_ALL", "C")
+        .env("PATH", ".:/usr/bin:/bin")
+        .current_dir(dir.path())
+        .args(["-c", source])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"<native>\n<ab>\n<3>\n");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn arithmetic_disambiguation_preserves_here_document_and_eof_boundaries() {
+    assert_expansion(
+        "show \"$((/bin/cat <<'END'\n(((\nEND\n))\"",
+        &[],
+        "argc=1\n<(((>\n",
+    );
+    let home = tempfile::tempdir().unwrap();
+    for (source, diagnostic) in [
+        (
+            "printf %s $((1 + 2)",
+            "expected )) after arithmetic expression",
+        ),
+        (
+            r#"printf '%s' "$(printf 'a\000b')""#,
+            "command substitution contains a NUL byte",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("LC_ALL", "C")
+            .current_dir(home.path())
+            .args(["-c", source])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert_eq!(output.stderr, format!("zledsh: {diagnostic}\n").as_bytes());
+    }
+}

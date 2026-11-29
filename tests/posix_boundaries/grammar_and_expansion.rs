@@ -628,7 +628,8 @@ fn arithmetic_grouping_crosses_the_old_limit() {
             "x=0; printf '%s:%s:%s' \"$(( {open}x=7{close} ))\" \"$(( 0 && {open}(x=99)/0{close} ))\" \"$x\""
         );
         check(home.path(), &source, "7:0:7");
-        let invalid = format!("printf '%s' \"$(( {open}1+{close} ))\"");
+        // Invalid only after expansion: a literal could instead be a subshell.
+        let invalid = format!("bad=1+; printf '%s' \"$(( {open}$bad{close} ))\"");
         let out = shell(home.path()).args(["-c", &invalid]).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{out:?}");
         assert!(out.stdout.is_empty(), "{out:?}");

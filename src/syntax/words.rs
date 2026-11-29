@@ -308,7 +308,7 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
                         && matches!(
                             expression.parts.as_slice(),
                             [WordPart { kind: Part::Literal(text), .. }]
-                                if visibly_command_shaped(text) && crate::arithmetic::cannot_parse(text)
+                                if crate::arithmetic::cannot_parse(text)
                         )
                     {
                         let mut alternate = input.clone();
@@ -521,15 +521,6 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool) -> ParseResult<Word> {
     Ok(word)
 }
 
-// Prefer the arithmetic diagnostic for malformed expressions that begin
-// with an arithmetic operand or operator, not a shell command name.
-fn visibly_command_shaped(text: &str) -> bool {
-    matches!(
-        text.trim_start().as_bytes().first(),
-        Some(b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'/' | b'.' | b'\'' | b'"')
-    )
-}
-
 pub(super) fn arithmetic_word(input: &mut Source<'_>) -> ParseResult<Word> {
     arithmetic_expression(input, false)?
         .map(|(expression, _)| expression)
@@ -542,10 +533,10 @@ fn arithmetic_expression(input: &mut Source<'_>, probe: bool) -> ParseResult<Opt
     let mut parentheses = 0usize;
     while let Some(ch) = input.next() {
         match ch {
-            // Unescaped shell quotes are literal characters in arithmetic and
-            // cannot be integer-expression tokens. Switch grammars before
-            // counting parentheses inside shell quotes or reading expansions.
-            '\'' | '"' if probe && !had_quote_removal => return Ok(None),
+            // These literal characters cannot be integer-expression tokens.
+            // Switch grammars before counting parentheses inside shell quotes,
+            // comments, or any later here-document body.
+            '\'' | '"' | ';' | '#' if probe && !had_quote_removal => return Ok(None),
             ')' if parentheses == 0 => {
                 skip_continuations(input)?;
                 return match input.peek() {
