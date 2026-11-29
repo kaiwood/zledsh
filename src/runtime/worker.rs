@@ -21,7 +21,7 @@ use crate::{
 struct WorkerContext {
     source_encoding: crate::locale::SourceEncoding,
     arg0: Vec<u8>,
-    hashed_paths: BTreeMap<String, Vec<u8>>,
+    hashed_paths: Vec<(Vec<u8>, Vec<u8>)>,
     shell_pid: u32,
     args: Vec<Vec<u8>>,
     getopts_offset: usize,
@@ -214,7 +214,11 @@ impl<'a> Invocation<'a> {
         WorkerContext {
             source_encoding: self.source_encoding.clone(),
             arg0: self.arg0.clone(),
-            hashed_paths: self.hashed_paths.clone(),
+            hashed_paths: self
+                .hashed_paths
+                .iter()
+                .map(|(name, path)| (name.clone(), path.clone()))
+                .collect(),
             shell_pid: self.shell_pid,
             options: self.options,
             trap_snapshot: self.traps.snapshot(),
@@ -234,7 +238,7 @@ impl<'a> Invocation<'a> {
         let mut shell = Self::new(name, &context.args);
         shell.source_encoding = context.source_encoding;
         shell.arg0 = context.arg0;
-        shell.hashed_paths = context.hashed_paths;
+        shell.hashed_paths = context.hashed_paths.into_iter().collect();
         shell.shell_pid = context.shell_pid;
         shell.options = context.options;
         shell.inherit_traps(context.trap_snapshot);

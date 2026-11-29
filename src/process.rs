@@ -79,8 +79,8 @@ fn candidates(name: &OsStr, path: &OsStr) -> impl Iterator<Item = PathBuf> {
     )
 }
 
-pub(crate) fn find_executable(name: &str, path: &OsStr) -> Option<PathBuf> {
-    candidates(name.as_ref(), path).find(|path| is_executable(path))
+pub(crate) fn find_executable(name: &OsStr, path: &OsStr) -> Option<PathBuf> {
+    candidates(name, path).find(|path| is_executable(path))
 }
 
 pub(crate) fn is_executable(path: &std::path::Path) -> bool {

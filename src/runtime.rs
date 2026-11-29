@@ -51,7 +51,7 @@ pub(crate) struct Invocation<'a> {
     descriptors: DescriptorState,
     variables: HashMap<String, Vec<u8>>,
     arrays: HashMap<String, BTreeMap<usize, String>>,
-    hashed_paths: BTreeMap<String, Vec<u8>>,
+    hashed_paths: BTreeMap<Vec<u8>, Vec<u8>>,
     aliases: HashMap<String, String>,
     functions: HashMap<String, Script>,
     completions: HashMap<String, String>,

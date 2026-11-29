@@ -1055,3 +1055,61 @@ fn alias_native_replacement_expands_and_replays() {
     assert_eq!(out.stdout, b"<caf\xe9><caf\xe9>");
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+#[test]
+fn command_and_hash_round_trip_native_executable_names_and_paths() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+    let home = tempfile::tempdir().unwrap();
+    let native_dir = home.path().join(std::ffi::OsStr::from_bytes(b"tools\xe9"));
+    if let Err(error) = fs::create_dir(&native_dir) {
+        #[cfg(target_os = "macos")]
+        if error.raw_os_error() == Some(libc::EILSEQ) {
+            eprintln!("filesystem rejected the native lookup fixture: {error}");
+            return;
+        }
+        panic!("cannot create native lookup fixture: {error}");
+    }
+    let name = std::ffi::OsStr::from_bytes(b"tool\xff");
+    let executable = native_dir.join(name);
+    let fallback = home.path().join(name);
+    let staged = home.path().join("staged");
+    for (file, output) in [(&staged, "native"), (&fallback, "fallback")] {
+        fs::write(file, format!("printf '{output}\\n'\n")).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = std::env::join_paths([
+        &native_dir,
+        home.path(),
+        std::path::Path::new("/usr/bin"),
+        std::path::Path::new("/bin"),
+    ])
+    .unwrap();
+    let out = shell(home.path())
+        .env("LC_ALL", "C")
+        .env("PATH", path)
+        .args([
+            "-c",
+            r#"
+command -v -- "$1" || exit 91
+hash -- "$1" || exit 92
+hash || exit 93
+/bin/mv "$2" "$3" || exit 94
+command -v -- "$1" || exit 96
+( "$1" ) || exit 97
+hash -r || exit 98
+command -v -- "$1" || exit 99
+"#,
+            "fixture",
+        ])
+        .arg(name)
+        .arg(&staged)
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut expected = [fallback.as_os_str().as_bytes(), b"\n"].concat().repeat(3);
+    expected.extend_from_slice(&[b"fallback\n", executable.as_os_str().as_bytes(), b"\n"].concat());
+    assert_eq!(out.stdout, expected);
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

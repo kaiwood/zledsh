@@ -176,20 +176,13 @@ impl<'a> Invocation<'a> {
             };
             standard_path |= options.standard_path;
             if let Some(verbose) = options.query {
-                self.status = match text_operands(operands) {
-                    Ok(names) => self.describe_commands(
-                        "command",
-                        &names,
-                        verbose,
-                        standard_path,
-                        &descriptors,
-                    ),
-                    Err(error) => {
-                        let _ = descriptors[2]
-                            .write(&self.messages().utility("command", &error, &error));
-                        2
-                    }
-                };
+                self.status = self.describe_commands(
+                    "command",
+                    operands,
+                    verbose,
+                    standard_path,
+                    &descriptors,
+                );
                 return;
             }
             argv = operands;
@@ -269,6 +262,7 @@ impl<'a> Invocation<'a> {
                 | "trap"
                 | "getopts"
                 | "alias"
+                | "hash"
                 | ":"
         ) {
             Vec::new()
@@ -574,7 +568,7 @@ impl<'a> Invocation<'a> {
                 }
             }
             "hash" => {
-                self.status = match self.hash_commands(args, &descriptors[1]) {
+                self.status = match self.hash_commands(&argv[1..], &descriptors[1]) {
                     Ok(()) => 0,
                     Err(error) => {
                         self.report_utility(&descriptors[2], "hash", &error.to_string());
