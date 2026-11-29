@@ -682,3 +682,26 @@ set -mb; set +o monitor; set +o notify; printf '%s\n' "$-"
         assert_eq!(out.stdout, expected.as_bytes());
     }
 }
+
+#[test]
+fn plainprompt_can_be_enabled_before_interactive_input() {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = shell(home.path())
+        .env("PS1", "plain> ")
+        .args(["-o", "plainprompt", "-is"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"history() { printf 'function:%s\\n' \"$1\"; }\nhistory status\nexit\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"function:status\n");
+    assert_eq!(out.stderr, b"plain> plain> plain> ");
+}

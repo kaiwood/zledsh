@@ -485,3 +485,25 @@ fn ignoreeof_prevents_control_d_from_leaving_the_shell() {
         tty.expect("tty restored\r\n");
     }
 }
+
+#[test]
+fn plainprompt_leaves_question_globs_and_history_function_to_shell() {
+    let mut tty = Terminal::start("plain> ", &[], |home| {
+        executable(&home.join("x"), "#!/bin/sh\nprintf 'glob:%s\\n' \"$1\"\n");
+    });
+    tty.expect("plain> ");
+    tty.send("set -o plainprompt; PATH=.:$PATH; history() { printf 'function:%s\\n' \"$1\"; }\n");
+    tty.expect("plain> ");
+    tty.send("? candidate\n");
+    tty.expect("\r\nglob:candidate\r\n");
+    tty.expect("plain> ");
+    tty.send("history status\n");
+    tty.expect("\r\nfunction:status\r\n");
+    tty.expect("plain> ");
+    tty.send("set +o plainprompt\n");
+    tty.expect("plain> ");
+    tty.send("history status\n");
+    tty.expect("Shell history is recording.");
+    tty.expect("plain> ");
+    tty.finish();
+}

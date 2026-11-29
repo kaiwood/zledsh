@@ -25,6 +25,7 @@ pub(crate) struct ShellOptions {
     pub globstar: bool,
     pub hashall: bool,
     pub noclobber: bool,
+    pub plainprompt: bool,
     pub promptsubst: bool,
     pub verbose: bool,
     pub xtrace: bool,
@@ -50,6 +51,7 @@ impl ShellOptions {
             "noclobber" => self.noclobber = enabled,
             "xtrace" => self.xtrace = enabled,
             "verbose" => self.verbose = enabled,
+            "plainprompt" => self.plainprompt = enabled,
             "promptsubst" => self.promptsubst = enabled,
             _ => return Err(format!("unsupported option: {name}")),
         }
@@ -71,6 +73,7 @@ impl ShellOptions {
             ("nolog", self.nolog),
             ("nounset", self.nounset),
             ("pipefail", self.pipefail),
+            ("plainprompt", self.plainprompt),
             ("promptsubst", self.promptsubst),
             ("verbose", self.verbose),
             ("vi", self.vi),

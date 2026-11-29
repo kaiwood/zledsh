@@ -579,3 +579,24 @@ fn recursive_calls_report_stack_exhaustion_without_crashing() {
         );
     }
 }
+
+// Issue 8 §2.6 permits brace expansion only at an opening brace that does
+// not immediately follow an unquoted dollar sign in the original word.
+#[test]
+fn brace_expansion_keeps_dollar_adjacent_braces_literal() {
+    let home = tempfile::tempdir().unwrap();
+    check(
+        home.path(),
+        r#"
+set -- $${a,b}
+printf 'argc:%s\n' "$#"
+case $1 in "$$"'{a,b}') printf 'literal\n';; esac
+set -- ${$}{a,b}
+printf 'argc:%s\n' "$#"
+case $1:$2 in "$$"a:"$$"b) printf 'braced-pid\n';; esac
+set -- \${a,b}
+printf '<%s>\n' "$@"
+"#,
+        "argc:1\nliteral\nargc:2\nbraced-pid\n<$a>\n<$b>\n",
+    );
+}

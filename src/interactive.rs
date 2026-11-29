@@ -217,7 +217,10 @@ fn run_shell(
             }
         }
         invocation.verbose_input(&source[start..]);
-        if let Some(instruction) = source.strip_prefix('?').filter(|_| primary) {
+        if let Some(instruction) = source
+            .strip_prefix('?')
+            .filter(|_| primary && !invocation.options.plainprompt)
+        {
             if history.paused {
                 eprintln!(
                     "Shell agent unavailable while history is paused. Use history resume first."
@@ -268,7 +271,7 @@ fn run_shell(
             source.clear();
             continue;
         }
-        if history.control(&source) {
+        if !invocation.options.plainprompt && history.control(&source) {
             if history.paused {
                 last_command = None;
                 conversation.clear();

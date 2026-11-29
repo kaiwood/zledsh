@@ -82,6 +82,7 @@ pub(crate) enum Part {
         followed_by_slash: bool,
     },
     Name,
+    UnbracedPid,
     Status,
     LastBackground,
     Positional {

@@ -54,17 +54,26 @@ fn group(parts: &[WordPart]) -> Result<Option<Group>, String> {
     let mut best = None;
     for (i, part) in parts.iter().enumerate() {
         match text(part) {
-            Some("{") => open.push((i, Vec::new())),
+            Some("{") => {
+                // In $${a,b}, the PID expansion consumed the second '$',
+                // but that unquoted dollar still precedes the opening brace.
+                let eligible = !i.checked_sub(1).is_some_and(|previous| {
+                    let part = &parts[previous];
+                    !part.quoted && matches!(part.kind, Part::UnbracedPid)
+                });
+                open.push((i, eligible, Vec::new()));
+            }
             Some(",") => {
-                if let Some((_, commas)) = open.last_mut() {
+                if let Some((_, _, commas)) = open.last_mut() {
                     commas.push(i);
                 }
             }
             Some("}") => {
-                if let Some((start, commas)) = open.pop() {
-                    if best
-                        .as_ref()
-                        .is_some_and(|&(earlier, _, _)| earlier < start)
+                if let Some((start, eligible, commas)) = open.pop() {
+                    if !eligible
+                        || best
+                            .as_ref()
+                            .is_some_and(|&(earlier, _, _)| earlier < start)
                     {
                         continue;
                     }

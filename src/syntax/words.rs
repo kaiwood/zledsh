@@ -315,7 +315,11 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
             input.next();
             Part::Name
         }
-        Some(ch) if matches!(ch, '#' | '-' | '$') || ch.is_ascii_digit() => Part::Variable {
+        Some('$') => {
+            input.next();
+            Part::UnbracedPid
+        }
+        Some(ch) if matches!(ch, '#' | '-') || ch.is_ascii_digit() => Part::Variable {
             name: input.next().unwrap().to_string(),
             default: None,
             if_empty: false,

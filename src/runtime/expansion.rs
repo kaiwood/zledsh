@@ -479,6 +479,7 @@ impl<'a> Invocation<'a> {
                     }
                 }
                 Part::Name => field.push(bytes(self.arg0.clone())),
+                Part::UnbracedPid => field.push(fragment(self.shell_pid.to_string())),
                 Part::Status => field.push(fragment(self.status.to_string())),
                 Part::LastBackground => {
                     let pid = self.require_parameter("!", self.last_background_pid())?;
