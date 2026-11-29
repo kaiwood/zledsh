@@ -16,7 +16,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources \
     && printf '%s\n' 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260501T000000Z/ bookworm main' \
        > /etc/apt/sources.list.d/issue8-snapshot.list \
     && apt-get update -o APT::Update::Error-Mode=any \
-    && apt-get install -y --no-install-recommends bc=1.07.1-3 pax=1:20201030-1 \
+    && apt-get install -y --no-install-recommends bc=1.07.1-3 pax=1:20201030-1 ed=1.19-1 sharutils=1:4.15.2-9 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /artifacts/bin/zledsh /opt/zledsh
 COPY --from=build /artifacts/bin/printf /usr/bin/printf

@@ -108,6 +108,39 @@ else
     fail 'command -p cannot resolve pax'
 fi
 
+if executable=$(lookup ed) && [ -x "$executable" ]; then
+    printf 'a\neditor payload\n.\n1p\nw edited\nq\n' >input
+    compare ed "$executable" -s
+    printf 'editor payload\n' >expected
+    expect_success 'ed scripted edit and print'
+    if ! cmp -s expected edited; then fail 'ed did not save the expected file'; fi
+else
+    fail 'command -p cannot resolve ed'
+fi
+
+if executable=$(lookup uuencode) && [ -x "$executable" ]; then
+    printf 'encoded payload\000\377' >input
+    compare uuencode "$executable" -m decoded
+    if [ "$direct_status" -eq 0 ] && [ ! -s direct.err ] && [ -s dispatch.out ]; then
+        mv dispatch.out encoded
+        cp input payload
+        cp encoded input
+        if executable=$(lookup uudecode) && [ -x "$executable" ]; then
+            compare uudecode "$executable" -o decoded
+            : >expected
+            expect_success 'uuencode and uudecode Base64 round trip'
+            if ! cmp -s payload decoded; then fail 'uudecode changed the payload'; fi
+        else
+            fail 'command -p cannot resolve uudecode'
+        fi
+    else
+        fail 'uuencode did not produce an encoded payload'
+    fi
+else
+    fail 'command -p cannot resolve uuencode'
+fi
+
+: >input
 if executable=$(lookup wc) && [ -x "$executable" ]; then
     if truncate -s 4294967297 sparse; then
         compare wc "$executable" -c sparse
