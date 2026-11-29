@@ -143,3 +143,11 @@ The locked serial suites with real PTYs reported 580 passes and two ignored on m
 The ledger now has 578 scoped dispositions and 32 open rows. The Section 2 exit gate remains open.
 
 At `25fb026`, `cargo test --locked -j 2 --test sh_invocation --test posix_grammar -- --test-threads=1` reported 34 passes on macOS arm64 and 35 on Debian arm64 (the Debian run also used `--nocapture`). These close the named rule 7b and `system()` call-shape checks, not libc `system()` itself. The ledger now has 580 scoped dispositions and 30 open rows.
+
+### Recheck F
+
+The locked serial suites with `--nocapture`, including the real-PTY targets, reported **586 passes and two ignored on macOS arm64** (`30cb7f9`) and **592 passes and two ignored on Debian arm64** (`550148f`). The final collation fixture also passed on macOS at `550148f`. The first collation probe was not portable: Darwin's partial locale handle did not include character interpretation, and glibc does not ignore soft hyphen in the selected locale. The final fixture independently verifies a genuine tie with `strcoll()` under each target locale before testing byte order. It counts no non-tie as evidence. The Shift-JIS and Czech fixtures executed on both targets.
+
+Follow-up fixtures passed on both targets: `cacd980` checks empty pathnames, intermediate symlink traversal and trailing-slash failures through redirections; `006ea8b` checks that exceeding the host's `exec` argument limit returns 126 without stopping the shell. `840b313` checks inherited kernel values for the core, descriptor, and stack setters on both targets, and for data and address space on Debian. None of these probes mutates the invoking process's limits. Formatting and strict locked Clippy passed on macOS at `006ea8b`.
+
+**Four rows remain open.** SH-107 covers the remaining arithmetic/command parse ambiguity beyond the verified delimiter and literal-command probes. SH-461 needs a privileged macOS launcher for the real/effective identity fixture; Debian's independent-ID test passed. SH-582 and SH-586 pass on Debian but are blocked by macOS kernel rejection of the required data and address-space limit changes. The five macOS native-pathname fixture exceptions remain outside the verified record. The ledger now has 606 scoped dispositions; neither that count nor the regression totals establish conformance.
