@@ -76,6 +76,19 @@ fn invocation_probe() {
             }
             panic!("SIGTERM did not terminate the probe");
         }
+        Ok(mode) if mode.starts_with("limit-") => {
+            let resource = match &mode[6..] {
+                "c" => libc::RLIMIT_CORE,
+                "n" => libc::RLIMIT_NOFILE,
+                "s" => libc::RLIMIT_STACK,
+                "d" => libc::RLIMIT_DATA,
+                "v" => libc::RLIMIT_AS,
+                _ => panic!("unknown limit probe {mode}"),
+            };
+            let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+            assert_eq!(unsafe { libc::getrlimit(resource, limit.as_mut_ptr()) }, 0);
+            println!("kernel-soft:{}", unsafe { limit.assume_init() }.rlim_cur);
+        }
         _ => {}
     }
 }

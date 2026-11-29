@@ -640,3 +640,44 @@ printf '%s:%s:%s\n' "$opt" "$OPTARG" "$OPTIND""#,
     assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(output.stdout, b"initial:1\nx:value:3\n");
 }
+
+// ulimit OPTIONS: a changed soft limit must reach an external child in
+// kernel units, without changing the hard limit or the test process.
+#[test]
+fn ulimit_setters_reach_children_in_kernel_units() {
+    let home = tempfile::tempdir().unwrap();
+    let witness = std::env::current_exe().unwrap();
+    for (resource, units, kernel_value) in [
+        ('c', 2, 1024),
+        ('n', 128, 128),
+        ('s', 4096, 4 * 1024 * 1024),
+        #[cfg(target_os = "linux")]
+        ('d', 1048576, 1024 * 1024 * 1024),
+        #[cfg(target_os = "linux")]
+        ('v', 1048576, 1024 * 1024 * 1024),
+    ] {
+        let script = format!(
+            "set -e; ulimit -H -{resource}; ulimit -S -{resource} {units}; ulimit -H -{resource}; ulimit -S -{resource}; \"$1\" --exact invocation_probe --nocapture"
+        );
+        let out = shell(home.path())
+            .env("ZLEDSH_BOUNDARY_PROBE", format!("limit-{resource}"))
+            .args(["-c", &script, "limit-fixture"])
+            .arg(&witness)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{resource}: {out:?}");
+        assert!(out.stderr.is_empty(), "{resource}: {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let mut lines = stdout.lines();
+        assert_eq!(lines.next(), lines.next(), "{resource}: {stdout}");
+        assert_eq!(
+            lines.next(),
+            Some(units.to_string().as_str()),
+            "{resource}: {stdout}"
+        );
+        assert!(
+            lines.any(|line| line == format!("kernel-soft:{kernel_value}")),
+            "{resource}: {stdout}"
+        );
+    }
+}
