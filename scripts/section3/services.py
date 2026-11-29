@@ -169,7 +169,7 @@ def probe(name, binary, path):
                                          f'{command}; /usr/bin/printf "WRITE_%s\\n" "$?"\n'.encode())
                         sent = terminal_output(sender, rb'WRITE_[0-9]+\r\n')
                         assert b'WRITE_0\r\n' in sent, sent
-                        terminal_output(receiver, f'payload-{i}\r\n'.encode())
+                        terminal_output(receiver, f'payload-{i}\r+\n'.encode())
                 elif name == 'who':
                     out = run(route)
                     assert out.returncode == 0 and not out.stderr, out
