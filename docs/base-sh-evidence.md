@@ -11,7 +11,7 @@ Both targets use a fresh home and working directory, `LC_ALL=C` or `POSIX` for t
 
 ## Release matrix
 
-Use the [current Issue 8 text](https://pubs.opengroup.org/onlinepubs/9799919799/mindex.html), including published corrections, not another shell’s behavior, to settle each row. This index points to existing evidence and identifies what each group requires; a link to a test target is not a pass for every clause. For release sign-off, split groups into individual requirements where evidence differs, and record clause, observed result, fixture, revision, target, and disposition: **verified**, **permitted choice**, **unspecified**, **optional**, **failed**, or **untested**. A platform skip is untested, not verified. Keep the release matrix open until every mandatory row has evidence.
+Use the [current Issue 8 text](https://pubs.opengroup.org/onlinepubs/9799919799/mindex.html), including published corrections, not another shell’s behavior, to settle each row. The [requirement ledger](base-sh-requirements.md) gives the earlier atomic checks stable IDs; this index points to evidence and identifies what each group requires. A link to a test target is not a pass for every clause. For release sign-off, split groups into individual requirements where evidence differs, and record clause, observed result, fixture, revision, target, and disposition: **verified**, **permitted choice**, **unspecified**, **optional**, **failed**, or **untested**. A platform skip is untested, not verified. Keep the release matrix open until every mandatory row has evidence.
 
 ### Shell language
 
