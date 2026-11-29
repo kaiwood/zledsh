@@ -580,6 +580,44 @@ fn native_script_paths_work_with_named_input_and_enoexec() {
     }
 }
 
+// XBD 6.2: C and POSIX treat each high byte as a character, even when
+// adjacent bytes happen to form a valid UTF-8 character.
+#[test]
+fn posix_source_preserves_all_high_bytes_across_input_modes() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let high_bytes: Vec<u8> = (0x80..=0xff).collect();
+    let source = [
+        b"word='".as_slice(),
+        &high_bytes,
+        b"'\nutf8='\xc3\xa9'\nprintf '%s:%s\\n' \"${#word}\" \"${#utf8}\"\n(printf '%s' \"$word\" > artifact)\n",
+    ]
+    .concat();
+
+    for locale in ["C", "POSIX"] {
+        for mode in ["command", "file", "stdin"] {
+            let home = tempfile::tempdir().unwrap();
+            let path = home.path().join("script");
+            fs::write(&path, &source).unwrap();
+            let mut cmd = shell(home.path());
+            cmd.env("LC_ALL", locale)
+                .env("LC_CTYPE", "en_US.UTF-8")
+                .env("PATH", "/usr/bin:/bin")
+                .arg("-e");
+            match mode {
+                "command" => cmd.arg("-c").arg(std::ffi::OsStr::from_bytes(&source)),
+                "file" => cmd.arg("script"),
+                _ => cmd.arg("-s").stdin(fs::File::open(&path).unwrap()),
+            };
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{mode}, {locale}: {out:?}");
+            assert_eq!(out.stdout, b"128:2\n", "{mode}, {locale}");
+            assert!(out.stderr.is_empty(), "{mode}, {locale}: {out:?}");
+            assert_eq!(fs::read(home.path().join("artifact")).unwrap(), high_bytes);
+        }
+    }
+}
+
 #[test]
 fn legacy_source_bytes_follow_startup_lc_ctype_across_input_modes_and_workers() {
     use std::io::Write;

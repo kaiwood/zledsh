@@ -437,34 +437,56 @@ fn missing_named_script_fails_without_reading_stdin_as_commands() {
 }
 
 // POSIX sh: OPTIONS (-i) and Shell Language 2.8.1 (interactive syntax errors).
+// POSIX.1-2024 sh INPUT FILES: literal NUL is not shell source. A NUL
+// cannot be passed in a -c operand via exec, so exercise file and stdin.
+#[test]
+fn posix_source_rejects_literal_nul_without_running_the_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("script");
+    std::fs::write(&path, b": > artifact; printf 'bad\0value'\n").unwrap();
+    for locale in ["C", "POSIX"] {
+        for mode in ["script", "-s"] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_zledsh"));
+            cmd.current_dir(dir.path())
+                .env_clear()
+                .env("HOME", dir.path())
+                .env("PATH", "/usr/bin:/bin")
+                .env("LC_ALL", locale)
+                .arg(mode);
+            if mode == "-s" {
+                cmd.stdin(std::fs::File::open(&path).unwrap());
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(2), "{mode}, {locale}: {out:?}");
+            assert!(out.stdout.is_empty(), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("shell source contains a NUL byte"),
+                "{out:?}"
+            );
+            assert!(!dir.path().join("artifact").exists());
+        }
+    }
+}
+
 // POSIX.1-2024 sh EXIT STATUS: a command-stream read failure is 128.
 #[test]
-fn script_source_rejects_nul_and_invalid_utf8_before_execution() {
+fn utf8_compatibility_source_rejects_invalid_utf8() {
     let dir = tempfile::tempdir().unwrap();
-    for (bytes, status, diagnostic) in [
-        (
-            b"printf 'bad\0value'\n".as_slice(),
-            2,
-            "shell source contains a NUL byte",
-        ),
-        (b"printf 'bad\xffvalue'\n".as_slice(), 128, "UTF-8"),
-    ] {
-        let path = dir.path().join("input");
-        std::fs::write(&path, bytes).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
-            .current_dir(dir.path())
-            .env_clear()
-            .env("HOME", dir.path())
-            .arg(&path)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(status), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
-            "{output:?}"
-        );
-    }
+    let path = dir.path().join("script");
+    std::fs::write(&path, b"printf 'bad\xffvalue'\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(128), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("UTF-8"),
+        "{out:?}"
+    );
 }
 
 #[test]
