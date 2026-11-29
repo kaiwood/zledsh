@@ -34,7 +34,7 @@ pub(super) fn word(input: &mut Source<'_>) -> ParseResult<Word> {
         word.bare &= !matches!(ch, '\'' | '"' | '\\');
         match ch {
             '\'' => word.push(Part::Literal(single_quoted(input)?), true),
-            '"' => double_quoted(input, &mut word, 0)?,
+            '"' => double_quoted(input, &mut word)?,
             '\\' => match input.next() {
                 Some(ch) => escaped_character(input, &mut word, ch),
                 None => return Err("trailing backslash".into()),
@@ -43,7 +43,7 @@ pub(super) fn word(input: &mut Source<'_>) -> ParseResult<Word> {
                 word.bare = false;
                 word.push(Part::DollarQuoted(dollar_quoted(input)?), true);
             }
-            '$' => parameter_at(input, &mut word, false, 0)?,
+            '$' => parameter_at(input, &mut word, false)?,
             '[' if !started && input.peek().is_none_or(|&ch| boundary(ch, encoded)) => {
                 literal(&mut word, ch, false)
             }
@@ -224,7 +224,7 @@ pub(crate) fn decode_dollar_quote(
     Ok(result)
 }
 
-fn double_quoted(input: &mut Source<'_>, word: &mut Word, depth: usize) -> ParseResult<()> {
+fn double_quoted(input: &mut Source<'_>, word: &mut Word) -> ParseResult<()> {
     // Keep even an empty quoted word, but not an empty "$@".
     skip_continuations(input)?;
     if input.next_if_eq(&'"').is_some() {
@@ -234,7 +234,7 @@ fn double_quoted(input: &mut Source<'_>, word: &mut Word, depth: usize) -> Parse
     while let Some(ch) = input.next() {
         match ch {
             '"' => return Ok(()),
-            '$' => parameter_at(input, word, true, depth)?,
+            '$' => parameter_at(input, word, true)?,
             '`' => backquoted(input, word, true)?,
             '\\' => match input.next_if(|ch| matches!(ch, '$' | '`' | '"' | '\\' | '\n')) {
                 Some('\n') => {}
@@ -271,7 +271,7 @@ fn expansion_text(
     input.character_locale = character_locale;
     while let Some(ch) = input.next() {
         match ch {
-            '$' => parameter_at(&mut input, &mut word, false, 0)
+            '$' => parameter_at(&mut input, &mut word, false)
                 .map_err(|error| error.message().to_owned())?,
             '`' => backquoted(&mut input, &mut word, false)
                 .map_err(|error| error.message().to_owned())?,
@@ -289,20 +289,15 @@ fn expansion_text(
     Ok(word)
 }
 
-fn parameter_at(
-    input: &mut Source<'_>,
-    word: &mut Word,
-    quoted: bool,
-    depth: usize,
-) -> ParseResult<()> {
-    if depth >= 32 {
-        return Err("parameter expansion nested too deeply".into());
+fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseResult<()> {
+    if !crate::stack::available() {
+        return Err(crate::stack::EXHAUSTED.into());
     }
     skip_continuations(input)?;
     let part = match input.peek() {
         Some('(') => {
             if logical_sequence(input, "((")? {
-                let expression = arithmetic_word(input, depth + 1)?;
+                let expression = arithmetic_word(input)?;
                 word.push(Part::Arithmetic(expression), quoted);
                 return Ok(());
             }
@@ -395,7 +390,7 @@ fn parameter_at(
                 skip_continuations(input)?;
                 let longest = input.next_if_eq(&op).is_some();
                 // Outer double quotes protect the result, not the pattern (2.6.2).
-                let pattern = parameter_word(input, false, depth + 1)?;
+                let pattern = parameter_word(input, false)?;
                 input
                     .next_if_eq(&'}')
                     .ok_or(ParseError::Incomplete("unclosed parameter trim"))?;
@@ -416,7 +411,7 @@ fn parameter_at(
             }
             let operator = input.next_if(|ch| matches!(ch, '-' | '+' | '=' | '?'));
             let default = if operator.is_some() {
-                Some(parameter_word(input, quoted, depth + 1)?)
+                Some(parameter_word(input, quoted)?)
             } else if if_empty {
                 return Err("unsupported braced parameter operator".into());
             } else {
@@ -471,7 +466,7 @@ fn parameter_name(input: &mut Source<'_>) -> ParseResult<Option<String>> {
     }
 }
 
-fn parameter_word(input: &mut Source<'_>, quoted: bool, depth: usize) -> ParseResult<Word> {
+fn parameter_word(input: &mut Source<'_>, quoted: bool) -> ParseResult<Word> {
     let mut word = Word::default();
     let mut first = true;
     while let Some(ch) = input.next_if(|ch| *ch != '}') {
@@ -482,9 +477,9 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool, depth: usize) -> ParseRe
             '$' if !quoted && input.next_if_eq(&'\'').is_some() => {
                 word.push(Part::DollarQuoted(dollar_quoted(input)?), true);
             }
-            '$' => parameter_at(input, &mut word, quoted, depth)?,
+            '$' => parameter_at(input, &mut word, quoted)?,
             '\'' if !quoted => word.push(Part::Literal(single_quoted(input)?), true),
-            '"' => double_quoted(input, &mut word, depth)?,
+            '"' => double_quoted(input, &mut word)?,
             '\\' => {
                 match input
                     .next_if(|ch| !quoted || matches!(ch, '$' | '`' | '"' | '\\' | '}' | '\n'))
@@ -507,7 +502,7 @@ fn parameter_word(input: &mut Source<'_>, quoted: bool, depth: usize) -> ParseRe
     Ok(word)
 }
 
-pub(super) fn arithmetic_word(input: &mut Source<'_>, depth: usize) -> ParseResult<Word> {
+pub(super) fn arithmetic_word(input: &mut Source<'_>) -> ParseResult<Word> {
     let mut expression = Word::default();
     let mut parentheses = 0usize;
     while let Some(ch) = input.next() {
@@ -527,7 +522,7 @@ pub(super) fn arithmetic_word(input: &mut Source<'_>, depth: usize) -> ParseResu
                 parentheses -= 1;
                 literal(&mut expression, ch, true);
             }
-            '$' => parameter_at(input, &mut expression, true, depth)?,
+            '$' => parameter_at(input, &mut expression, true)?,
             '`' => backquoted(input, &mut expression, true)?,
             '\\' if input.next_if_eq(&'\n').is_some() => {}
             _ => literal(&mut expression, ch, true),
@@ -540,9 +535,6 @@ fn backquoted(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseRes
     let depth = input
         .substitutions
         .ok_or("command substitution is not supported here")?;
-    if depth >= 16 {
-        return Err("command substitutions nested too deeply".into());
-    }
     let mut source = String::new();
     while let Some(ch) = input.next() {
         match ch {
@@ -574,9 +566,6 @@ fn substitution(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
     let Some(depth) = input.substitutions else {
         return Err("command substitution is not supported here".into());
     };
-    if depth >= 16 {
-        return Err("command substitutions nested too deeply".into());
-    }
     input.next(); // '('
     let start = input.clone();
     let alias_next = std::mem::take(&mut input.alias_next);

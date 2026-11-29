@@ -410,6 +410,9 @@ impl<'a> Invocation<'a> {
         field_splitting: bool,
         assignment: bool,
     ) -> Result<Vec<Field>, String> {
+        if !crate::stack::available() {
+            return Err(crate::stack::EXHAUSTED.into());
+        }
         let mut fields = Vec::new();
         let mut field = Field::new();
         for part in &word.parts {

@@ -7,6 +7,7 @@ pub(crate) struct Command {
     pub background: bool,
     pub job_label: String,
     pub redirects: Vec<Redirect>,
+    #[serde(with = "crate::stack")]
     pub compound: Option<Box<Statement>>,
 }
 
@@ -46,6 +47,7 @@ pub(crate) enum RedirectKind {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Word {
+    #[serde(with = "crate::stack")]
     pub parts: Vec<WordPart>,
     pub assignment: bool,
     pub bare: bool,
@@ -125,15 +127,16 @@ pub(crate) type Script = Vec<Statement>;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Statement {
-    Located(usize, Box<Statement>),
-    Group(Script),
+    Located(usize, #[serde(with = "crate::stack")] Box<Statement>),
+    Group(#[serde(with = "crate::stack")] Script),
     Arithmetic(Word),
     Conditional(Box<Condition>),
     Redirected {
+        #[serde(with = "crate::stack")]
         command: Box<Statement>,
         redirects: Vec<Redirect>,
     },
-    Subshell(Script),
+    Subshell(#[serde(with = "crate::stack")] Script),
     Pipeline(Vec<Command>),
     Array {
         name: String,
@@ -142,22 +145,28 @@ pub(crate) enum Statement {
     },
     Function {
         name: String,
+        #[serde(with = "crate::stack")]
         body: Script,
     },
-    Negated(Box<Statement>),
-    Async(Box<Statement>, String),
+    Negated(#[serde(with = "crate::stack")] Box<Statement>),
+    Async(#[serde(with = "crate::stack")] Box<Statement>, String),
     AndOr {
+        #[serde(with = "crate::stack")]
         first: Box<Statement>,
+        #[serde(with = "crate::stack")]
         rest: Vec<(bool, Statement)>,
     },
     For {
         name: String,
         words: Option<Vec<Word>>,
+        #[serde(with = "crate::stack")]
         body: Script,
     },
     While {
         until: bool,
+        #[serde(with = "crate::stack")]
         condition: Script,
+        #[serde(with = "crate::stack")]
         body: Script,
     },
     Case {
@@ -165,7 +174,9 @@ pub(crate) enum Statement {
         clauses: Vec<CaseClause>,
     },
     If {
+        #[serde(with = "crate::stack")]
         branches: Vec<(Script, Script)>,
+        #[serde(with = "crate::stack")]
         otherwise: Script,
     },
 }
@@ -175,14 +186,15 @@ pub(crate) enum Condition {
     Value(Word),
     Unary(String, Word),
     Binary(Word, String, Word),
-    Not(Box<Condition>),
-    All(Vec<Condition>),
-    Any(Vec<Condition>),
+    Not(#[serde(with = "crate::stack")] Box<Condition>),
+    All(#[serde(with = "crate::stack")] Vec<Condition>),
+    Any(#[serde(with = "crate::stack")] Vec<Condition>),
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CaseClause {
     pub patterns: Vec<Word>,
+    #[serde(with = "crate::stack")]
     pub body: Script,
     pub fallthrough: bool,
 }

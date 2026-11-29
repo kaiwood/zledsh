@@ -20,6 +20,85 @@ print -rn -- "$value" > captured"#,
     assert_eq!(fs::read(home.path().join("captured")).unwrap(), expected);
 }
 
+// Issue 8 §2.6.3 permits nested substitution, including mixed forms.
+#[test]
+fn command_substitution_crosses_the_old_depth_limit() {
+    let home = tempfile::tempdir().unwrap();
+    for depth in [15, 16, 17, 33] {
+        let source = format!(
+            "set -e; {}print -rn ok{}\n",
+            "value=$(".repeat(depth),
+            "); print -rn -- \"$value\"".repeat(depth),
+        );
+        check(home.path(), &source, "ok");
+    }
+    let source = format!(
+        "set -e; value=`{}print -rn ok{}`; print -rn -- \"$value\"",
+        "value=$(".repeat(16),
+        "); print -rn -- \"$value\"".repeat(16),
+    );
+    check(home.path(), &source, "ok");
+    // These substitutions arise at execution time, not from nested syntax.
+    check(
+        home.path(),
+        r#"set -e
+f() {
+    if [ "$1" = 0 ]; then print -rn ok
+    else value=$(f "$(($1-1))"); print -rn -- "$value"
+    fi
+}
+f 17"#,
+        "ok",
+    );
+}
+
+// Issue 8 §2.9.4 and §2.10.2 allow a compound list inside a compound command.
+#[test]
+fn compound_commands_cross_the_old_depth_limit() {
+    let home = tempfile::tempdir().unwrap();
+    for depth in [31, 32, 33, 96] {
+        let source = format!("{}print -rn ok{}", "{ ".repeat(depth), "; }".repeat(depth));
+        check(home.path(), &source, "ok");
+        // The same AST also has to survive transfer to a native worker.
+        check(home.path(), &format!("( {source} )"), "ok");
+    }
+}
+
+// Issue 8 §2.6.2 expands parameter expansions within an operative word.
+#[test]
+fn parameter_expansion_crosses_the_old_depth_limit() {
+    let home = tempfile::tempdir().unwrap();
+    for depth in [31, 32, 33, 64] {
+        let source = format!(
+            "unset missing; printf '%s' \"{}ok{}\"",
+            "${missing:-".repeat(depth),
+            "}".repeat(depth),
+        );
+        check(home.path(), &source, "ok");
+    }
+}
+
+#[test]
+fn deeply_nested_source_does_not_crash_when_stack_space_runs_out() {
+    let home = tempfile::tempdir().unwrap();
+    let depth = 16_384;
+    for (open, close) in [("{ ", "; }"), ("value=$(", ")"), ("${missing:-", "}")] {
+        let source = format!("{}:{}\n", open.repeat(depth), close.repeat(depth));
+        fs::write(home.path().join("deep"), &source).unwrap();
+        let out = shell(home.path()).args(["-n", "deep"]).output().unwrap();
+        assert!(out.stdout.is_empty(), "{open}: {out:?}");
+        // The successful depth depends on the OS stack and build profile.
+        match out.status.code() {
+            Some(0) => assert!(out.stderr.is_empty(), "{open}: {out:?}"),
+            Some(2) => assert!(
+                String::from_utf8_lossy(&out.stderr).contains("shell stack space exhausted"),
+                "{open}: {out:?}"
+            ),
+            _ => panic!("{open}: {out:?}"),
+        }
+    }
+}
+
 #[test]
 fn quote_removal_preserves_literal_and_expansion_produced_quotes() {
     let home = tempfile::tempdir().unwrap();

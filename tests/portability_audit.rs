@@ -226,7 +226,7 @@ fn noninteractive_modes_do_not_load_startup_files() {
 }
 
 #[test]
-fn input_accepts_long_lines_but_reports_descriptor_and_nesting_limits() {
+fn input_accepts_long_lines_but_reports_descriptor_limits() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let expected = "x".repeat(128 * 1024);
@@ -237,24 +237,17 @@ fn input_accepts_long_lines_but_reports_descriptor_and_nesting_limits() {
     assert_eq!(output.stdout, expected.as_bytes());
     assert!(output.stderr.is_empty());
 
-    for (source, diagnostic) in [
-        (
-            "printf unexpected 10> file".into(),
-            "only descriptors 0 through 9 are supported",
-        ),
-        (
-            format!("{}: {}", "{ ".repeat(40), "; } ".repeat(40)),
-            "compound commands nested too deeply",
-        ),
-    ] {
-        let output = shell(home).args(["-c", &source]).output().unwrap();
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(output.stdout.is_empty());
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
-            "{output:?}"
-        );
-    }
+    let output = shell(home)
+        .args(["-c", "printf unexpected 10> file"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("only descriptors 0 through 9 are supported"),
+        "{output:?}"
+    );
     assert!(!home.join("file").exists());
 }
 

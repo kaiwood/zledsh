@@ -51,7 +51,6 @@ struct WorkerState {
     arrays: HashMap<String, BTreeMap<usize, String>>,
     aliases: HashMap<String, String>,
     functions: HashMap<String, Script>,
-    depth: u8,
     status: u8,
     last_background_pid: Option<libc::pid_t>,
 }
@@ -109,14 +108,17 @@ impl<'a> Invocation<'a> {
     }
 
     fn run_worker(state: impl Read, closed: Option<u8>) -> Result<u8, String> {
-        let saved: WorkerState = serde_json::from_reader(BufReader::new(state))
-            .map_err(|_| "invalid shell worker state")?;
+        let mut input = serde_json::Deserializer::from_reader(BufReader::new(state));
+        input.disable_recursion_limit();
+        let invalid = |error| format!("invalid shell worker state: {error}");
+        let saved =
+            <WorkerState as serde::Deserialize>::deserialize(&mut input).map_err(invalid)?;
+        input.end().map_err(invalid)?;
         let mut shell = Invocation::from_worker_context(&saved.name, saved.context);
         shell.diagnostic_marker = saved.diagnostic_marker;
         shell.arrays = saved.arrays;
         shell.aliases = saved.aliases;
         shell.functions = saved.functions;
-        shell.substitution_depth = saved.depth;
         shell.status = saved.status;
         shell.inherited_background_pid = saved.last_background_pid;
         if let Some(closed) = closed {
@@ -257,7 +259,6 @@ impl<'a> Invocation<'a> {
             arrays: self.arrays.clone(),
             aliases: self.aliases.clone(),
             functions: self.functions.clone(),
-            depth: self.substitution_depth + 1,
             status: self.status,
             last_background_pid: self.last_background_pid(),
         }
@@ -285,9 +286,6 @@ impl<'a> Invocation<'a> {
         task: WorkerTask,
         descriptors: &Descriptors,
     ) -> io::Result<process::Stage> {
-        if self.substitution_depth >= 32 {
-            return Err(io::Error::other("subshells nested too deeply"));
-        }
         let state = worker_payload(&self.worker_state(task))?;
         let state_fd = process::duplicate(state.as_raw_fd())?;
         let executable = std::env::current_exe()?;
@@ -356,9 +354,6 @@ impl<'a> Invocation<'a> {
     pub(super) fn substitute(&self, source: &str) -> Result<(Vec<u8>, u8), String> {
         if self.agent_command() {
             return Err("command substitutions must be submitted by the user".into());
-        }
-        if self.substitution_depth >= 16 {
-            return Err("command substitutions nested too deeply".into());
         }
         let capture = || -> io::Result<_> {
             let mut command = self.substitution_command(source)?;

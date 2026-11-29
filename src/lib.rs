@@ -32,6 +32,7 @@ mod read_fields;
 mod runtime;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod shell_context;
+mod stack;
 mod syntax;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod terminal_modes;

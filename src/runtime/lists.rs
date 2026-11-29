@@ -26,6 +26,12 @@ impl<'a> Invocation<'a> {
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) {
+        if !crate::stack::available() {
+            self.report(&descriptors[2], crate::stack::EXHAUSTED);
+            self.status = 2;
+            self.exited = true;
+            return;
+        }
         self.with_expansion_descriptors(descriptors.clone(), |shell| {
             shell.run_list(script, input, descriptors);
         });

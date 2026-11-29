@@ -173,6 +173,9 @@ fn take_head(input: &mut Source<'_>) -> ParseResult<String> {
 }
 
 fn list(input: &mut Source<'_>, stops: &[&str], depth: usize) -> ParseResult<Script> {
+    if !crate::stack::available() {
+        return Err(crate::stack::EXHAUSTED.into());
+    }
     // Alias text and substitution lookahead can have cursors and queued
     // documents that do not belong to this physical input list.
     let prefixes = input
@@ -469,7 +472,7 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         expect_keyword(input, "]]", "expected ]] after conditional expression")?;
         Statement::Conditional(Box::new(expression))
     } else if logical_sequence(input, "((")? {
-        Statement::Arithmetic(arithmetic_word(input, 0)?)
+        Statement::Arithmetic(arithmetic_word(input)?)
     } else if let Some(compound) = standard_compound(input, &name, depth)? {
         compound
     } else if let Some((name, local)) = array_header(input)? {
@@ -487,9 +490,6 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         }
         Statement::Array { name, words, local }
     } else if let Some(name) = function_header(input)? {
-        if depth >= 32 {
-            return Err("compound commands nested too deeply".into());
-        }
         skip_newlines(input)?;
         input.expand_aliases(true)?;
         let head = head(input)?;
@@ -529,18 +529,12 @@ fn standard_compound(
     depth: usize,
 ) -> ParseResult<Option<Statement>> {
     let command = if input.next_if_eq(&'(').is_some() {
-        if depth >= 32 {
-            return Err("compound commands nested too deeply".into());
-        }
         let body = list(input, &[")"], depth + 1)?;
         input
             .next_if_eq(&')')
             .ok_or(ParseError::Incomplete("expected ) after subshell"))?;
         Statement::Subshell(require_list(body, "empty subshell")?)
     } else if matches!(name, "if" | "for" | "while" | "until" | "case" | "{") {
-        if depth >= 32 {
-            return Err("compound commands nested too deeply".into());
-        }
         take_head(input)?;
         match name {
             "if" => conditional(input, depth + 1)?,
