@@ -32,6 +32,12 @@ mod jobs_and_signals;
 mod utilities;
 
 #[test]
+fn printf_formats_decimal_from_path() {
+    let home = tempfile::tempdir().unwrap();
+    check(home.path(), r"printf '%d\n' 42", "42\n");
+}
+
+#[test]
 fn invocation_probe() {
     match std::env::var("ZLEDSH_BOUNDARY_PROBE").as_deref() {
         Ok("arguments") => {
