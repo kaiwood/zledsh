@@ -268,6 +268,7 @@ impl<'a> Invocation<'a> {
                 | "source"
                 | "trap"
                 | "getopts"
+                | "alias"
                 | ":"
         ) {
             Vec::new()
@@ -700,7 +701,12 @@ impl<'a> Invocation<'a> {
                 };
             }
             "alias" | "unalias" => {
-                if let Err(error) = self.update_aliases(name, args, &descriptors[1]) {
+                let result = if name == "alias" {
+                    self.alias(&argv[1..], &descriptors[1])
+                } else {
+                    self.unalias(args)
+                };
+                if let Err(error) = result {
                     self.report_utility(&descriptors[2], name, &error.to_string());
                     self.status = 1;
                 } else {

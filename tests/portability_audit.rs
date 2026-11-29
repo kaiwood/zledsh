@@ -1038,3 +1038,20 @@ scan "$@"
     );
     assert!(out.stderr.is_empty(), "{out:?}");
 }
+
+#[test]
+fn alias_native_replacement_expands_and_replays() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let source = b"alias greeting='printf \"<%s>\" \"caf\xe9\"'\ngreeting\nlisting=$(alias greeting)\nunalias greeting\neval \"alias $listing\"\ngreeting\n";
+    let out = shell(home.path())
+        .env("LC_ALL", "C")
+        .arg("-c")
+        .arg(std::ffi::OsStr::from_bytes(source))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"<caf\xe9><caf\xe9>");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}

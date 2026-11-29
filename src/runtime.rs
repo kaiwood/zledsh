@@ -727,48 +727,39 @@ impl<'a> Invocation<'a> {
         true
     }
 
-    fn update_aliases(
-        &mut self,
-        builtin: &str,
-        args: &[String],
-        output: &Descriptor,
-    ) -> Result<(), String> {
-        let args = if builtin == "unalias" {
-            let (flags, operands) = builtin_short_options(args, b"a")?;
-            if !flags.is_empty() {
-                if !operands.is_empty() {
-                    return Err("-a does not take operands".into());
-                }
-                self.aliases.clear();
-                return Ok(());
+    fn unalias(&mut self, args: &[String]) -> Result<(), String> {
+        let (flags, args) = builtin_short_options(args, b"a")?;
+        if !flags.is_empty() {
+            if !args.is_empty() {
+                return Err("-a does not take operands".into());
             }
-            operands
-        } else {
-            match args {
-                [flag, operands @ ..] if flag == "--" => operands,
-                _ => args,
-            }
-        };
-        if builtin == "unalias" {
-            if args.is_empty() {
-                return Err("expected an alias name".into());
-            }
-            let mut missing = None;
-            for name in args {
-                if self.aliases.remove(name).is_none() && missing.is_none() {
-                    missing = Some(name);
-                }
-            }
-            return match missing {
-                Some(name) => Err(format!("{name}: alias not found")),
-                None => Ok(()),
-            };
+            self.aliases.clear();
+            return Ok(());
         }
+        if args.is_empty() {
+            return Err("expected an alias name".into());
+        }
+        let mut missing = None;
+        for name in args {
+            if self.aliases.remove(name).is_none() && missing.is_none() {
+                missing = Some(name);
+            }
+        }
+        match missing {
+            Some(name) => Err(format!("{name}: alias not found")),
+            None => Ok(()),
+        }
+    }
+
+    fn alias(&mut self, args: &[OsString], output: &Descriptor) -> Result<(), String> {
+        let args = match args {
+            [flag, operands @ ..] if flag == "--" => operands,
+            _ => args,
+        };
         let print = |name: &str, value: &str| {
             let decoded = self.source_encoding.decode(value);
-            let value = String::from_utf8_lossy(&decoded);
             output
-                .write(&format!("{name}='{}'\n", value.replace('\'', "'\\''")))
+                .write(&format!("{name}={}\n", quote_native_source(&decoded)))
                 .map_err(|error| error.to_string())
         };
         if args.is_empty() {
@@ -780,27 +771,32 @@ impl<'a> Invocation<'a> {
         }
         let mut missing = None;
         for arg in args {
-            if let Some((name, value)) = arg.split_once('=') {
-                if name.is_empty()
-                    || !name
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"_-.!%,@".contains(&c))
-                {
-                    return Err("invalid alias name".into());
-                }
-                let encoded = self
-                    .source_encoding
-                    .encode(value.as_bytes())
-                    .expect("UTF-8 alias argument");
+            let bytes = arg.as_bytes();
+            if let Some(split) = bytes.iter().position(|&byte| byte == b'=') {
+                let name = std::str::from_utf8(&bytes[..split])
+                    .ok()
+                    .filter(|name| {
+                        !name.is_empty()
+                            && name
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"_-.!%,@".contains(&c))
+                    })
+                    .ok_or("invalid alias name")?;
+                let encoded = self.source_encoding.encode(&bytes[split + 1..]).map_err(
+                    |_| "alias replacement must be valid in the startup source encoding",
+                )?;
                 self.aliases.insert(name.to_owned(), encoded.into_owned());
-            } else if let Some(value) = self.aliases.get(arg) {
-                print(arg, value)?;
+            } else if let Some((name, value)) = arg
+                .to_str()
+                .and_then(|name| self.aliases.get_key_value(name))
+            {
+                print(name, value)?;
             } else if missing.is_none() {
                 missing = Some(arg);
             }
         }
         match missing {
-            Some(name) => Err(format!("{name}: alias not found")),
+            Some(name) => Err(format!("{}: alias not found", name.to_string_lossy())),
             None => Ok(()),
         }
     }
