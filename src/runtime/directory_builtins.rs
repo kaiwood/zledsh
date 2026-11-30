@@ -79,13 +79,14 @@ impl<'a> Invocation<'a> {
         if logical.is_some()
             && chdir_path.as_os_str().as_bytes().len() >= path_max
             && operand.as_os_str().as_bytes().len() < path_max
-            && let Ok(relative) = chdir_path.strip_prefix(&previous)
         {
-            chdir_path = if relative.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                relative
-            };
+            if let Ok(relative) = chdir_path.strip_prefix(&previous) {
+                chdir_path = if relative.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    relative
+                };
+            }
         }
         std::env::set_current_dir(chdir_path).map_err(chdir_error)?;
         self.hashed_paths.clear();
