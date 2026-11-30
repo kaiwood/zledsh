@@ -139,6 +139,8 @@ Interactive `zledsh` ignores `SIGQUIT` and `SIGTERM` by default. It also ignores
 
 `cd` and `pwd` preserve logical paths by default, including symbolic links. Use `cd -P` or `pwd -P` for physical paths. `cd -` returns to the previous directory and prints it. Logical `cd` uses a short relative path when the absolute path would exceed the system pathname limit and the current directory is its prefix; `PWD` still records the full logical path. Set `CDPATH` to a colon-separated list to search for relative directory names; use `cd ./name` to bypass that search.
 
+With `cd -P -e`, status 1 means the directory changed but the shell could not determine its physical path for `PWD`. A failed directory change returns status 2 in this mode.
+
 Use `pushd directory` to change directories while saving the current one, `popd` to return, and `dirs` to view the stack. Bare `pushd` swaps the top two entries; `+N` and `-N` select entries from the left or right, starting at zero.
 
 A direct special builtin can terminate a noninteractive script on a usage or redirection error, even without `set -e`. Use `command` to handle the error as a status instead: `command export 'bad-name' || printf 'export failed\n'`. A nonzero result from successfully executed code, such as `eval false`, is not itself a builtin error. An invalid `shift` count leaves positional parameters unchanged; use `command shift` if a noninteractive script should handle the failure instead of exiting.

@@ -5,6 +5,11 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use super::Invocation;
 use super::descriptors::{Descriptor, write_path};
 
+pub(super) struct CdError {
+    pub(super) status: u8,
+    pub(super) message: String,
+}
+
 impl<'a> Invocation<'a> {
     pub(super) fn print_directory(
         &self,
@@ -32,25 +37,35 @@ impl<'a> Invocation<'a> {
         &mut self,
         args: &[OsString],
         output: Option<&Descriptor>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CdError> {
         use std::path::{Path, PathBuf};
 
-        let (physical, require_pwd, operands) = directory_options(args, true)?;
+        let (physical, require_pwd, operands) =
+            directory_options(args, true).map_err(|message| CdError { status: 1, message })?;
+        let strict = physical && require_pwd;
+        let failed = |message| CdError {
+            status: if strict { 2 } else { 1 },
+            message,
+        };
         let print_previous = operands == ["-"];
         let destination = match operands {
-            [] => self.variable_os("HOME").ok_or("HOME is not set")?,
-            [_] if print_previous => self.variable_os("OLDPWD").ok_or("OLDPWD is not set")?,
+            [] => self
+                .variable_os("HOME")
+                .ok_or_else(|| failed("HOME is not set".into()))?,
+            [_] if print_previous => self
+                .variable_os("OLDPWD")
+                .ok_or_else(|| failed("OLDPWD is not set".into()))?,
             [path] => path.into(),
-            _ => return Err("expected at most one directory".into()),
+            _ => return Err(failed("expected at most one directory".into())),
         };
         if destination.is_empty() {
-            return Err("empty directory name".into());
+            return Err(failed("empty directory name".into()));
         }
-        self.ensure_writable("PWD")?;
-        self.ensure_writable("OLDPWD")?;
+        self.ensure_writable("PWD").map_err(failed)?;
+        self.ensure_writable("OLDPWD").map_err(failed)?;
         let previous = self
             .working_directory(false)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| failed(error.to_string()))?;
         let operand = Path::new(&destination);
         let mut path = PathBuf::from(operand);
         let mut print = print_previous;
@@ -66,7 +81,7 @@ impl<'a> Invocation<'a> {
                 }
             }
         }
-        let chdir_error = |error| format!("{}: {error}", path.display());
+        let chdir_error = |error| failed(format!("{}: {error}", path.display()));
         let logical = if physical {
             None
         } else {
@@ -90,17 +105,24 @@ impl<'a> Invocation<'a> {
         }
         std::env::set_current_dir(chdir_path).map_err(chdir_error)?;
         self.hashed_paths.clear();
-        self.assign_bytes("OLDPWD", previous.into_os_string().into_vec())?;
+        self.assign_bytes("OLDPWD", previous.into_os_string().into_vec())
+            .map_err(failed)?;
         self.exported.insert("OLDPWD".into());
         let current = match logical.map_or_else(std::env::current_dir, Ok) {
             Ok(path) => path,
-            Err(error) if require_pwd && physical => return Err(error.to_string()),
+            Err(error) if strict => {
+                return Err(CdError {
+                    status: 1,
+                    message: error.to_string(),
+                });
+            }
             Err(_) => return Ok(()),
         };
-        self.assign_bytes("PWD", current.as_os_str().as_bytes().to_vec())?;
+        self.assign_bytes("PWD", current.as_os_str().as_bytes().to_vec())
+            .map_err(failed)?;
         self.exported.insert("PWD".into());
         if let Some(output) = output.filter(|_| print) {
-            write_path(output, &current).map_err(|error| error.to_string())?;
+            write_path(output, &current).map_err(|error| failed(error.to_string()))?;
         }
         Ok(())
     }
@@ -152,7 +174,8 @@ impl<'a> Invocation<'a> {
                 stack.insert(1, absolute.to_string_lossy().into_owned());
             }
             ("pushd", [path]) => {
-                self.change_directory(&["--".into(), path.into()], None)?;
+                self.change_directory(&["--".into(), path.into()], None)
+                    .map_err(|error| error.message)?;
                 stack.insert(
                     0,
                     self.working_directory(false)
@@ -177,7 +200,8 @@ impl<'a> Invocation<'a> {
             .map_err(|error| error.to_string())?
             != std::path::Path::new(&stack[0])
         {
-            self.change_directory(&["--".into(), stack[0].as_str().into()], None)?;
+            self.change_directory(&["--".into(), stack[0].as_str().into()], None)
+                .map_err(|error| error.message)?;
         }
         self.directory_stack = stack[1..].to_vec();
         output

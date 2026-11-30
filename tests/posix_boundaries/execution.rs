@@ -136,6 +136,27 @@ cd "$HOME"; cd -PL link; printf 'logical:%s\n' "$PWD""#,
 }
 
 #[test]
+fn cd_physical_require_pwd_reports_failed_changes_with_status_above_one() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    for (options, status) in [("-P -e", 2), ("-P -e -L", 1), ("-P", 1)] {
+        let output = shell(&root)
+            .args([
+                "-c",
+                &format!(r#"cd {options} ./absent; status=$?; pwd -P; exit "$status""#),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{options}: {output:?}");
+        assert_eq!(output.stdout, format!("{}\n", root.display()).as_bytes());
+        assert!(
+            output.stderr.starts_with(b"zledsh: cd: ./absent:"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
 fn command_v_lists_each_category_and_query_failure_is_not_execution() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().canonicalize().unwrap();

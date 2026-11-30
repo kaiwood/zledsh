@@ -525,16 +525,20 @@ impl<'a> Invocation<'a> {
                     }
                 };
             }
-            "cd" | "pwd" => {
-                let result = if name == "cd" {
-                    self.change_directory(&argv[1..], Some(&descriptors[1]))
-                } else {
-                    self.print_directory(args, &descriptors[1])
-                };
-                self.status = match result {
+            "cd" => {
+                self.status = match self.change_directory(&argv[1..], Some(&descriptors[1])) {
                     Ok(()) => 0,
                     Err(error) => {
-                        self.report_utility(&descriptors[2], name, &error.to_string());
+                        self.report_utility(&descriptors[2], name, &error.message);
+                        error.status
+                    }
+                };
+            }
+            "pwd" => {
+                self.status = match self.print_directory(args, &descriptors[1]) {
+                    Ok(()) => 0,
+                    Err(error) => {
+                        self.report_utility(&descriptors[2], name, &error);
                         1
                     }
                 };
