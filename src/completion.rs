@@ -1,20 +1,96 @@
 use std::{
     io::{self, Read, Seek},
-    os::unix::process::CommandExt,
+    os::unix::{ffi::OsStrExt, process::CommandExt},
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
-use crate::runtime::{Invocation, builtin_names};
+use crate::{
+    pathname,
+    runtime::{Invocation, builtin_names, quote_octal, quote_value},
+};
 
-pub(crate) fn matches(line: &str, at_end: bool, shell: &Invocation<'_>) -> Option<Matches> {
+pub(crate) enum Completion {
+    Glob { start: usize, replacement: String },
+    Prefix(Matches),
+}
+
+pub(crate) fn complete(
+    line: &str,
+    at_end: bool,
+    expand_globs: bool,
+    shell: &Invocation<'_>,
+) -> Option<Completion> {
+    let draft = Draft::parse(line)?;
+    if draft.glob {
+        if !expand_globs
+            || draft.words.is_empty()
+            || draft.quote != Quote::Bare
+            || shell.options.noglob
+        {
+            return None;
+        }
+        let start = draft.start;
+        let replacement = expand_glob(draft, at_end, shell)?;
+        return Some(Completion::Glob { start, replacement });
+    }
+    prefix_matches(draft, at_end, shell).map(Completion::Prefix)
+}
+
+fn expand_glob(draft: Draft, at_end: bool, shell: &Invocation<'_>) -> Option<String> {
+    let mut pattern = draft.pattern;
+    if draft.expand_home {
+        if let Some(home) = shell.variable_os("HOME") {
+            pattern.splice(..1, home.as_bytes().iter().map(|&byte| (byte, true)));
+        }
+    }
+    // Tab uses recursive ** independently of the execution-time globstar option.
+    let paths = shell.with_matching_locale(|| {
+        pathname::pattern(pattern.into_iter(), true)
+            .ok()?
+            .map(pathname::expand)
+    })?;
+    if paths.is_empty() {
+        return None;
+    }
+    let mut replacement = paths
+        .iter()
+        .map(|path| quote_path(path.as_bytes()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if at_end {
+        replacement.push(' ');
+    }
+    Some(replacement)
+}
+
+fn quote_path(bytes: &[u8]) -> String {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return quote_octal(bytes);
+    };
+    if text.chars().any(char::is_control) {
+        return quote_octal(bytes);
+    }
+    if bytes
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"_./-".contains(byte))
+        && !crate::syntax::is_reserved_word(text)
+    {
+        text.to_owned()
+    } else {
+        quote_value(text)
+    }
+}
+
+fn prefix_matches(draft: Draft, at_end: bool, shell: &Invocation<'_>) -> Option<Matches> {
     let Draft {
         mut words,
         token,
         quote,
         expand_home,
-    } = Draft::parse(line)?;
+        ..
+    } = draft;
     // A whitespace byte to the right of the cursor may be part of the
     // quoted word, not an argument boundary. Do not insert a closing quote there.
     if !at_end && quote != Quote::Bare {
@@ -112,6 +188,9 @@ struct Draft {
     token: String,
     quote: Quote,
     expand_home: bool,
+    start: usize,
+    glob: bool,
+    pattern: Vec<(u8, bool)>,
 }
 
 impl Draft {
@@ -123,44 +202,72 @@ impl Draft {
         let mut quote = Quote::Bare;
         let mut started = false;
         let mut expand_home = false;
-        let mut chars = line.chars().peekable();
-        while let Some(ch) = chars.next() {
-            match (quote, ch) {
+        let mut start = line.len();
+        let mut glob = false;
+        let mut pattern = Vec::new();
+        let mut chars = line.char_indices().peekable();
+        while let Some((index, ch)) = chars.next() {
+            if !started {
+                start = index;
+            }
+            let literal = match (quote, ch) {
                 (_, '\n' | '\r') => return None,
                 (Quote::Bare, ' ' | '\t') => {
+                    if glob {
+                        return None;
+                    }
                     if started {
                         words.push(std::mem::take(&mut token));
+                        pattern.clear();
                     }
                     started = false;
                     expand_home = false;
                     continue;
                 }
-                (Quote::Bare, '\'') => quote = Quote::Single,
-                (Quote::Bare, '"') => quote = Quote::Double,
-                (Quote::Single, '\'') | (Quote::Double, '"') => quote = Quote::Bare,
-                (Quote::Bare, '\\') => token.push(chars.next().filter(|&ch| ch != '\n')?),
+                (Quote::Bare, '\'') => {
+                    quote = Quote::Single;
+                    None
+                }
+                (Quote::Bare, '"') => {
+                    quote = Quote::Double;
+                    None
+                }
+                (Quote::Single, '\'') | (Quote::Double, '"') => {
+                    quote = Quote::Bare;
+                    None
+                }
+                (Quote::Bare, '\\') => Some((chars.next().filter(|&(_, ch)| ch != '\n')?.1, true)),
                 (Quote::Double, '\\') => {
                     if chars
                         .peek()
-                        .is_some_and(|ch| matches!(ch, '$' | '`' | '"' | '\\'))
+                        .is_some_and(|&(_, ch)| matches!(ch, '$' | '`' | '"' | '\\'))
                     {
-                        token.push(chars.next()?);
+                        Some((chars.next()?.1, true))
                     } else {
-                        token.push('\\');
+                        Some(('\\', true))
                     }
                 }
-                (
-                    Quote::Bare,
-                    '$' | '`' | ';' | '|' | '&' | '<' | '>' | '(' | ')' | '*' | '?' | '[' | '{'
-                    | '}',
-                )
+                (Quote::Bare, '$' | '`' | ';' | '|' | '&' | '<' | '>' | '(' | ')' | '{' | '}')
                 | (Quote::Double, '$' | '`') => return None,
                 (Quote::Bare, '#') if !started => return None,
                 (Quote::Bare, '~') if !started => {
-                    expand_home = chars.peek().is_none_or(|ch| *ch == '/');
-                    token.push('~');
+                    expand_home = chars.peek().is_none_or(|&(_, ch)| ch == '/');
+                    Some((ch, false))
                 }
-                (_, ch) => token.push(ch),
+                (Quote::Bare, '*' | '?' | '[') => {
+                    glob = true;
+                    Some((ch, false))
+                }
+                (_, ch) => Some((ch, quote != Quote::Bare)),
+            };
+            if let Some((ch, quoted)) = literal {
+                let offset = token.len();
+                token.push(ch);
+                pattern.extend(
+                    token.as_bytes()[offset..]
+                        .iter()
+                        .map(|&byte| (byte, quoted)),
+                );
             }
             started = true;
         }
@@ -169,6 +276,9 @@ impl Draft {
             token,
             quote,
             expand_home,
+            start,
+            glob,
+            pattern,
         })
     }
 }

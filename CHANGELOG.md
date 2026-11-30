@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Interactive
+
+- Press Tab after a filename pattern to insert all matching paths into the draft. `**/*.md` searches recursively on Tab without enabling the execution-time `globstar` option.
+
 ## 0.5.0
 
 ### Shell

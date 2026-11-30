@@ -591,7 +591,7 @@ impl<'a> Invocation<'a> {
         )
     }
 
-    fn with_matching_locale<T>(&self, operation: impl FnOnce() -> T) -> T {
+    pub(crate) fn with_matching_locale<T>(&self, operation: impl FnOnce() -> T) -> T {
         match self.matching_locale() {
             Some(locale) => locale.with(operation),
             None => operation(),
@@ -902,7 +902,7 @@ fn quote_native_source(value: &[u8]) -> String {
     }
 }
 
-fn quote_octal(value: &[u8]) -> String {
+pub(crate) fn quote_octal(value: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut quoted = String::from("$'");
     // Fixed-width octal escapes cannot consume digits from the next byte.

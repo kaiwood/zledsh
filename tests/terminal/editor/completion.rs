@@ -13,6 +13,72 @@ fn word_deletion_and_tab_complete_a_name_with_spaces() {
 }
 
 #[test]
+fn tab_inserts_all_glob_matches_as_literal_arguments() {
+    let mut tty = Terminal::start("glob> ", &[], |home| {
+        for name in ["alpha.md", "beta $draft.md", ".hidden.md", "other.txt"] {
+            fs::write(home.join(name), "").unwrap();
+        }
+    });
+    tty.expect("glob> ");
+    tty.send("printf '<%s>\\n' *.md\t");
+    tty.expect("glob> printf '<%s>\\n' alpha.md 'beta $draft.md' ");
+    tty.send("\n");
+    tty.expect("\r\n<alpha.md>\r\n<beta $draft.md>\r\n");
+    tty.expect("glob> ");
+
+    // Replace only the word to the left of the cursor, preserving the tail.
+    tty.send("printf '<%s>\\n' [ab]*'.md' tail");
+    tty.send(&"\x1b[D".repeat(" tail".len()));
+    tty.send("\t");
+    tty.expect("glob> printf '<%s>\\n' alpha.md 'beta $draft.md' tail");
+    tty.send("\n");
+    tty.expect("\r\n<alpha.md>\r\n<beta $draft.md>\r\n<tail>\r\n");
+    tty.expect("glob> ");
+    tty.finish();
+}
+
+#[test]
+fn tab_expands_globstar_without_changing_execution_options() {
+    let mut tty = Terminal::start("glob> ", &[], |home| {
+        fs::create_dir_all(home.join("docs/deep")).unwrap();
+        std::os::unix::fs::symlink("docs", home.join("link")).unwrap();
+        for name in ["docs/deep/b.md", "docs/a.md", "root.md"] {
+            fs::write(home.join(name), "").unwrap();
+        }
+    });
+    tty.expect("glob> ");
+    tty.send("printf '<%s>\\n' **/*.md\t");
+    tty.expect("docs/a.md docs/deep/b.md root.md ");
+    tty.send("\n");
+    tty.expect("\r\n<docs/a.md>\r\n<docs/deep/b.md>\r\n<root.md>\r\n");
+    tty.expect("glob> ");
+    tty.send("printf '<%s>\\n' **/*.md\n");
+    tty.expect("\r\n<docs/a.md>\r\n<link/a.md>\r\n");
+    tty.expect("glob> ");
+    tty.finish();
+}
+
+#[test]
+fn tab_leaves_literal_and_unmatched_patterns_alone() {
+    let mut tty = Terminal::start("glob> ", &[], |home| {
+        fs::write(home.join("alpha.md"), "").unwrap();
+    });
+    tty.expect("glob> ");
+    for pattern in ["'*.md'", "\\*.md", "*.missing"] {
+        tty.send(&format!("printf '<%s>\\n' {pattern}\t\n"));
+        let literal = pattern.trim_matches('\'').trim_start_matches('\\');
+        tty.expect(&format!("\r\n<{literal}>\r\n"));
+        tty.expect("glob> ");
+    }
+    tty.send("set -f\n");
+    tty.expect("glob> ");
+    tty.send("printf '<%s>\\n' *.md\t\n");
+    tty.expect("\r\n<*.md>\r\n");
+    tty.expect("glob> ");
+    tty.finish();
+}
+
+#[test]
 fn erasing_a_completion_does_not_repeat_the_multiline_prompt_header() {
     let mut tty = Terminal::start("prompt header\n$ ", &[], |home| {
         fs::write(home.join("report"), "").unwrap();
