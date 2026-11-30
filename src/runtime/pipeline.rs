@@ -257,21 +257,30 @@ impl<'a> Invocation<'a> {
         self.external(argv, inherited_descriptors(), false, false) == 0
     }
 
-    pub(super) fn replace_shell(
+    fn prepare_exec(
         &self,
-        argv: &[OsString],
-        descriptors: &Descriptors,
+        argv: &[impl AsRef<OsStr>],
         standard_path: bool,
-    ) -> u8 {
+    ) -> io::Result<process::Exec> {
         let (path, env) = self.execution_environment();
         let path = if standard_path {
             OsStr::new(DEFAULT_PATH)
         } else {
             &path
         };
+        process::Exec::new(argv, path, env)?
+            .prefer(self.remembered_path(argv[0].as_ref(), standard_path))
+    }
+
+    pub(super) fn replace_shell(
+        &self,
+        argv: &[OsString],
+        descriptors: &Descriptors,
+        standard_path: bool,
+    ) -> u8 {
         let name = argv[0].to_string_lossy();
-        let error = match process::Exec::new(argv, path, env)
-            .and_then(|exec| exec.prefer(self.remembered_path(&argv[0], standard_path)))
+        let error = match self
+            .prepare_exec(argv, standard_path)
             .and_then(|exec| stage(exec, &name, descriptors, self.messages()))
         {
             Ok(mut stage) => process::replace(&mut stage),
@@ -296,16 +305,8 @@ impl<'a> Invocation<'a> {
         pipeline_stage: bool,
         standard_path: bool,
     ) -> u8 {
-        let (path, env) = self.execution_environment();
-        let path = if standard_path {
-            OsStr::new(DEFAULT_PATH)
-        } else {
-            &path
-        };
         let name = argv[0].as_ref().to_string_lossy();
-        let exec = match process::Exec::new(argv, path, env)
-            .and_then(|exec| exec.prefer(self.remembered_path(argv[0].as_ref(), standard_path)))
-        {
+        let exec = match self.prepare_exec(argv, standard_path) {
             Ok(exec) => exec,
             Err(error) => {
                 self.report(&descriptors[2], &format!("{name}: {error}"));
