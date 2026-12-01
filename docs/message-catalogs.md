@@ -1,6 +1,10 @@
 # Customize shell diagnostics
 
-`zledsh` uses the first nonempty value of `LC_ALL`, `LC_MESSAGES`, and `LANG`, or `C` if none is set. To override messages for that locale, compile a UTF-8 `gencat` catalog and point `NLSPATH` to it:
+`zledsh` uses the first nonempty value of `LC_ALL`, `LC_MESSAGES`, and `LANG`, or `C` if none is set. For example, `LC_MESSAGES=fr_FR.UTF-8 zledsh -c ./missing` reports a missing command in French if `LC_ALL` does not override it. Built-in French messages cover parameter, syntax, command lookup and execution errors, and common file errors. The heading can be localized even when the detail falls back to English. Other languages fall back to English. Script-supplied text such as `${name:?message}` is not translated, and this locale does not control regular expression matching.
+
+## Override messages with a catalog
+
+To override messages for the selected locale, compile a UTF-8 `gencat` catalog and point `NLSPATH` to it:
 
 ```sh
 mkdir -p ./catalogs/C
