@@ -150,6 +150,7 @@ pub(crate) enum Statement {
         body: Script,
     },
     Negated(#[serde(with = "crate::stack")] Box<Statement>),
+    Timed(#[serde(with = "crate::stack")] Box<Statement>),
     Async(#[serde(with = "crate::stack")] Box<Statement>, Vec<u8>),
     AndOr {
         #[serde(with = "crate::stack")]

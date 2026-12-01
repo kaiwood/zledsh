@@ -12,6 +12,104 @@ fn run(source: &str) -> Output {
         .unwrap()
 }
 
+fn timing_reports(bytes: &[u8]) -> Vec<[f64; 3]> {
+    let text = std::str::from_utf8(bytes).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len() % 3, 0, "{text:?}");
+    lines
+        .chunks_exact(3)
+        .map(|report| {
+            std::array::from_fn(|i| {
+                let value = report[i]
+                    .strip_prefix(["real ", "user ", "sys "][i])
+                    .unwrap();
+                let (whole, fraction) = value.split_once('.').unwrap();
+                for part in [whole, fraction] {
+                    assert!(!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+                }
+                value.parse().unwrap()
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn time_measures_the_whole_pipeline_and_preserves_its_status() {
+    let output = run(r#"
+set -o pipefail
+time -p { /bin/sleep 1; exit 7; } | :
+"#);
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let reports = timing_reports(&output.stderr);
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0][0] >= 0.9, "{reports:?}");
+}
+
+#[test]
+fn time_preserves_shell_state_and_errexit_context() {
+    let output = run(r#"
+set -e
+f() { value=changed; }
+time f
+time ! false
+! time -p false
+if time false; then exit 90; fi
+printf '%s\n' "$value"
+time false
+printf 'unreachable\n'
+"#);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.stdout, b"changed\n");
+    assert_eq!(timing_reports(&output.stderr).len(), 5);
+}
+
+#[test]
+fn time_report_uses_the_enclosing_stderr_not_the_commands_redirect() {
+    let output = run(r#"
+{ time { printf 'command error\n' >&2; } 2>command.log; } 2>timing.log
+/bin/cat command.log
+/bin/cat timing.log >&2
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"command error\n");
+    assert_eq!(timing_reports(&output.stderr).len(), 1);
+}
+
+#[test]
+fn time_background_pipeline_reports_on_completion_and_can_be_waited_for() {
+    let output = run(r#"
+time printf 'piped\n' | /bin/cat &
+wait "$!"
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"piped\n");
+    assert_eq!(timing_reports(&output.stderr).len(), 1);
+}
+
+#[test]
+fn quoted_time_uses_command_lookup_and_bare_time_is_a_syntax_error() {
+    let output = run(r#"
+printf '%s\n' 'printf "external\n"' >time
+/bin/chmod +x time
+PATH=.:$PATH
+command -V time
+\time
+command time
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"time is a reserved word\nexternal\nexternal\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+
+    let output = run("time -p;");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(!output.stderr.is_empty(), "{output:?}");
+}
+
 #[test]
 fn passes_more_than_a_pipe_buffer_and_closes_unused_ends() {
     let output = run("/usr/bin/yes | /usr/bin/head -n 100000 | /usr/bin/wc -l");

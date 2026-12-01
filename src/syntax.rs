@@ -143,6 +143,7 @@ pub(crate) fn is_reserved_word(word: &str) -> bool {
             | "if"
             | "in"
             | "then"
+            | "time"
             | "until"
             | "while"
             | "[["
@@ -414,10 +415,18 @@ fn command_label(start: Source<'_>, end: usize) -> Vec<u8> {
 fn statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     input.expand_aliases(true)?;
     let start = input.clone();
-    let negated = head(input)? == "!";
+    let mut negated = consume_pipeline_prefix(input, "!")?;
     if negated {
-        take_head(input)?;
-        skip_space(input)?;
+        input.expand_aliases(true)?;
+    }
+    let timed = consume_pipeline_prefix(input, "time")?;
+    if timed {
+        // Both forms use portable seconds, so no format flag is needed at runtime.
+        consume_pipeline_prefix(input, "-p")?;
+        consume_pipeline_prefix(input, "--")?;
+        if !negated {
+            negated = consume_pipeline_prefix(input, "!")?;
+        }
     }
     let first = command_form(input, depth)?;
     let statement = if pipeline_separator(input)? {
@@ -433,11 +442,25 @@ fn statement(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> {
     } else {
         first
     };
+    let statement = if timed {
+        Statement::Timed(Box::new(statement))
+    } else {
+        statement
+    };
     Ok(if negated {
         Statement::Negated(Box::new(statement))
     } else {
         statement
     })
+}
+
+fn consume_pipeline_prefix(input: &mut Source<'_>, prefix: &str) -> ParseResult<bool> {
+    if head(input)? != prefix {
+        return Ok(false);
+    }
+    take_head(input)?;
+    skip_space(input)?;
+    Ok(true)
 }
 
 fn pipeline_stage(statement: Statement) -> Command {

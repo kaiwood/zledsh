@@ -145,6 +145,7 @@ impl<'a> Source<'a> {
                 || !name
                     .chars()
                     .all(|ch| ch.is_ascii_alphanumeric() || "_-.!%,@".contains(ch))
+                || (command_position && name == "time")
                 || matches!(
                     name.as_str(),
                     "!" | "if"

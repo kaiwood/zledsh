@@ -122,6 +122,7 @@ impl<'a> Invocation<'a> {
                         self.status = u8::from(self.status == 0);
                     }
                 }
+                Statement::Timed(inner) => self.run_timed(inner, input, descriptors),
                 Statement::Async(inner, label) => {
                     self.status = match self.start_async(inner, label, descriptors) {
                         Ok(status) => status,

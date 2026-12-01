@@ -46,9 +46,7 @@ fn simple_command_with_last(
             // Rule 7a applies before any prefix; cmd_word uses rule 7b.
             if command.words.is_empty() && command.redirects.is_empty() {
                 let name = head(input)?;
-                if is_reserved_word(&name)
-                    || matches!(name.as_str(), "select" | "function" | "time")
-                {
+                if is_reserved_word(&name) || matches!(name.as_str(), "select" | "function") {
                     return Err(ParseError::Invalid(format!(
                         "unexpected or unsupported shell keyword: {name}"
                     )));

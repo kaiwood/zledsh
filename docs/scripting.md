@@ -62,6 +62,17 @@ A pipeline reports its last stage’s status by default. Each stage expands argu
 
 Use `set -o pipefail` (or start with `zledsh -o pipefail`) to report the rightmost failing stage in a pipeline, or zero if all stages succeed. `!` negates that result. `set +o pipefail` restores the default.
 
+Put `time` before a command or pipeline to measure how long it takes:
+
+```sh
+time -p sort input.txt | uniq >unique.txt
+{ time -p sort input.txt | uniq >unique.txt; } 2>timing.log
+```
+
+Both `time` and `time -p` write `real` (elapsed), `user`, and `sys` (CPU) in seconds to standard error. Redirecting a pipeline stage does not redirect the report; redirect an enclosing group to save it. You can also time a builtin, function, or compound command. Timing does not change the command’s shell state or exit status; `pipefail`, `!`, and `set -e` still apply. A timed background job reports from the background when it finishes. If a command replaces the shell with `exec`, there is no shell left to print the report.
+
+`time` is a zledsh pipeline keyword and requires a command. To use the host `time` utility instead, quote the name (`'time' -p tool`) or use `command time -p tool`. See the [POSIX `time` utility](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/time.html) for portable utility usage.
+
 See [job control](shell-signals.md) to run work in the background or collect a background job’s status.
 
 ## Redirect input and output
