@@ -94,9 +94,60 @@ printf '%s\n' '{"answer":"request captured"}'
 
 fn request(tty: &mut Terminal) -> Value {
     tty.send("? inspect context\n");
+    captured_request(tty)
+}
+
+fn captured_request(tty: &mut Terminal) -> Value {
     tty.expect("\r\nrequest captured\r\n");
     tty.expect("context> ");
     serde_json::from_slice(&fs::read(tty.home().join("request.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn assistant_tab_completes_command_names_and_paths() {
+    let mut tty = context_terminal();
+    fs::create_dir(tty.home().join("reports")).unwrap();
+    fs::write(tty.home().join("reports/summary.md"), "").unwrap();
+    tty.send("alias fixture-command=:\n");
+    tty.expect("context> ");
+
+    tty.send("? fixture-comm\t");
+    tty.expect("? fixture-command ");
+    tty.send("repo\t");
+    tty.expect("reports/");
+    tty.send("summ\t");
+    tty.expect("reports/summary.md ");
+    assert!(!tty.home().join("request.json").exists());
+
+    tty.send("\n");
+    assert_eq!(
+        captured_request(&mut tty)["instruction"],
+        "fixture-command reports/summary.md"
+    );
+    tty.finish();
+}
+
+#[test]
+fn assistant_expands_wildcards_on_tab_but_not_on_enter() {
+    let mut tty = context_terminal();
+    for name in ["alpha.md", "beta notes.md"] {
+        fs::write(tty.home().join(name), "").unwrap();
+    }
+
+    tty.send("?  compare *.md today");
+    tty.send(&"\x1b[D".repeat(" today".len()));
+    tty.send("\t");
+    tty.expect("?  compare alpha.md 'beta notes.md' today");
+    assert!(!tty.home().join("request.json").exists());
+    tty.send("\n");
+    assert_eq!(
+        captured_request(&mut tty)["instruction"],
+        "compare alpha.md 'beta notes.md' today"
+    );
+
+    tty.send("? compare *.md\n");
+    assert_eq!(captured_request(&mut tty)["instruction"], "compare *.md");
+    tty.finish();
 }
 
 #[test]

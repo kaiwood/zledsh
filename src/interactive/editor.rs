@@ -647,13 +647,18 @@ fn read_keys(
                     let at_end = draft.cursor == draft.line.len();
                     let expand_globs = key != Key::BackTab
                         && (at_end || matches!(draft.line[draft.cursor], b' ' | b'\t' | b'\n'));
-                    let matches = match std::str::from_utf8(&draft.line[..draft.cursor])
-                        .ok()
-                        .and_then(|prefix| {
-                            completion::complete(prefix, at_end, expand_globs, shell)
-                        }) {
+                    let prefix = &draft.line[..draft.cursor];
+                    // The primary prompt dispatches a leading `?` to the assistant.
+                    // Leave the marker in the draft, but out of shell completion.
+                    let offset =
+                        usize::from(!shell.options.plainprompt && prefix.starts_with(b"?"));
+                    let Ok(prefix) = std::str::from_utf8(&prefix[offset..]) else {
+                        continue;
+                    };
+                    let matches = match completion::complete(prefix, at_end, expand_globs, shell) {
                         Some(completion::Completion::Prefix(matches)) => matches,
                         Some(completion::Completion::Glob { start, replacement }) => {
+                            let start = offset + start;
                             draft.line.splice(start..draft.cursor, replacement.bytes());
                             draft.cursor = start + replacement.len();
                             screen.draw(echo, &draft.line, draft.cursor, None)?;

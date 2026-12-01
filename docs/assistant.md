@@ -2,6 +2,8 @@
 
 Use the interactive `?` prompt to ask a question or prepare a command. Use `--filter` to transform text in a pipeline without running the result.
 
+On a simple `?` prompt, Tab uses the [same completion rules as a shell command](interactive-shell.md#edit-and-complete-a-command). Try `? summarize docs/assi` and press Tab to complete the filename. Or type `? compare docs/*.md` and press Tab to insert the matching paths. You can review or edit the list before sending it. Pressing Enter without expanding the pattern sends it literally.
+
 ## Sign in with ChatGPT
 
 On Linux, browser sign-in requires `xdg-open` and a desktop browser. The first time, start `zledsh --chatgpt`, then continue in your browser with a ChatGPT account eligible for plan usage. Back at the `zledsh` prompt, try `? Say hello in one sentence`. No API key, Codex CLI, or local provider executable is needed. This uses [OpenAI’s Sign in with ChatGPT flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) and the [Responses API for ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference).
