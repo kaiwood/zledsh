@@ -93,7 +93,6 @@ impl<'a> Invocation<'a> {
                             if self.options.interactive
                                 && delimiter == b'\n'
                                 && descriptors[0].is_terminal()
-                                && !self.agent_command()
                             {
                                 let prompt = crate::prompt::render(self, true, 0);
                                 let _ = descriptors[2].write(&prompt);

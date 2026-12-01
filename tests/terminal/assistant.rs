@@ -111,6 +111,15 @@ fn assistant_tab_completes_command_names_and_paths() {
     tty.send("alias fixture-command=:\n");
     tty.expect("context> ");
 
+    tty.send("??fixture-comm\t");
+    tty.expect("??fixture-command ");
+    tty.send("\n");
+    tty.expect(
+        "?? requires the built-in ChatGPT assistant; use ? to draft with the local provider",
+    );
+    tty.expect("context> ");
+    assert!(!tty.home().join("request.json").exists());
+
     tty.send("? fixture-comm\t");
     tty.expect("? fixture-command ");
     tty.send("repo\t");

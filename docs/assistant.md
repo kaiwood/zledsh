@@ -1,12 +1,12 @@
 # Use the assistant
 
-Use the interactive `?` prompt to ask a question or prepare a command. Use `--filter` to transform text in a pipeline without running the result.
+With the built-in ChatGPT assistant, use `?` to draft a command for review and `??` to run a command immediately or ask for a direct answer. Use `--filter` to transform text in a pipeline without running the result.
 
-On a simple `?` prompt, Tab uses the [same completion rules as a shell command](interactive-shell.md#edit-and-complete-a-command). Try `? summarize docs/assi` and press Tab to complete the filename. Or type `? compare docs/*.md` and press Tab to insert the matching paths. You can review or edit the list before sending it. Pressing Enter without expanding the pattern sends it literally.
+At a `?` or `??` prompt, Tab uses the [same completion rules as a shell command](interactive-shell.md#edit-and-complete-a-command). Try `? summarize docs/assi` and press Tab to complete the filename. Or type `? compare docs/*.md` and press Tab to insert the matching paths. You can review or edit the list before sending it. Pressing Enter without expanding the pattern sends it literally.
 
 ## Sign in with ChatGPT
 
-On Linux, browser sign-in requires `xdg-open` and a desktop browser. The first time, start `zledsh --chatgpt`, then continue in your browser with a ChatGPT account eligible for plan usage. Back at the `zledsh` prompt, try `? Say hello in one sentence`. No API key, Codex CLI, or local provider executable is needed. This uses [OpenAI’s Sign in with ChatGPT flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) and the [Responses API for ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference).
+On Linux, browser sign-in requires `xdg-open` and a desktop browser. The first time, start `zledsh --chatgpt`, then continue in your browser with a ChatGPT account eligible for plan usage. Back at the `zledsh` prompt, try `? Print Hello, World!`. No API key, Codex CLI, or local provider executable is needed. This uses [OpenAI’s Sign in with ChatGPT flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) and the [Responses API for ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference).
 
 By default `zledsh` selects the first listed model in the account’s catalog and uses that model’s default reasoning effort. To override either, add `~/.zledsh/chatgpt.json` and restart `zledsh`:
 
@@ -23,9 +23,12 @@ Try `? which directory are we in?` or `? how many directories are here?`. ChatGP
 
 ### Draft a command or let it run
 
-Ask `? create an empty file called foo.txt` to let the agent act in the live shell. `zledsh` prints the prompt and `touch foo.txt` **before** executing it, then sends the result back to ChatGPT. Agent commands run with your shell's permissions and without a separate confirmation; they are not sandboxed. Each call can run one supported `zledsh` command or pipeline, with stdin closed to keyboard input. Commands have no time limit; press Ctrl+C to interrupt the foreground command. Ask it to *prepare* a command instead to get an editable draft that runs only when you press Enter.
+- `? Write a Hello World shell script to hello.sh` puts a command in the editable prompt. The file isn’t created until you press Enter. Use `?` whenever you want to review the command first, even if your request says “run.”
+- `?? Write a Hello World shell script to hello.sh` lets ChatGPT create it in the active shell. `zledsh` prints each command before running it. There’s no separate confirmation: commands run with your shell’s permissions and are not sandboxed.
 
-For questions about current state, the agent uses live session metadata or checks with a fresh read-only shell command rather than relying on previous output. A successful shell command ends the turn without a recap by default. The agent can request a follow-up if it needs another step or has information to add. If a reply is needed, it should add only what the terminal hasn’t already told you.
+Execution uses normal `zledsh` syntax and permissions, including conditionals, pipelines, functions, background jobs, and programs that read from the terminal. Use `?` instead if you want to inspect a command before running it. The assistant can also use separate calls when it needs to inspect a result before choosing the next step. Commands have no time limit; press Ctrl+C to interrupt the foreground command. A successful command ends the turn without a recap by default. The agent can request a follow-up when it needs another step or has information to add. It can also answer, ask for clarification, or explain a blocker without running anything. If an execution call returns a nonzero status, the agent can explain the failure but cannot make another execution call in that turn.
+
+For a question like `? How many Rust files are in src/?`, the assistant fills the prompt with a command that counts them, without printing an explanation. Press Enter to run it. Use `??` instead to let the assistant check the shell or answer directly if no command is needed.
 
 ### What ChatGPT receives
 
@@ -37,11 +40,11 @@ Use `history pause` before handling sensitive data. It clears the follow-up cont
 
 ### Reuse or remove a saved sign-in
 
-Later sessions can start with plain `zledsh`: if no local provider is configured, the first `?` prompt uses the saved ChatGPT account. `zledsh --chatgpt` also reuses the saved account and only opens a browser when sign-in is needed. `zledsh` refreshes access before expiry. Access and refresh tokens are in `~/.zledsh/chatgpt-session`, an owner-only (`0600`) file, separate from shell config and history. It is not encrypted; do not share it. The installation identifier is in `~/.zledsh/chatgpt-host`. `zledsh` creates `~/.zledsh` with mode `0700`. This preview supports one saved account. Quit other `zledsh` sessions, then run `zledsh --chatgpt-sign-out` to remove saved local sessions without changing model settings or moving legacy files. This does not revoke the grant; use your ChatGPT settings for revocation.
+Later sessions can start with plain `zledsh`: if no local provider is configured, the first assistant prompt uses the saved ChatGPT account. `zledsh --chatgpt` also reuses the saved account and only opens a browser when sign-in is needed. `zledsh` refreshes access before expiry. Access and refresh tokens are in `~/.zledsh/chatgpt-session`, an owner-only (`0600`) file, separate from shell config and history. It is not encrypted; do not share it. The installation identifier is in `~/.zledsh/chatgpt-host`. `zledsh` creates `~/.zledsh` with mode `0700`. This preview supports one saved account. Quit other `zledsh` sessions, then run `zledsh --chatgpt-sign-out` to remove saved local sessions without changing model settings or moving legacy files. This does not revoke the grant; use your ChatGPT settings for revocation.
 
 ## Use a local provider
 
-The experimental `?` prompt is available in interactive `zledsh` with the line editor enabled. Set `ZLEDSH_ASSISTANT_EXEC` to the absolute path of a trusted local provider executable. It receives a JSON object with `instruction` and `context` (`cwd`, `last_command`, `exit_status`, and `last_output`) on stdin and returns a JSON object with optional `answer`, `directory`, and `draft` strings. It does not receive shell history or terminal input. The optional directory changes the live shell’s cwd; a draft is placed in the editor and only runs if you submit it. Ctrl+C cancels the turn, and private mode blocks requests.
+The experimental `?` prompt is available in interactive `zledsh` with the line editor enabled. Set `ZLEDSH_ASSISTANT_EXEC` to the absolute path of a trusted local provider executable. It receives a JSON object with `instruction` and `context` (`cwd`, `last_command`, `exit_status`, and `last_output`) on stdin and returns a JSON object with optional `answer`, `directory`, and `draft` strings. It does not receive shell history or terminal input. The optional directory changes the live shell’s cwd; a draft is placed in the editor and only runs if you submit it. Ctrl+C cancels the turn, and private mode blocks requests. `??` is not supported with a local provider.
 
 ## Transform text in a pipeline
 

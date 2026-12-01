@@ -22,14 +22,6 @@ impl<'a> Invocation<'a> {
             .take_while(|word| word.assignment)
             .count();
         let (prefix, words) = command.words.split_at(prefix_len);
-        if !prefix.is_empty() && !words.is_empty() && self.agent_command() {
-            self.report(
-                &original[2],
-                "command assignment prefixes must be submitted by the user",
-            );
-            self.status = 2;
-            return;
-        }
         let argv = match self.expand_command_words(words, &mut substitution_status) {
             Ok(argv) => argv,
             Err(error) => {
@@ -58,7 +50,6 @@ impl<'a> Invocation<'a> {
             self.status = if self.exited { 2 } else { 1 };
             self.special_builtin_error(direct_special);
             if !self.exited
-                && !self.agent_command()
                 && direct_name(&argv, self.functions.contains_key("command")) == Some("exec")
             {
                 self.commit_exec_redirects(&command.redirects[..applied], &descriptors);
@@ -205,47 +196,8 @@ impl<'a> Invocation<'a> {
             self.status = self.external(argv, descriptors, pipeline_stage, standard_path);
             return;
         }
-        if self.agent_command()
-            && matches!(
-                name,
-                "exit"
-                    | "fg"
-                    | "bg"
-                    | "wait"
-                    | "eval"
-                    | "exec"
-                    | "."
-                    | "source"
-                    | "complete"
-                    | "set"
-                    | "readonly"
-                    | "umask"
-                    | "hash"
-                    | "ulimit"
-                    | "fc"
-                    | "pushd"
-                    | "popd"
-                    | "dirs"
-                    | "trap"
-            )
-        {
-            self.report(
-                &descriptors[2],
-                &format!("{name} must be submitted by the user"),
-            );
-            self.status = 2;
-            return;
-        }
         if !bypass_functions && !is_special_builtin(name) && self.functions.contains_key(name) {
-            if self.agent_command() {
-                self.report(
-                    &descriptors[2],
-                    "shell functions must be submitted by the user",
-                );
-                self.status = 2;
-            } else {
-                self.call_function(name, args, input, &descriptors);
-            }
+            self.call_function(name, args, input, &descriptors);
             return;
         }
         let text_args = if matches!(
@@ -808,7 +760,7 @@ impl<'a> Invocation<'a> {
     }
 
     fn special_builtin_error(&mut self, direct: bool) {
-        if direct && (!self.options.interactive || self.shell_worker) && !self.agent_command() {
+        if direct && (!self.options.interactive || self.shell_worker) {
             self.exited = true;
         }
     }

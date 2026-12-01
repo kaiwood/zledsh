@@ -648,10 +648,14 @@ fn read_keys(
                     let expand_globs = key != Key::BackTab
                         && (at_end || matches!(draft.line[draft.cursor], b' ' | b'\t' | b'\n'));
                     let prefix = &draft.line[..draft.cursor];
-                    // The primary prompt dispatches a leading `?` to the assistant.
-                    // Leave the marker in the draft, but out of shell completion.
-                    let offset =
-                        usize::from(!shell.options.plainprompt && prefix.starts_with(b"?"));
+                    // Leave assistant markers in the draft, but out of shell completion.
+                    let offset = if shell.options.plainprompt {
+                        0
+                    } else if prefix.starts_with(b"??") {
+                        2
+                    } else {
+                        usize::from(prefix.starts_with(b"?"))
+                    };
                     let Ok(prefix) = std::str::from_utf8(&prefix[offset..]) else {
                         continue;
                     };

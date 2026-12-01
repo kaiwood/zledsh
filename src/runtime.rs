@@ -20,7 +20,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use crate::diagnostics::{Messages, ParameterMessage};
 use crate::options::ShellOptions;
 
-use crate::syntax::{self, Command, ParseError, Script};
+use crate::syntax::{self, ParseError, Script};
 
 pub(crate) use self::command::{builtin_names, is_builtin};
 use self::command::{direct_name, is_special_builtin, text_operands};
@@ -287,9 +287,9 @@ impl<'a> Invocation<'a> {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub fn run_agent_command(&mut self, pipeline: Vec<Command>) {
+    pub fn run_agent_command(&mut self, script: &[syntax::Statement], input: &mut impl BufRead) {
         self.running_agent_command = true;
-        self.run_pipeline(&pipeline, &mut io::empty());
+        self.run(script, input);
         self.running_agent_command = false;
     }
 
@@ -326,7 +326,7 @@ impl<'a> Invocation<'a> {
     }
 
     fn dispatch_traps(&mut self, input: &mut dyn BufRead, descriptors: &Descriptors) {
-        if self.trap_entry.is_some() || self.exited || self.agent_command() {
+        if self.trap_entry.is_some() || self.exited {
             return;
         }
         for signal in crate::traps::take_pending() {
@@ -426,7 +426,7 @@ impl<'a> Invocation<'a> {
     fn kill_target(&mut self, target: &str) -> Result<libc::pid_t, String> {
         if target.starts_with('%') {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            if !self.agent_command() {
+            {
                 return self
                     .foreground
                     .as_mut()
@@ -436,6 +436,7 @@ impl<'a> Invocation<'a> {
                             .map_err(|error| error.to_string())
                     });
             }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             return Err("no matching job".into());
         }
         target.parse().map_err(|_| "invalid process ID".into())
@@ -609,7 +610,7 @@ impl<'a> Invocation<'a> {
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) -> Result<(), String> {
-        if !self.options.interactive || self.shell_worker || self.agent_command() {
+        if !self.options.interactive || self.shell_worker {
             return Err("requires interactive shell history".into());
         }
         if self.interactive_history.is_none() {
@@ -926,27 +927,23 @@ mod tests {
     use super::*;
 
     const CHILD: &str = "ZLEDSH_TEST_AGENT_FOREGROUND_CHILD";
-    const TEST: &str =
-        "runtime::tests::agent_external_command_keeps_terminal_handoff_with_null_stdin";
+    const TEST: &str = "runtime::tests::agent_external_command_keeps_terminal_handoff";
 
     #[test]
-    fn agent_external_command_keeps_terminal_handoff_with_null_stdin() {
+    fn agent_external_command_keeps_terminal_handoff() {
         if std::env::var_os(CHILD).is_some() {
             let mut invocation = Invocation::new("zledsh", &[]);
             invocation.foreground = Some(crate::foreground::Foreground::new().unwrap());
             let mut run = |source| {
-                let mut commands = crate::syntax::parse(source).ok().unwrap();
-                let Some(syntax::Statement::Pipeline(pipeline)) = commands.pop() else {
-                    panic!("expected a pipeline")
-                };
-                invocation.run_agent_command(pipeline);
+                let script = crate::syntax::parse(source).ok().unwrap();
+                invocation.run_agent_command(&script, &mut io::empty());
                 assert_eq!(invocation.status, 0, "{source}");
             };
             if std::env::var_os(CHILD).as_deref() == Some(std::ffi::OsStr::new("long")) {
                 run("/bin/sleep 31");
             }
             run("/usr/bin/touch foo.txt");
-            run("/bin/test ! -t 0 > output 2>&1");
+            run("/bin/test -t 1");
             assert!(crate::foreground::Foreground::new().is_ok());
             return;
         }

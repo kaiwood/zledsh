@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
 use std::os::fd::AsRawFd;
 use std::process::Stdio;
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use crate::{
     syntax::{Command, Script, Statement},
 };
 
-// State inherited by both native workers and checked assistant builtin stages.
+// State inherited by both native shell workers.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct WorkerContext {
     source_encoding: crate::locale::SourceEncoding,
@@ -34,12 +34,6 @@ struct WorkerContext {
     exported: HashSet<String>,
     readonly: HashSet<String>,
     unset: HashSet<String>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PipelineWorkerState {
-    name: String,
-    context: WorkerContext,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -67,30 +61,6 @@ enum WorkerTask {
 }
 
 impl<'a> Invocation<'a> {
-    pub fn run_pipeline_builtin(
-        command: &Command,
-        input: &mut impl BufRead,
-        closed: u8,
-        state: File,
-    ) -> serde_json::Result<u8> {
-        // Consume and close the private descriptor before evaluating any commands.
-        let state: PipelineWorkerState = serde_json::from_reader(BufReader::new(state))?;
-        let mut shell = Invocation::from_worker_context(&state.name, state.context);
-        let descriptors = worker_descriptors(closed);
-        shell.descriptors = DescriptorState::new(descriptors.clone());
-        shell.run_pipeline_with_descriptors(std::slice::from_ref(command), input, &descriptors);
-        Ok(shell.finish(input, Ok(shell.status)))
-    }
-
-    pub(super) fn pipeline_builtin_payload(&self) -> io::Result<File> {
-        let mut context = self.worker_context();
-        context.options.xtrace = false; // The parent already traced this argv.
-        worker_payload(&PipelineWorkerState {
-            name: self.name.into(),
-            context,
-        })
-    }
-
     pub(super) fn command_worker_stage(
         &self,
         command: &Command,
@@ -356,9 +326,6 @@ impl<'a> Invocation<'a> {
     }
 
     pub(super) fn substitute(&self, source: &str) -> Result<(Vec<u8>, u8), String> {
-        if self.agent_command() {
-            return Err("command substitutions must be submitted by the user".into());
-        }
         let capture = || -> io::Result<_> {
             let mut command = self.substitution_command(source)?;
             command.stdout(Stdio::piped());

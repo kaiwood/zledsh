@@ -134,7 +134,7 @@ impl<'a> Invocation<'a> {
                 Statement::AndOr { first, rest } => {
                     self.run_tested_list(std::slice::from_ref(first.as_ref()), input, descriptors);
                     for (index, (on_success, statement)) in rest.iter().enumerate() {
-                        if self.interrupted() {
+                        if self.interrupted() || self.agent_command_cancelled() {
                             break;
                         }
                         if (self.status == 0) == *on_success {
@@ -293,7 +293,14 @@ impl<'a> Invocation<'a> {
                     }
                 }
             }
+            if self.agent_command_cancelled() {
+                break;
+            }
         }
+    }
+
+    fn agent_command_cancelled(&self) -> bool {
+        self.agent_command() && self.status == 128 + libc::SIGINT as u8
     }
 
     fn run_tested_list(
@@ -308,8 +315,7 @@ impl<'a> Invocation<'a> {
     }
 
     fn check_errexit(&mut self) {
-        if self.options.errexit && !self.ignore_errexit && self.status != 0 && !self.agent_command()
-        {
+        if self.options.errexit && !self.ignore_errexit && self.status != 0 {
             self.exited = true;
         }
     }

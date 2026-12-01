@@ -27,6 +27,7 @@ impl HistoryText {
     }
 }
 
+#[derive(Default)]
 pub struct History {
     entries: Vec<Entry>,
     pub next: usize,

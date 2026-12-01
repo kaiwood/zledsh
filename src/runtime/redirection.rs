@@ -110,9 +110,6 @@ impl Invocation<'_> {
             let (fd, target, kind) = match redirect {
                 Redirect::File { fd, target, kind } => (*fd, target, *kind),
                 Redirect::Here { fd, document } => {
-                    if self.agent_command() {
-                        return Err("here-documents must be submitted by the user".into());
-                    }
                     let text = document.text.borrow();
                     let expanded;
                     let text = if document.expand {
@@ -135,25 +132,11 @@ impl Invocation<'_> {
                     continue;
                 }
                 Redirect::HereString { fd, word } => {
-                    if self.agent_command() {
-                        return Err("here-strings must be submitted by the user".into());
-                    }
                     let text = self.expand_bytes(word, status)?.join(&b' ');
                     descriptors[*fd] = here_input(&text, true)?;
                     continue;
                 }
             };
-            if self.agent_command()
-                && (!matches!(fd, 1 | 2)
-                    || matches!(
-                        kind,
-                        RedirectKind::Read | RedirectKind::ReadWrite | RedirectKind::DuplicateInput
-                    ))
-            {
-                return Err(
-                    "this file descriptor redirection must be submitted by the user".into(),
-                );
-            }
             let targets = self.expand_bytes(target, status)?;
             let [target] = targets.as_slice() else {
                 return Err("ambiguous redirection".into());
@@ -162,11 +145,6 @@ impl Invocation<'_> {
             let label = target.to_string_lossy();
             descriptors[fd] = match kind {
                 RedirectKind::DuplicateInput | RedirectKind::DuplicateOutput => {
-                    if self.agent_command() && !matches!(target.as_bytes(), b"1" | b"2") {
-                        return Err(
-                            "this file descriptor redirection must be submitted by the user".into(),
-                        );
-                    }
                     if target == "-" {
                         Descriptor::Closed
                     } else {

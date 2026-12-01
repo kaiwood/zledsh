@@ -54,7 +54,6 @@ use std::{
 const SHELL_FDS: usize = 10;
 const SUBSHELL: &str = "--zledsh-subshell";
 const SUBSTITUTION: &str = "--zledsh-substitution";
-const PIPELINE_BUILTIN: &str = "--zledsh-pipeline-builtin";
 
 /// Launch the standalone `zledsh` shell.
 pub fn launch() -> ExitCode {
@@ -65,9 +64,6 @@ pub fn launch() -> ExitCode {
     let mut args = env::args_os();
     let name = args.next().unwrap_or_else(|| "zledsh".into());
     let mut args = args.peekable();
-    if args.next_if(|arg| arg == PIPELINE_BUILTIN).is_some() {
-        return run_pipeline_builtin(args);
-    }
     let result = if args.next_if(|arg| arg == SUBSTITUTION).is_some() {
         runtime::Invocation::run_substitution()
     } else if args.next_if(|arg| arg == SUBSHELL).is_some() {
@@ -105,47 +101,6 @@ fn run_subshell(mut args: impl Iterator<Item = OsString>) -> Result<u8, String> 
         .and_then(|value| inherited_worker_state(value.to_str()?))
         .ok_or("missing subshell worker state")?;
     runtime::Invocation::run_subshell(state, closed as u8)
-}
-
-fn run_pipeline_builtin(args: impl Iterator<Item = OsString>) -> ExitCode {
-    let Ok(args) = args
-        .map(OsString::into_string)
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return 2.into();
-    };
-    let [closed, state_fd, name, ..] = args.as_slice() else {
-        return 2.into();
-    };
-    let Ok(closed @ 0..=7) = closed.parse::<u8>() else {
-        return 2.into();
-    };
-    if !runtime::is_builtin(name) {
-        return 2.into();
-    }
-    if matches!(name.as_str(), "fg" | "bg" | "wait") {
-        eprintln!("zledsh: {name}: not available in a pipeline stage");
-        return 1.into();
-    }
-    let Some(state) = inherited_worker_state(state_fd) else {
-        return 2.into();
-    };
-    let command = syntax::Command {
-        line: 0,
-        words: args
-            .into_iter()
-            .skip(2)
-            .map(syntax::Word::literal)
-            .collect(),
-        redirects: Vec::new(),
-        background: false,
-        job_label: Vec::new(),
-        compound: None,
-    };
-    let mut input = BufReader::with_capacity(1, process::Stdin);
-    runtime::Invocation::run_pipeline_builtin(&command, &mut input, closed, state)
-        .unwrap_or(2)
-        .into()
 }
 
 fn run_command(
@@ -262,6 +217,7 @@ fn run_command(
             {
                 println!("       zledsh --chatgpt | --chatgpt-sign-out");
                 println!("       zledsh [--chatgpt] --filter instruction");
+                println!("Interactive assistant: ? drafts a command; ?? runs it (ChatGPT only).");
             }
             Ok(0)
         }

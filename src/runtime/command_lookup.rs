@@ -10,7 +10,7 @@ use crate::{process, syntax};
 
 impl<'a> Invocation<'a> {
     pub(super) fn remembered_path(&self, name: &OsStr, standard_path: bool) -> Option<&OsStr> {
-        if standard_path || self.agent_command() {
+        if standard_path {
             return None;
         }
         self.hashed_paths

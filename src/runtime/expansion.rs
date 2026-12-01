@@ -280,9 +280,6 @@ impl<'a> Invocation<'a> {
         output: &mut Vec<OsString>,
     ) -> Result<(), String> {
         if let Some(alternatives) = crate::brace::alternatives(word)? {
-            if self.agent_command() {
-                return Err("brace expansion must be submitted by the user".into());
-            }
             for alternative in alternatives {
                 self.expand_argument_fields(&alternative, status, output, false)?;
             }
@@ -311,7 +308,7 @@ impl<'a> Invocation<'a> {
         let delimiters = ifs_delimiters(ifs, locale.as_ref());
         for field in fields {
             for field in split_field(field, &delimiters, locale.as_ref()) {
-                if self.options.noglob && !force_glob && !self.agent_command() {
+                if self.options.noglob && !force_glob {
                     output.push(OsString::from_vec(field_bytes(field)));
                     continue;
                 }
@@ -320,9 +317,6 @@ impl<'a> Invocation<'a> {
                     part.text.iter().copied().map(move |ch| (ch, quoted))
                 });
                 if let Some(pattern) = crate::pathname::pattern(chars, self.options.globstar)? {
-                    if self.agent_command() {
-                        return Err("pathname expansion must be submitted by the user".into());
-                    }
                     let matches = self.with_matching_locale(|| crate::pathname::expand(pattern));
                     if !matches.is_empty() {
                         output.extend(matches);
@@ -438,7 +432,7 @@ impl<'a> Invocation<'a> {
     }
 
     pub(super) fn parameter_error(&mut self, message: String) -> String {
-        if (!self.options.interactive || self.shell_worker) && !self.agent_command() {
+        if !self.options.interactive || self.shell_worker {
             self.exited = true;
         }
         message

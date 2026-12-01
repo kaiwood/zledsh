@@ -219,8 +219,13 @@ fn run_shell(
             }
         }
         invocation.verbose_input(&source[start..]);
+        let (prefix, mode) = if source.starts_with("??") {
+            ("??", chatgpt::Mode::Execute)
+        } else {
+            ("?", chatgpt::Mode::Draft)
+        };
         if let Some(instruction) = source
-            .strip_prefix('?')
+            .strip_prefix(prefix)
             .filter(|_| primary && !invocation.options.plainprompt)
         {
             had_commands = true;
@@ -229,20 +234,26 @@ fn run_shell(
                     "Shell agent unavailable while history is paused. Use history resume first."
                 );
             } else if instruction.trim().is_empty() {
-                eprintln!("Shell prompt instruction required after ?");
+                eprintln!("Shell prompt instruction required after {prefix}");
             } else if let Some(editor) = &editor {
                 history.record(&source);
                 let context = ShellContext::current(last_command.as_ref());
                 let program = invocation.variable("ZLEDSH_ASSISTANT_EXEC");
                 if let Some(program) = program.filter(|_| chatgpt.is_none() && !connect_chatgpt) {
-                    pending_draft = ask(
-                        editor,
-                        Path::new(&program),
-                        (instruction.trim(), &context),
-                        invocation,
-                        input,
-                        &mut history,
-                    )?;
+                    if mode == chatgpt::Mode::Execute {
+                        eprintln!(
+                            "zledsh: ?? requires the built-in ChatGPT assistant; use ? to draft with the local provider"
+                        );
+                    } else {
+                        pending_draft = ask(
+                            editor,
+                            Path::new(&program),
+                            (instruction.trim(), &context),
+                            invocation,
+                            input,
+                            &mut history,
+                        )?;
+                    }
                 } else if matching_identity() {
                     let mut shell = AgentShell {
                         invocation,
@@ -256,10 +267,10 @@ fn run_shell(
                         input,
                         &mut chatgpt,
                         &mut shell,
-                        conversation.begin(instruction.trim(), &context),
+                        conversation.begin(mode, instruction.trim(), &context),
                     )? {
                         Some(Ok(answer)) => {
-                            conversation.remember(instruction.trim(), &answer);
+                            conversation.remember(mode, instruction.trim(), &answer);
                             show_answer(&answer);
                         }
                         Some(Err(error)) => eprintln!("zledsh: ChatGPT: {error}"),
@@ -373,15 +384,13 @@ impl AgentShell<'_, '_> {
         &mut self,
         action: chatgpt::Action,
         terminal: &mut impl Write,
+        input: &mut impl BufRead,
     ) -> io::Result<serde_json::Value> {
         use serde_json::json;
         let command = match action {
             chatgpt::Action::Prepare(command) => {
                 *self.draft = command;
                 return Ok(json!({"prepared": true, "executed": false}));
-            }
-            chatgpt::Action::Run(_) | chatgpt::Action::Display(_) if !self.draft.is_empty() => {
-                return Ok(json!({"error": "the prepared draft must be submitted by the user"}));
             }
             chatgpt::Action::Run(command) | chatgpt::Action::Display(command) => command,
         };
@@ -390,11 +399,8 @@ impl AgentShell<'_, '_> {
             .source_encoding
             .encode(command.as_bytes())
             .expect("UTF-8 assistant input");
-        let pipeline = match self.invocation.parse(&source, false) {
-            Ok(script) => match <[syntax::Statement; 1]>::try_from(script) {
-                Ok([syntax::Statement::Pipeline(pipeline)]) => pipeline,
-                _ => return Ok(json!({"error": "expected one zledsh command or pipeline"})),
-            },
+        let script = match self.invocation.parse(&source, false) {
+            Ok(script) => script,
             Err(error) => return Ok(json!({"error": error.message()})),
         };
         let prompt = crate::prompt::render(self.invocation, false, self.history.next);
@@ -404,10 +410,22 @@ impl AgentShell<'_, '_> {
             // This handshake flushes the command echo on the real terminal before execution.
             capture.begin(transcript::input_pending())?;
         }
-        self.invocation.run_agent_command(pipeline);
-        self.history.record(&command);
+        self.invocation.listed_history = false;
+        self.invocation.replayed_history = false;
+        self.invocation.interactive_history = Some(std::mem::take(self.history));
+        self.invocation.run_agent_command(&script, input);
+        *self.history = self
+            .invocation
+            .interactive_history
+            .take()
+            .expect("interactive history");
+        if !self.invocation.replayed_history {
+            self.history.record(&command);
+        }
         let output = match &mut self.transcript {
-            Some(capture) => capture.finish_agent()?,
+            Some(capture) => capture
+                .finish_agent()?
+                .filter(|_| !self.invocation.listed_history),
             None => None,
         };
         let status = self.invocation.status;
@@ -416,11 +434,13 @@ impl AgentShell<'_, '_> {
             "cwd": env::current_dir().ok().map(|path| path.to_string_lossy().into_owned()),
             "output": output,
         });
-        *self.last_command = Some(LastCommand {
-            source: command,
-            output,
-            status,
-        });
+        if !self.invocation.replayed_history {
+            *self.last_command = Some(LastCommand {
+                source: command,
+                output,
+                status,
+            });
+        }
         Ok(result)
     }
 }
@@ -476,7 +496,7 @@ fn ask_chatgpt(
         let mut io_error = None;
         let mut interrupted = false;
         let result = previous.advance(reply, |action| {
-            match shell.act(action, &mut io::stderr().lock()) {
+            match shell.act(action, &mut io::stderr(), input) {
                 Ok(result) => {
                     interrupted = result["exit_status"] == 130;
                     result
@@ -489,6 +509,9 @@ fn ask_chatgpt(
         });
         if let Some(error) = io_error {
             return Err(error);
+        }
+        if shell.invocation.exited {
+            return Ok(Some(Ok(String::new())));
         }
         if interrupted {
             return Ok(None);
@@ -716,20 +739,23 @@ mod tests {
             flushed: false,
         };
         let prepared = shell
-            .act(chatgpt::Action::Prepare(command.clone()), &mut display)
+            .act(
+                chatgpt::Action::Prepare(command.clone()),
+                &mut display,
+                &mut io::empty(),
+            )
             .unwrap();
         assert_eq!(prepared["executed"], false);
         assert!(!path.exists());
         assert!(display.text.is_empty());
         assert_eq!(*shell.draft, command);
-        let blocked = shell
-            .act(chatgpt::Action::Run(command.clone()), &mut display)
-            .unwrap();
-        assert!(blocked["error"].is_string());
-        assert!(!path.exists());
         shell.draft.clear();
         let run = shell
-            .act(chatgpt::Action::Run(command.clone()), &mut display)
+            .act(
+                chatgpt::Action::Run(command.clone()),
+                &mut display,
+                &mut io::empty(),
+            )
             .unwrap();
         assert_eq!(run["exit_status"], 0);
         assert!(display.flushed);
