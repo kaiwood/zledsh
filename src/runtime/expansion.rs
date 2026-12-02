@@ -399,12 +399,16 @@ impl<'a> Invocation<'a> {
         let result = if args.is_empty() {
             Err("expected an arithmetic expression".into())
         } else {
-            args.iter().try_fold(0, |_, arg| {
-                self.evaluate_arithmetic_text(arg.to_str().ok_or("arithmetic operand is not text")?)
+            args.iter().try_fold(true, |_, arg| {
+                self.evaluate_arithmetic_mode(
+                    arg.to_str().ok_or("arithmetic operand is not text")?,
+                    true,
+                )
+                .map(crate::arithmetic::Number::is_zero)
             })
         };
         match result {
-            Ok(value) => u8::from(value == 0),
+            Ok(zero) => u8::from(zero),
             Err(error) => {
                 self.report_utility(stderr, "let", &error);
                 2
@@ -422,14 +426,24 @@ impl<'a> Invocation<'a> {
     }
 
     pub(super) fn evaluate_arithmetic_text(&mut self, expression: &str) -> Result<i64, String> {
+        self.evaluate_arithmetic_mode(expression, false)?
+            .integer()
+            .map_err(str::to_owned)
+    }
+
+    pub(super) fn evaluate_arithmetic_mode(
+        &mut self,
+        expression: &str,
+        extended: bool,
+    ) -> Result<crate::arithmetic::Number, String> {
         let mut unset = None;
-        let result = crate::arithmetic::evaluate(expression, |name, assignment| {
+        let result = crate::arithmetic::evaluate_mode(expression, extended, |name, assignment| {
             if let Some(value) = assignment {
                 self.assign_value(name, value.to_string())
                     .map_err(|_| "assignment to a read-only variable")?;
                 Ok(None)
             } else {
-                let value = self.variable_os(name);
+                let value = self.raw_variable_os(name);
                 if self.options.nounset && value.is_none() {
                     unset = Some(format!(
                         "{name}: {}",
@@ -437,10 +451,13 @@ impl<'a> Invocation<'a> {
                     ));
                     return Err("unset arithmetic parameter");
                 }
-                value
-                    .map(OsString::into_string)
-                    .transpose()
-                    .map_err(|_| "arithmetic variable is not an integer")
+                value.map(OsString::into_string).transpose().map_err(|_| {
+                    if extended {
+                        "arithmetic variable is not text"
+                    } else {
+                        "arithmetic variable is not an integer"
+                    }
+                })
             }
         });
         if let Some(error) = unset {

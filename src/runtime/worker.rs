@@ -10,10 +10,14 @@ use super::descriptors::{
     Descriptor, Descriptors, closed_stdio, inherited_descriptors, stage, worker_descriptors,
 };
 use super::redirection::DescriptorState;
+use super::variables::NumericAttribute;
 use crate::{
     options::ShellOptions,
     process,
-    syntax::{Command, Redirect, RedirectKind, Script, Statement, Word, file_substitution_target},
+    syntax::{
+        Command, FunctionDefinition, Redirect, RedirectKind, Script, Statement, Word,
+        file_substitution_target,
+    },
 };
 
 // State inherited by both native shell workers.
@@ -31,6 +35,7 @@ struct WorkerContext {
     directory_stack: Vec<String>,
     ignore_errexit: bool,
     variables: HashMap<String, Vec<u8>>,
+    numeric_attributes: HashMap<String, NumericAttribute>,
     exported: HashSet<String>,
     readonly: HashSet<String>,
     unset: HashSet<String>,
@@ -44,7 +49,7 @@ struct WorkerState {
     task: WorkerTask,
     arrays: HashMap<String, BTreeMap<usize, String>>,
     aliases: HashMap<String, String>,
-    functions: HashMap<String, Script>,
+    functions: HashMap<String, FunctionDefinition>,
     status: u8,
     last_background_pid: Option<libc::pid_t>,
 }
@@ -213,6 +218,7 @@ impl<'a> Invocation<'a> {
             getopts_offset: self.getopts_offset,
             lineno_disabled: self.lineno_disabled,
             variables: self.variables.clone(),
+            numeric_attributes: self.numeric_attributes.clone(),
             exported: self.exported.clone(),
             readonly: self.readonly.clone(),
             unset: self.unset.clone(),
@@ -233,6 +239,7 @@ impl<'a> Invocation<'a> {
         shell.ignore_errexit = context.ignore_errexit;
         shell.shell_worker = true;
         shell.variables = context.variables;
+        shell.numeric_attributes = context.numeric_attributes;
         shell.exported = context.exported;
         shell.readonly = context.readonly;
         shell.unset = context.unset;

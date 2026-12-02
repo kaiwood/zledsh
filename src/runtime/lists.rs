@@ -150,9 +150,21 @@ impl<'a> Invocation<'a> {
                         }
                     }
                 }
-                Statement::Array { name, words, local } => {
-                    self.status = match self.assign_array(name, words, *local) {
-                        Ok(status) => status,
+                Statement::Array {
+                    name,
+                    words,
+                    local,
+                    declaration,
+                } => {
+                    let local = *local || (*declaration && !self.locals.is_empty());
+                    self.status = match self.assign_array(name, words, local) {
+                        Ok(status) => {
+                            if *declaration {
+                                0
+                            } else {
+                                status
+                            }
+                        }
                         Err(error) => {
                             self.report(&descriptors[2], &error);
                             2
@@ -160,8 +172,8 @@ impl<'a> Invocation<'a> {
                     };
                     self.check_errexit();
                 }
-                Statement::Function { name, body } => {
-                    self.functions.insert(name.clone(), body.clone());
+                Statement::Function { name, definition } => {
+                    self.functions.insert(name.clone(), definition.clone());
                     self.status = 0;
                 }
                 Statement::For { name, words, body } => {

@@ -76,12 +76,18 @@ impl History {
             .ok()
     }
 
-    pub(crate) fn fc(&mut self, args: &[OsString], mut list: bool) -> Result<Fc, String> {
+    pub(crate) fn fc(
+        &mut self,
+        args: &[OsString],
+        mut list: bool,
+        locale: Option<&crate::locale::Locale>,
+    ) -> Result<Fc, String> {
         if self.paused {
             return Err("history is paused".into());
         }
         let (mut numbers, mut reverse, mut replay) = (true, false, false);
         let mut editor = None;
+        let mut filter = false;
         let mut args = args.iter().map(|arg| arg.as_bytes()).peekable();
         while let Some(flag) =
             args.next_if(|arg| arg.starts_with(b"-") && arg.len() > 1 && !arg[1].is_ascii_digit())
@@ -95,6 +101,7 @@ impl History {
                     b'l' => list = true,
                     b'n' => numbers = false,
                     b'r' => reverse = true,
+                    b'm' => filter = true,
                     b's' => replay = true,
                     b'e' => {
                         editor = Some(if options.as_slice().is_empty() {
@@ -115,6 +122,14 @@ impl History {
         {
             return Err("incompatible fc options".into());
         }
+        let pattern = if filter {
+            let arg = args.next().ok_or("-m requires a pattern")?;
+            Some(crate::pattern::TextPattern::compile(
+                arg.iter().map(|&byte| (byte, false)),
+            )?)
+        } else {
+            None
+        };
         let replacement = if replay {
             args.next_if(|arg| arg.contains(&b'=')).and_then(|arg| {
                 arg.iter()
@@ -194,6 +209,12 @@ impl History {
             } else {
                 index
             }];
+            if let Some(pattern) = &pattern {
+                let matches = || pattern.matches(command.as_bytes());
+                if !locale.map_or_else(matches, |locale| locale.with(matches)) {
+                    continue;
+                }
+            }
             if !list {
                 output.extend_from_slice(command.as_bytes());
                 output.push(b'\n');

@@ -9,8 +9,9 @@ use std::{cell::RefCell, collections::HashMap};
 use self::ast::HereDocument;
 pub(crate) use self::ast::WordPart;
 pub(crate) use self::ast::{
-    ArrayIndex, CaseClause, Command, Condition, ParameterOperator, Part, Redirect, RedirectKind,
-    Script, Statement, Substring, SubstringTarget, Word, file_substitution_target,
+    ArrayIndex, CaseClause, Command, Condition, FunctionDefinition, ParameterOperator, Part,
+    Redirect, RedirectKind, Script, Statement, Substring, SubstringTarget, Word,
+    file_substitution_target,
 };
 pub(crate) use self::simple_command::descriptor_number;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -502,7 +503,7 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         Statement::Arithmetic(arithmetic_word(input)?)
     } else if let Some(compound) = standard_compound(input, &name, depth)? {
         compound
-    } else if let Some((name, local)) = array_header(input)? {
+    } else if let Some((name, local, declaration)) = array_header(input)? {
         let mut words = Vec::new();
         loop {
             skip_newlines(input)?;
@@ -515,10 +516,16 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
                 _ => words.push(word(input)?),
             }
         }
-        Statement::Array { name, words, local }
+        Statement::Array {
+            name,
+            words,
+            local,
+            declaration,
+        }
     } else if let Some(name) = function_header(input)? {
         skip_newlines(input)?;
         input.expand_aliases(true)?;
+        let source_start = input.clone();
         let head = head(input)?;
         let previous_base = std::mem::replace(&mut input.function_base, physical_line - 1);
         let body_line = input.line - input.function_base;
@@ -533,7 +540,10 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         input.function_base = previous_base;
         Statement::Function {
             name,
-            body: vec![Statement::Located(body_line, Box::new(body))],
+            definition: FunctionDefinition {
+                body: vec![Statement::Located(body_line, Box::new(body))],
+                source: command_label(source_start, input.offset),
+            },
         }
     } else {
         let mut command = simple_command(input)?;
@@ -707,25 +717,31 @@ fn compound_redirects(input: &mut Source<'_>, command: Statement) -> ParseResult
     }
 }
 
-fn array_header(input: &mut Source<'_>) -> ParseResult<Option<(String, bool)>> {
+fn array_header(input: &mut Source<'_>) -> ParseResult<Option<(String, bool, bool)>> {
     let mut ahead = input.clone();
     let Some(mut name) = continued_name(&mut ahead)? else {
         return Ok(None);
     };
     let encoded = ahead.encoding.transports_bytes();
-    let local = name == "local" && ahead.peek().is_some_and(|&ch| blank(ch, encoded));
-    if local {
+    let followed_by_blank = ahead.peek().is_some_and(|&ch| blank(ch, encoded));
+    let local = name == "local" && followed_by_blank;
+    let declaration = matches!(name.as_str(), "typeset" | "declare") && followed_by_blank;
+    if local || declaration {
         skip_space(&mut ahead)?;
-        let Some(local_name) = continued_name(&mut ahead)? else {
+        if declaration && head(&ahead)? == "-a" {
+            take_head(&mut ahead)?;
+            skip_space(&mut ahead)?;
+        }
+        let Some(array_name) = continued_name(&mut ahead)? else {
             return Ok(None);
         };
-        name = local_name;
+        name = array_name;
     }
     if !logical_sequence(&mut ahead, "=(")? {
         return Ok(None);
     }
     *input = ahead;
-    Ok(Some((name, local)))
+    Ok(Some((name, local, declaration)))
 }
 
 fn function_header(input: &mut Source<'_>) -> ParseResult<Option<String>> {

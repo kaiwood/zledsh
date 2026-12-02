@@ -7,11 +7,12 @@
 - Added substring expansion for scalar values, positional arguments, and indexed arrays.
 - Added `$(<file)` to capture file contents without invoking `cat`.
 - Added native `test`, `[`, and `echo`, and restored native `printf` with numbered conversions such as `%2$s`. These commands no longer need to launch an external utility. `echo` interprets backslash escapes and prints a leading `-n` literally; use `printf '%s'` for output without a trailing newline.
-- Added `let` for integer arithmetic, `typeset` and `declare` for variable declarations, `builtin` to bypass shell functions, and `whence` to inspect command lookup. See the [scripting guide](docs/scripting.md) for supported forms and differences from zsh.
+- Added `let` with floating-point arithmetic, increment/decrement, and exponentiation; `typeset` and `declare` with numeric attributes, inline indexed-array declarations, and function listings; `builtin` to bypass shell functions; and `whence` to inspect command lookup, function source, and symlink chains. See the [scripting guide](docs/scripting.md) for supported forms and differences from zsh.
+- `printf` supports dynamic width and precision, `%q` for shell quoting, and `-v` for scalar or indexed-array output.
 
 ### Interactive
 
-- Added `history` as a builtin for listing recent commands, equivalent to `fc -l`. The `history pause`, `history resume`, and `history status` prompt shortcuts still work.
+- Added `history` as a builtin for listing recent commands, equivalent to `fc -l`. Use `-m` to filter entries by pattern. The `history pause`, `history resume`, and `history status` prompt shortcuts still work.
 - Press Tab after a filename pattern to insert all matching paths into the draft. `**/*.md` searches recursively on Tab without enabling the execution-time `globstar` option.
 - Fixed a macOS shutdown hang after `exit` or Ctrl+D when the terminal stops reading the shell’s final output.
 

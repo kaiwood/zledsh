@@ -171,6 +171,9 @@ struct WhenceOptions {
     all: bool,
     pattern: bool,
     resolve_links: bool,
+    link_steps: bool,
+    function_source: bool,
+    indent: Option<usize>,
 }
 
 impl Invocation<'_> {
@@ -192,7 +195,8 @@ impl Invocation<'_> {
             if option == "--" || option == "-" {
                 break;
             }
-            for &flag in &option.as_bytes()[1..] {
+            let mut flags = option.as_bytes()[1..].iter();
+            while let Some(&flag) = flags.next() {
                 match flag {
                     b'v' => options.verbose = true,
                     b'c' => options.csh = true,
@@ -201,6 +205,26 @@ impl Invocation<'_> {
                     b'a' => options.all = true,
                     b'm' => options.pattern = true,
                     b's' => options.resolve_links = true,
+                    b'S' => options.link_steps = true,
+                    b'f' => options.function_source = true,
+                    b'x' => {
+                        let attached = flags.as_slice();
+                        let value = if attached.is_empty() {
+                            args.next()
+                                .ok_or("-x requires an indentation width")?
+                                .as_bytes()
+                        } else {
+                            attached
+                        };
+                        options.indent = Some(
+                            std::str::from_utf8(value)
+                                .ok()
+                                .and_then(|value| value.parse::<usize>().ok())
+                                .filter(|&value| value <= 1024)
+                                .ok_or("invalid indentation width")?,
+                        );
+                        break;
+                    }
                     _ => return Err(format!("unsupported option: -{}", char::from(flag))),
                 }
             }
@@ -271,34 +295,57 @@ impl Invocation<'_> {
                     None
                 };
                 if let Some(kind) = kind {
-                    let alias = self
-                        .aliases
-                        .get(text)
-                        .map(|alias| self.source_encoding.decode(alias));
-                    let description = match (options.category, options.csh, options.verbose, kind) {
-                        (true, _, _, _) => format!("{text}: {kind}"),
-                        (_, true, _, "alias") => format!(
-                            "{text}: aliased to {}",
-                            String::from_utf8_lossy(alias.as_deref().unwrap_or_default())
-                        ),
-                        (_, true, _, "builtin") => format!("{text}: shell built-in command"),
-                        (_, true, _, "reserved") => format!("{text}: shell reserved word"),
-                        (_, _, true, "alias") => format!(
-                            "{text} is an alias for {}",
-                            String::from_utf8_lossy(alias.as_deref().unwrap_or_default())
-                        ),
-                        (_, _, true, "builtin") => format!("{text} is a shell builtin"),
-                        (_, _, true, "reserved") => format!("{text} is a reserved word"),
-                        (_, _, true, "function") => format!("{text} is a shell function"),
-                        _ => alias.map_or_else(
-                            || text.to_owned(),
-                            |body| String::from_utf8_lossy(&body).into_owned(),
-                        ),
-                    };
-                    output
-                        .write(&format!("{description}\n"))
-                        .map_err(|error| error.to_string())?;
-                    found = true;
+                    if kind == "function"
+                        && !options.category
+                        && (options.csh || options.function_source)
+                    {
+                        let mut line = format!("{text} () ").into_bytes();
+                        write_function_source(
+                            &mut line,
+                            &self.functions[text].source,
+                            options.indent,
+                        );
+                        line.push(b'\n');
+                        output
+                            .write_bytes(&line)
+                            .map_err(|error| error.to_string())?;
+                        if !options.all {
+                            continue;
+                        }
+                        found = true;
+                    } else {
+                        let alias = self
+                            .aliases
+                            .get(text)
+                            .map(|alias| self.source_encoding.decode(alias));
+                        let description =
+                            match (options.category, options.csh, options.verbose, kind) {
+                                (true, _, _, _) => format!("{text}: {kind}"),
+                                (_, true, _, "alias") => format!(
+                                    "{text}: aliased to {}",
+                                    String::from_utf8_lossy(alias.as_deref().unwrap_or_default())
+                                ),
+                                (_, true, _, "builtin") => {
+                                    format!("{text}: shell built-in command")
+                                }
+                                (_, true, _, "reserved") => format!("{text}: shell reserved word"),
+                                (_, _, true, "alias") => format!(
+                                    "{text} is an alias for {}",
+                                    String::from_utf8_lossy(alias.as_deref().unwrap_or_default())
+                                ),
+                                (_, _, true, "builtin") => format!("{text} is a shell builtin"),
+                                (_, _, true, "reserved") => format!("{text} is a reserved word"),
+                                (_, _, true, "function") => format!("{text} is a shell function"),
+                                _ => alias.map_or_else(
+                                    || text.to_owned(),
+                                    |body| String::from_utf8_lossy(&body).into_owned(),
+                                ),
+                            };
+                        output
+                            .write(&format!("{description}\n"))
+                            .map_err(|error| error.to_string())?;
+                        found = true;
+                    }
                 }
             }
             if options.all || !found {
@@ -328,7 +375,12 @@ impl Invocation<'_> {
                             line.extend_from_slice(b" is ");
                         }
                         line.extend_from_slice(candidate.as_os_str().as_bytes());
-                        if options.resolve_links
+                        if options.link_steps {
+                            for target in symlink_steps(&candidate) {
+                                line.extend_from_slice(b" -> ");
+                                line.extend_from_slice(target.as_os_str().as_bytes());
+                            }
+                        } else if options.resolve_links
                             && let Ok(target) = candidate.canonicalize()
                             && std::path::absolute(&candidate)
                                 .is_ok_and(|original| original != target)
@@ -367,4 +419,62 @@ impl Invocation<'_> {
         }
         Ok(success)
     }
+}
+
+fn write_function_source(output: &mut Vec<u8>, source: &[u8], indent: Option<usize>) {
+    let Some(indent) = indent else {
+        output.extend_from_slice(source);
+        return;
+    };
+    for (index, line) in source.split(|&byte| byte == b'\n').enumerate() {
+        if index != 0 {
+            output.push(b'\n');
+        }
+        let tabs = line.iter().take_while(|&&byte| byte == b'\t').count();
+        output.extend(std::iter::repeat_n(b' ', tabs * indent));
+        output.extend_from_slice(&line[tabs..]);
+    }
+}
+
+fn symlink_steps(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    use std::path::{Component, PathBuf};
+    let Ok(mut path) = std::path::absolute(path) else {
+        return Vec::new();
+    };
+    let mut steps = Vec::new();
+    // Resolve the leftmost link on each pass, including links in directories.
+    for _ in 0..40 {
+        let mut prefix = PathBuf::new();
+        let mut components = path.components();
+        let mut next = None;
+        while let Some(component) = components.next() {
+            match component {
+                Component::ParentDir => {
+                    prefix.pop();
+                }
+                Component::Normal(name) => {
+                    prefix.push(name);
+                    if let Ok(link) = std::fs::read_link(&prefix) {
+                        prefix.pop();
+                        let mut target = prefix.join(link);
+                        if !components.as_path().as_os_str().is_empty() {
+                            target.push(components.as_path());
+                        }
+                        next = Some(target);
+                        break;
+                    }
+                }
+                component => prefix.push(component),
+            }
+        }
+        let Some(next) = next else {
+            break;
+        };
+        if next == path || steps.contains(&next) {
+            break;
+        }
+        steps.push(next.clone());
+        path = next;
+    }
+    steps
 }

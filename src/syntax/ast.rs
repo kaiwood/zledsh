@@ -144,6 +144,13 @@ pub(crate) enum ArrayIndex {
 
 pub(crate) type Script = Vec<Statement>;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct FunctionDefinition {
+    #[serde(with = "crate::stack")]
+    pub body: Script,
+    pub source: Vec<u8>,
+}
+
 pub(crate) fn file_substitution_target(script: &[Statement]) -> Option<(&Word, usize)> {
     let [Statement::Pipeline(stages)] = script else {
         return None;
@@ -183,11 +190,11 @@ pub(crate) enum Statement {
         name: String,
         words: Vec<Word>,
         local: bool,
+        declaration: bool,
     },
     Function {
         name: String,
-        #[serde(with = "crate::stack")]
-        body: Script,
+        definition: FunctionDefinition,
     },
     Negated(#[serde(with = "crate::stack")] Box<Statement>),
     Timed(#[serde(with = "crate::stack")] Box<Statement>),

@@ -28,7 +28,7 @@ pub(crate) use self::command::{builtin_names, is_builtin};
 use self::command::{direct_name, is_special_builtin, text_operands};
 
 use self::redirection::DescriptorState;
-use self::variables::SavedVariable;
+use self::variables::{NumericAttribute, SavedVariable};
 
 use self::descriptors::{Descriptor, Descriptors, inherited_descriptors};
 
@@ -52,10 +52,11 @@ pub(crate) struct Invocation<'a> {
     lineno_disabled: bool,
     descriptors: DescriptorState,
     variables: HashMap<String, Vec<u8>>,
+    numeric_attributes: HashMap<String, NumericAttribute>,
     arrays: HashMap<String, BTreeMap<usize, String>>,
     hashed_paths: BTreeMap<Vec<u8>, Vec<u8>>,
     aliases: HashMap<String, String>,
-    functions: HashMap<String, Script>,
+    functions: HashMap<String, syntax::FunctionDefinition>,
     completions: HashMap<String, String>,
     exported: HashSet<String>,
     readonly: HashSet<String>,
@@ -136,6 +137,7 @@ impl<'a> Invocation<'a> {
             lineno_disabled: false,
             descriptors: DescriptorState::new(inherited_descriptors()),
             variables,
+            numeric_attributes: HashMap::new(),
             arrays: HashMap::new(),
             hashed_paths: BTreeMap::new(),
             aliases: HashMap::new(),
@@ -619,7 +621,13 @@ impl<'a> Invocation<'a> {
         if self.interactive_history.is_none() {
             self.interactive_history = Some(crate::history::History::new(self));
         }
-        match self.interactive_history.as_mut().unwrap().fc(args, list)? {
+        let locale = self.matching_locale();
+        match self
+            .interactive_history
+            .as_mut()
+            .unwrap()
+            .fc(args, list, locale.as_ref())?
+        {
             crate::history::Fc::List(listing) => {
                 self.listed_history = true;
                 descriptors[1]
@@ -697,7 +705,7 @@ impl<'a> Invocation<'a> {
             self.status = 2;
             return;
         }
-        let body = self.functions[name].clone();
+        let body = self.functions[name].body.clone();
         let previous = std::mem::replace(
             &mut self.args,
             args.iter()

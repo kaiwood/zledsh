@@ -3,6 +3,7 @@
 #[derive(Clone, Copy)]
 enum Token<'a> {
     Number(i64),
+    Float(f64),
     Name(&'a str),
     Op(&'a str),
     End,
@@ -40,6 +41,50 @@ fn token(source: &str) -> Result<(Token<'_>, &str), &'static str> {
     Err("invalid arithmetic token")
 }
 
+fn extended_token(source: &str) -> Result<(Token<'_>, &str), &'static str> {
+    let source = source.trim_start();
+    for op in ["**=", "**", "++", "--"] {
+        if let Some(rest) = source.strip_prefix(op) {
+            return Ok((Token::Op(op), rest));
+        }
+    }
+    if source
+        .as_bytes()
+        .first()
+        .is_some_and(|c| c.is_ascii_digit() || *c == b'.')
+    {
+        let bytes = source.as_bytes();
+        let digits = |start: usize| {
+            start
+                + bytes[start..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_digit())
+                    .count()
+        };
+        let mut end = digits(0);
+        let mut float = false;
+        if bytes.get(end) == Some(&b'.') {
+            float = true;
+            end = digits(end + 1);
+        }
+        if matches!(bytes.get(end), Some(b'e' | b'E')) && end != 0 {
+            float = true;
+            end += 1;
+            if matches!(bytes.get(end), Some(b'+' | b'-')) {
+                end += 1;
+            }
+            end = digits(end);
+        }
+        if float {
+            let value = source[..end]
+                .parse::<f64>()
+                .map_err(|_| "invalid floating-point constant")?;
+            return Ok((Token::Float(value), &source[end..]));
+        }
+    }
+    token(source)
+}
+
 fn integer(text: &str) -> Option<i64> {
     let (sign, digits) = match text.as_bytes().first() {
         Some(b'-' | b'+') => (&text[..1], &text[1..]),
@@ -62,23 +107,66 @@ fn integer(text: &str) -> Option<i64> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Number {
+    Integer(i64),
+    Float(f64),
+}
+
+impl Number {
+    const ZERO: Self = Self::Integer(0);
+
+    pub(crate) fn is_zero(self) -> bool {
+        match self {
+            Self::Integer(n) => n == 0,
+            Self::Float(n) => n == 0.0,
+        }
+    }
+
+    pub(crate) fn integer(self) -> Result<i64, &'static str> {
+        match self {
+            Self::Integer(n) => Ok(n),
+            Self::Float(_) => Err("expected an integer"),
+        }
+    }
+
+    pub(crate) fn float(self) -> f64 {
+        match self {
+            Self::Integer(n) => n as f64,
+            Self::Float(n) => n,
+        }
+    }
+}
+
+impl std::fmt::Display for Number {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Integer(n) => n.fmt(formatter),
+            // Retain a decimal point when this value is read by a later let.
+            Self::Float(n) => write!(formatter, "{n:?}"),
+        }
+    }
+}
+
 struct Value<'a> {
-    number: i64,
+    number: Number,
     name: Option<&'a str>,
 }
 
 impl Value<'_> {
-    fn number(number: i64) -> Self {
+    fn number(number: Number) -> Self {
         Self { number, name: None }
     }
 }
 
-pub(crate) fn evaluate(
+pub(crate) fn evaluate_mode(
     source: &str,
-    variable: impl FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>,
-) -> Result<i64, &'static str> {
+    extended: bool,
+    variable: impl FnMut(&str, Option<Number>) -> Result<Option<String>, &'static str>,
+) -> Result<Number, &'static str> {
     let mut parser = Parser {
         rest: source,
+        extended,
         variable,
     };
     let value = parser.expression(0, true)?;
@@ -93,7 +181,8 @@ pub(crate) fn evaluate(
 pub(crate) fn cannot_parse(source: &str) -> bool {
     let mut parser = Parser {
         rest: source,
-        variable: |_: &str, _: Option<i64>| Ok(None),
+        extended: false,
+        variable: |_: &str, _: Option<Number>| Ok(None),
     };
     match parser.expression(0, false) {
         Ok(_) => !matches!(parser.peek(), Ok(Token::End)),
@@ -109,7 +198,8 @@ pub(crate) fn cannot_parse_prefix(prefix: &str) -> bool {
     };
     let mut parser = Parser {
         rest: &prefix[..end],
-        variable: |_: &str, _: Option<i64>| Ok(None),
+        extended: false,
+        variable: |_: &str, _: Option<Number>| Ok(None),
     };
     match parser.expression(0, false) {
         Ok(_) => !matches!(parser.peek(), Ok(Token::End)),
@@ -141,13 +231,15 @@ pub(crate) fn rejects_bounded_literal(text: &str, at_end: bool) -> bool {
         };
         match next {
             Token::End => return false,
-            Token::Name(_) | Token::Number(_) | Token::Op("(" | "!" | "~") if previous_operand => {
+            Token::Name(_) | Token::Number(_) | Token::Float(_) | Token::Op("(" | "!" | "~")
+                if previous_operand =>
+            {
                 return true;
             }
             Token::Op(op) if needs_operand && !matches!(op, "(" | "+" | "-" | "!" | "~") => {
                 return true;
             }
-            Token::Name(_) | Token::Number(_) | Token::Op(")") => {
+            Token::Name(_) | Token::Number(_) | Token::Float(_) | Token::Op(")") => {
                 previous_operand = true;
                 needs_operand = false;
             }
@@ -162,16 +254,25 @@ pub(crate) fn rejects_bounded_literal(text: &str, at_end: bool) -> bool {
 
 struct Parser<'a, F> {
     rest: &'a str,
+    extended: bool,
     variable: F,
 }
 
-impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Parser<'a, F> {
+impl<'a, F: FnMut(&str, Option<Number>) -> Result<Option<String>, &'static str>> Parser<'a, F> {
+    fn token(&self) -> Result<(Token<'a>, &'a str), &'static str> {
+        if self.extended {
+            extended_token(self.rest)
+        } else {
+            token(self.rest)
+        }
+    }
+
     fn peek(&self) -> Result<Token<'a>, &'static str> {
-        Ok(token(self.rest)?.0)
+        Ok(self.token()?.0)
     }
 
     fn next(&mut self) -> Result<Token<'a>, &'static str> {
-        let (token, rest) = token(self.rest)?;
+        let (token, rest) = self.token()?;
         self.rest = rest;
         Ok(token)
     }
@@ -183,9 +284,9 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
         }
     }
 
-    fn resolve(&mut self, value: Value<'_>, active: bool) -> Result<i64, &'static str> {
+    fn resolve(&mut self, value: Value<'_>, active: bool) -> Result<Number, &'static str> {
         if !active {
-            return Ok(0);
+            return Ok(Number::ZERO);
         }
         let Some(name) = value.name else {
             return Ok(value.number);
@@ -193,11 +294,46 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
         let Some(text) = (self.variable)(name, None)? else {
             return Ok(value.number);
         };
-        if text.trim().is_empty() {
-            Ok(0)
+        let text = text.trim();
+        if text.is_empty() {
+            Ok(Number::ZERO)
+        } else if let Some(value) = integer(text) {
+            Ok(Number::Integer(value))
+        } else if self.extended
+            && (text.contains('.') || text.contains('e') || text.contains('E'))
+            && let Ok(value) = text.parse::<f64>()
+        {
+            Ok(Number::Float(value))
         } else {
-            integer(text.trim()).ok_or("arithmetic variable is not an integer")
+            Err(if self.extended {
+                "invalid arithmetic variable value"
+            } else {
+                "arithmetic variable is not an integer"
+            })
         }
+    }
+
+    fn increment(
+        &mut self,
+        value: Value<'a>,
+        op: &str,
+        postfix: bool,
+        active: bool,
+    ) -> Result<Value<'a>, &'static str> {
+        let name = value
+            .name
+            .ok_or("increment or decrement requires a variable")?;
+        let old = self.resolve(value, active)?;
+        let new = numeric_binary(
+            if op == "++" { "+" } else { "-" },
+            old,
+            Number::Integer(1),
+            true,
+        )?;
+        if active {
+            (self.variable)(name, Some(new))?;
+        }
+        Ok(Value::number(if postfix { old } else { new }))
     }
 
     fn expression(&mut self, minimum: u8, active: bool) -> Result<Value<'a>, &'static str> {
@@ -205,9 +341,10 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
             return Err(crate::stack::EXHAUSTED);
         }
         let mut left = match self.next()? {
-            Token::Number(number) => Value::number(number),
+            Token::Number(number) => Value::number(Number::Integer(number)),
+            Token::Float(number) => Value::number(Number::Float(number)),
             Token::Name(name) => Value {
-                number: 0,
+                number: Number::ZERO,
                 name: Some(name),
             },
             Token::Op("(") => {
@@ -215,22 +352,35 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
                 self.expect(")")?;
                 value
             }
+            Token::Op(op @ ("++" | "--")) => {
+                let operand = self.expression(14, active)?;
+                self.increment(operand, op, false, active)?
+            }
             Token::Op(op @ ("+" | "-" | "!" | "~")) => {
-                let operand = self.expression(13, active)?;
+                let operand = self.expression(14, active)?;
                 let number = self.resolve(operand, active)?;
                 Value::number(match op {
                     "+" => number,
-                    "-" => number.wrapping_neg(),
-                    "!" => i64::from(number == 0),
-                    _ => !number,
+                    "-" => match number {
+                        Number::Integer(n) => Number::Integer(n.wrapping_neg()),
+                        Number::Float(n) => Number::Float(-n),
+                    },
+                    "!" => Number::Integer(i64::from(number.is_zero())),
+                    _ => Number::Integer(!number.integer()?),
                 })
             }
             _ => return Err("expected arithmetic operand"),
         };
         while let Token::Op(op) = self.peek()? {
+            if matches!(op, "++" | "--") && minimum <= 14 {
+                self.next()?;
+                left = self.increment(left, op, true, active)?;
+                continue;
+            }
             let power = match op {
                 "," => 0,
-                "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "&=" | "^=" | "|=" => 1,
+                "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "&=" | "^=" | "|="
+                | "**=" => 1,
                 "?" => 2,
                 "||" => 3,
                 "&&" => 4,
@@ -242,6 +392,7 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
                 "<<" | ">>" => 10,
                 "+" | "-" => 11,
                 "*" | "/" | "%" => 12,
+                "**" => 13,
                 _ => break,
             };
             if power < minimum {
@@ -257,28 +408,34 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
                 None
             };
             let lhs = if op == "=" {
-                0
+                Number::ZERO
             } else {
                 self.resolve(left, active)?
             };
             if op == "?" {
-                let yes = self.expression(0, active && lhs != 0)?;
-                let yes = self.resolve(yes, active && lhs != 0)?;
+                let yes = self.expression(0, active && !lhs.is_zero())?;
+                let yes = self.resolve(yes, active && !lhs.is_zero())?;
                 self.expect(":")?;
-                let no = self.expression(2, active && lhs == 0)?;
-                let no = self.resolve(no, active && lhs == 0)?;
-                left = Value::number(if lhs != 0 { yes } else { no });
+                let no = self.expression(2, active && lhs.is_zero())?;
+                let no = self.resolve(no, active && lhs.is_zero())?;
+                left = Value::number(if !lhs.is_zero() { yes } else { no });
                 continue;
             }
-            let rhs_active = active && !(op == "&&" && lhs == 0 || op == "||" && lhs != 0);
-            let right = self.expression(power + u8::from(power != 1), rhs_active)?;
+            let rhs_active =
+                active && !(op == "&&" && lhs.is_zero() || op == "||" && !lhs.is_zero());
+            let right = self.expression(power + u8::from(power != 1 && op != "**"), rhs_active)?;
             let rhs = self.resolve(right, rhs_active)?;
             let result = if !active {
-                0
+                Number::ZERO
             } else if op == "=" {
                 rhs
             } else {
-                binary(if power == 1 { &op[..op.len() - 1] } else { op }, lhs, rhs)?
+                numeric_binary(
+                    if power == 1 { &op[..op.len() - 1] } else { op },
+                    lhs,
+                    rhs,
+                    self.extended,
+                )?
             };
             if let Some(name) = name.filter(|_| active) {
                 (self.variable)(name, Some(result))?;
@@ -289,12 +446,58 @@ impl<'a, F: FnMut(&str, Option<i64>) -> Result<Option<String>, &'static str>> Pa
     }
 }
 
+fn numeric_binary(
+    op: &str,
+    lhs: Number,
+    rhs: Number,
+    extended: bool,
+) -> Result<Number, &'static str> {
+    if op == "," {
+        return Ok(rhs);
+    }
+    if let (Number::Integer(a), Number::Integer(b)) = (lhs, rhs)
+        && !(extended && op == "**" && b < 0)
+    {
+        return binary(op, a, b).map(Number::Integer);
+    }
+    let (a, b) = (lhs.float(), rhs.float());
+    Ok(match op {
+        "+" => Number::Float(a + b),
+        "-" => Number::Float(a - b),
+        "*" => Number::Float(a * b),
+        "/" if b != 0.0 => Number::Float(a / b),
+        "/" => return Err("invalid arithmetic division"),
+        "**" => Number::Float(a.powf(b)),
+        "&&" => Number::Integer(i64::from(a != 0.0 && b != 0.0)),
+        "||" => Number::Integer(i64::from(a != 0.0 || b != 0.0)),
+        "==" => Number::Integer(i64::from(a == b)),
+        "!=" => Number::Integer(i64::from(a != b)),
+        "<" => Number::Integer(i64::from(a < b)),
+        "<=" => Number::Integer(i64::from(a <= b)),
+        ">" => Number::Integer(i64::from(a > b)),
+        ">=" => Number::Integer(i64::from(a >= b)),
+        _ => return Err("operator requires integers"),
+    })
+}
+
 fn binary(op: &str, lhs: i64, rhs: i64) -> Result<i64, &'static str> {
     Ok(match op {
         "," => rhs,
         "+" => lhs.wrapping_add(rhs),
         "-" => lhs.wrapping_sub(rhs),
         "*" => lhs.wrapping_mul(rhs),
+        "**" => {
+            let mut exponent = u64::try_from(rhs).map_err(|_| "negative integer exponent")?;
+            let (mut value, mut base) = (1_i64, lhs);
+            while exponent != 0 {
+                if exponent & 1 != 0 {
+                    value = value.wrapping_mul(base);
+                }
+                base = base.wrapping_mul(base);
+                exponent >>= 1;
+            }
+            value
+        }
         "/" => lhs.checked_div(rhs).ok_or("invalid arithmetic division")?,
         "%" => lhs.checked_rem(rhs).ok_or("invalid arithmetic remainder")?,
         "<<" | ">>" => {

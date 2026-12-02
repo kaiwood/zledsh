@@ -14,11 +14,41 @@ use super::Invocation;
 use super::descriptors::Descriptors;
 
 impl Invocation<'_> {
-    pub(super) fn output_builtin(&self, name: &str, args: &[OsString], fds: &Descriptors) -> u8 {
+    pub(super) fn output_builtin(
+        &mut self,
+        name: &str,
+        args: &[OsString],
+        fds: &Descriptors,
+    ) -> u8 {
+        let (target, args) = if name == "printf" && args.first().is_some_and(|arg| arg == "-v") {
+            match args
+                .get(1)
+                .and_then(|arg| arg.to_str())
+                .filter(|name| super::valid_name(name))
+            {
+                Some(target) => (Some(target), &args[2..]),
+                None => {
+                    self.report_utility(&fds[2], name, "-v requires a variable name");
+                    return 1;
+                }
+            }
+        } else {
+            (None, args)
+        };
+        let array_target = target.is_some_and(|target| self.arrays.contains_key(target));
+        let mut elements = Vec::new();
         let mut bytes = Vec::new();
         let mut bad_operand = false;
-        let mut emit = |bytes: &mut Vec<u8>| {
-            if !bytes.is_empty() {
+        let mut emit = |bytes: &mut Vec<u8>, completed: bool| {
+            if completed && array_target {
+                if bytes.contains(&0) {
+                    return Err("cannot store a NUL byte in a variable".into());
+                }
+                elements.push(
+                    String::from_utf8(std::mem::take(bytes))
+                        .map_err(|_| "array elements must be text")?,
+                );
+            } else if !completed && target.is_none() && !bytes.is_empty() {
                 fds[1]
                     .write_bytes(bytes)
                     .map_err(|error| error.to_string())?;
@@ -39,7 +69,26 @@ impl Invocation<'_> {
                 );
             })
         };
-        if let Err(error) = emit(&mut bytes).and(result) {
+        let result = if let Some(target) = target {
+            result.and_then(|()| {
+                if bytes.contains(&0) {
+                    return Err("cannot store a NUL byte in a variable".into());
+                }
+                if array_target {
+                    self.ensure_writable(target)?;
+                    self.arrays.insert(
+                        target.to_owned(),
+                        elements.into_iter().enumerate().collect(),
+                    );
+                    Ok(())
+                } else {
+                    self.assign_bytes(target, bytes)
+                }
+            })
+        } else {
+            emit(&mut bytes, false).and(result)
+        };
+        if let Err(error) = result {
             self.report_utility(&fds[2], name, &error);
             return 1;
         }
@@ -115,6 +164,8 @@ struct Conversion {
     flags: Flags,
     width: usize,
     precision: Option<usize>,
+    width_arg: Option<Option<usize>>,
+    precision_arg: Option<Option<usize>>,
     kind: u8,
 }
 
@@ -147,18 +198,25 @@ fn digits(input: &mut &[u8]) -> Result<Option<usize>, String> {
     Ok(Some(value))
 }
 
-fn conversion(input: &mut &[u8]) -> Result<Conversion, String> {
-    let mut spec = Conversion::default();
+fn position(input: &mut &[u8]) -> Result<Option<usize>, String> {
     let mut candidate = *input;
     if let Some(position) = digits(&mut candidate)?
         && let [b'$', rest @ ..] = candidate
     {
-        spec.position = position.checked_sub(1);
-        if spec.position.is_none() {
-            return Err("numbered conversion starts at 1".into());
-        }
         *input = rest;
+        return position
+            .checked_sub(1)
+            .map(Some)
+            .ok_or_else(|| "numbered conversion starts at 1".into());
     }
+    Ok(None)
+}
+
+fn conversion(input: &mut &[u8]) -> Result<Conversion, String> {
+    let mut spec = Conversion {
+        position: position(input)?,
+        ..Conversion::default()
+    };
     while let [flag, rest @ ..] = *input {
         match flag {
             b'-' => spec.flags.left = true,
@@ -170,15 +228,25 @@ fn conversion(input: &mut &[u8]) -> Result<Conversion, String> {
         }
         *input = rest;
     }
-    spec.width = digits(input)?.unwrap_or(0);
+    if let [b'*', rest @ ..] = *input {
+        *input = rest;
+        spec.width_arg = Some(position(input)?);
+    } else {
+        spec.width = digits(input)?.unwrap_or(0);
+    }
     if let [b'.', rest @ ..] = *input {
         *input = rest;
-        spec.precision = Some(digits(input)?.unwrap_or(0));
+        if let [b'*', tail @ ..] = *input {
+            *input = tail;
+            spec.precision_arg = Some(position(input)?);
+        } else {
+            spec.precision = Some(digits(input)?.unwrap_or(0));
+        }
     }
     let Some((&kind, rest)) = input.split_first() else {
         return Err("incomplete conversion".into());
     };
-    if !b"bcsdiouxXaAeEfFgG".contains(&kind) {
+    if !b"bcqsdiouxXaAeEfFgG".contains(&kind) {
         return Err(format!("unsupported conversion: %{}", char::from(kind)));
     }
     spec.kind = kind;
@@ -190,7 +258,7 @@ fn printf(
     shell: &Invocation<'_>,
     args: &[OsString],
     output: &mut Vec<u8>,
-    emit: &mut impl FnMut(&mut Vec<u8>) -> Result<(), String>,
+    emit: &mut impl FnMut(&mut Vec<u8>, bool) -> Result<(), String>,
     mut bad_operand: impl FnMut(&[u8]),
 ) -> Result<(), String> {
     let args = if args.first().is_some_and(|arg| arg == "--") {
@@ -211,26 +279,50 @@ fn printf(
                 }
                 [b'%', rest @ ..] => {
                     format = rest;
-                    let spec = conversion(&mut format)?;
-                    let numbered = spec.position.is_some();
-                    if mode
-                        .replace(numbered)
-                        .is_some_and(|previous| previous != numbered)
-                    {
-                        return Err("cannot mix numbered and unnumbered conversions".into());
+                    let mut spec = conversion(&mut format)?;
+                    let mut operand = |position: Option<usize>| {
+                        let numbered = position.is_some();
+                        if mode
+                            .replace(numbered)
+                            .is_some_and(|previous| previous != numbered)
+                        {
+                            return Err("cannot mix numbered and unnumbered conversions".into());
+                        }
+                        let index = position.unwrap_or(consumed);
+                        consumed = consumed.max(index + 1);
+                        let arg = args.get(index).map(|arg| arg.as_bytes());
+                        if numbered && arg.is_none() {
+                            return Err(format!("missing operand {}", index + 1));
+                        }
+                        Ok(arg)
+                    };
+                    let mut field = |position| -> Result<i64, String> {
+                        let Some(value) = operand(position)? else {
+                            return Ok(0);
+                        };
+                        let (value_abs, negative, valid) = parse_number(shell, value, true);
+                        if !valid {
+                            bad_operand(value);
+                        }
+                        if value_abs > 1_000_000 {
+                            return Err("format number out of range".into());
+                        }
+                        Ok(if negative {
+                            -(value_abs as i64)
+                        } else {
+                            value_abs as i64
+                        })
+                    };
+                    if let Some(position) = spec.width_arg {
+                        let width = field(position)?;
+                        spec.flags.left |= width < 0;
+                        spec.width = width.unsigned_abs() as usize;
                     }
-                    let index = spec.position.unwrap_or(consumed);
-                    consumed = consumed.max(index + 1);
-                    if numbered && index >= args.len() {
-                        return Err(format!("missing operand {}", index + 1));
+                    if let Some(position) = spec.precision_arg {
+                        spec.precision = usize::try_from(field(position)?).ok();
                     }
-                    if spec.write(
-                        shell,
-                        args.get(index).map(|arg| arg.as_bytes()),
-                        output,
-                        &mut bad_operand,
-                    )? {
-                        return Ok(());
+                    if spec.write(shell, operand(spec.position)?, output, &mut bad_operand)? {
+                        return emit(output, true);
                     }
                 }
                 _ => {
@@ -238,9 +330,10 @@ fn printf(
                 }
             }
             if output.len() >= 65_536 {
-                emit(output)?;
+                emit(output, false)?;
             }
         }
+        emit(output, true)?;
         if consumed == 0 || consumed >= args.len() {
             return Ok(());
         }
@@ -259,6 +352,7 @@ impl Conversion {
         let operand = supplied.unwrap_or_default();
         match self.kind {
             b's' => self.text(operand, output),
+            b'q' => self.text(super::quote_native_source(operand).as_bytes(), output),
             b'c' => self.pad(b"", &operand[..operand.len().min(1)], 0, output),
             b'b' => {
                 let mut input = operand;

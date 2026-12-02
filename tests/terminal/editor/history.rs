@@ -583,3 +583,23 @@ fn history_is_an_in_process_listing_builtin() {
     );
     tty.finish();
 }
+
+#[test]
+fn history_pattern_filters_the_selected_range() {
+    let mut tty = Terminal::start("history-match> ", &[], |_| {});
+    tty.expect("history-match> ");
+    for line in [
+        "echo match-a",
+        "echo exclude",
+        "echo match-b",
+        "history -nrm 'echo match-*' 1 3 > listed",
+    ] {
+        tty.send(&format!("{line}\n"));
+        tty.expect("\x1b[?2004hhistory-match> ");
+    }
+    assert_eq!(
+        fs::read_to_string(tty.home().join("listed")).unwrap(),
+        "\techo match-b\n\techo match-a\n"
+    );
+    tty.finish();
+}

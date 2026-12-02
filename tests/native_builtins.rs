@@ -108,3 +108,110 @@ whence -w f printf if missing /bin/sh || echo unresolved
     assert_eq!(output.stdout, b"two words:local:7\nzero=1\nouter:global:created:env-value\ntypeset value='outer'\nf: function\nprintf: builtin\nif: reserved\nmissing: none\n/bin/sh: command\nunresolved\n");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+#[test]
+fn let_supports_increment_decrement_and_power_without_changing_posix_arithmetic() {
+    let output = run(r#"
+let 'i=4' 'old=i++' 'new=--i' 'power=2**3**2' 'power**=2'
+let '0 && i++'; printf '%s:%s:%s:%s:%s\n' "$old" "$new" "$i" "$power" "$?"
+printf '%s\n' "$((1++2))"
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"4:4:4:262144:1\n3\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn printf_accepts_dynamic_fields_and_stores_replayable_quoting() {
+    let output = run(r#"
+printf '<%*.*s>\n' -5 2 abcdef
+printf '<%3$*1$.*2$s>\n' 5 2 abcdef 4 1 xyz
+printf -v quoted '%q' "some 'text'"
+eval "set -- $quoted"
+printf '<%s:%s>\n' "$#" "$1"
+typeset -a results
+printf -v results '[%s:%d]' first 1 second 2
+printf '%s\n' "${results[@]}"
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"<ab   >\n<   ab>\n<   x>\n<1:some 'text'>\n[first:1]\n[second:2]\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn function_queries_include_source_even_in_workers() {
+    let output = run("say() {\n\tprintf hello\n}\nwhence -cx2 say\n( typeset -f say )\n");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"say () {\n  printf hello\n}\nsay () {\n\tprintf hello\n}\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn whence_shows_intermediate_directory_and_file_symlinks() {
+    let output = run(r#"
+/bin/mkdir real
+/bin/ln -s /bin/echo real/b
+/bin/ln -s b real/a
+/bin/ln -s real linked
+whence -pS "$PWD/linked/a"
+"#);
+    assert!(output.status.success(), "{output:?}");
+    let text = std::str::from_utf8(&output.stdout).unwrap();
+    assert!(text.contains("/linked/a -> "), "{text:?}");
+    assert!(text.contains("/real/a -> "), "{text:?}");
+    assert!(text.contains("/real/b -> /bin/echo\n"), "{text:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn inline_declarations_initialize_indexed_arrays_with_function_scope() {
+    let output = run(r#"
+declare -a items=(one 'two words')
+f() { typeset items=(inside); printf '%s\n' "${items[@]}"; }
+f
+printf '%s\n' "${items[@]}"
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"inside\none\ntwo words\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn let_evaluates_floats_and_preserves_integer_precision() {
+    let output = run(r#"
+let 'f=1e-1 * 5' 'twice=f*2' 'half=2**-1' 'large=9007199254740993 + 1'
+let '0.5 - half'; printf '%s:%s:%s:%s:%s\n' "$f" "$twice" "$half" "$large" "$?"
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"0.5:1.0:0.5:9007199254740994:1\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn numeric_declarations_keep_attributes_and_precision_across_assignments() {
+    let output = run(r#"
+typeset -i count=2+3
+typeset -F2 price=1/8.0
+declare -E3 rate=0.25
+count='count*2'
+let 'unrounded=price*8'
+printf '%s:%s:%s:%s\n' "$count" "$price" "$rate" "$unrounded"
+( count='count+1'; printf '%s\n' "$count" )
+f() { typeset -i price=8/3; printf '%s\n' "$price"; }
+f
+printf '%s:%s\n' "$count" "$price"
+typeset -p price
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"10:0.12:2.50e-01:1.0\n11\n2\n10:0.12\ntypeset -F2 price='0.125'\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
