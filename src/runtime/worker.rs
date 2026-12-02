@@ -10,7 +10,7 @@ use super::descriptors::{
     Descriptor, Descriptors, closed_stdio, inherited_descriptors, stage, worker_descriptors,
 };
 use super::redirection::DescriptorState;
-use super::variables::{NumericAttribute, TiedParameter};
+use super::variables::{NumericAttribute, Scalar, TiedParameter};
 use crate::{
     options::ShellOptions,
     process,
@@ -34,7 +34,7 @@ struct WorkerContext {
     trap_snapshot: BTreeMap<libc::c_int, Vec<u8>>,
     directory_stack: Vec<String>,
     ignore_errexit: bool,
-    variables: HashMap<String, Vec<u8>>,
+    variables: HashMap<String, Rc<Scalar>>,
     numeric_attributes: HashMap<String, NumericAttribute>,
     tied_parameters: HashMap<String, TiedParameter>,
     exported: HashSet<String>,
@@ -163,8 +163,10 @@ impl<'a> Invocation<'a> {
         self.arrays
             .insert("COMP_WORDS".into(), words.into_iter().enumerate().collect());
         self.arrays.insert("COMPREPLY".into(), BTreeMap::new());
-        self.variables
-            .insert("COMP_CWORD".into(), index.to_string().into_bytes());
+        self.variables.insert(
+            "COMP_CWORD".into(),
+            Scalar::shared(index.to_string().into_bytes()),
+        );
         self.arrays.remove("COMP_CWORD");
         let null = Descriptor::File(Rc::new(
             File::options()

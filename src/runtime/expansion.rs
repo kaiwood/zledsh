@@ -1,6 +1,9 @@
 use std::ffi::{CStr, CString, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
+use super::variables::Scalar;
+use std::rc::Rc;
+
 use super::{DEFAULT_IFS, Invocation, direct_name, valid_name};
 use crate::diagnostics::ParameterMessage;
 use crate::syntax::{self, ArrayIndex, ParameterOperator, Part, Substring, SubstringTarget, Word};
@@ -488,6 +491,31 @@ impl<'a> Invocation<'a> {
         }
     }
 
+    fn parameter_snapshot(&self, name: &str) -> Option<Rc<Scalar>> {
+        if let Some(value) = self.variables.get(name)
+            && !self.numeric_attributes.contains_key(name)
+        {
+            return Some(Rc::clone(value));
+        }
+        self.parameter_value(name)
+            .map(|value| Scalar::shared(value.into_vec()))
+    }
+
+    // None means byte indices are character indices. Consult the current shell
+    // locale, not the startup source encoding: LC_CTYPE can change mid-script.
+    fn scalar_widths(&self, value: &Scalar) -> Option<Vec<usize>> {
+        let ctype = self.locale_setting("LC_CTYPE");
+        if matches!(ctype.as_str(), "C" | "POSIX") {
+            return None;
+        }
+        let locale = crate::locale::Locale::new(&ctype, "C")?;
+        if value.is_ascii() && locale.is_utf8() {
+            None
+        } else {
+            Some(locale.character_lengths(&value.bytes))
+        }
+    }
+
     fn require_parameter<T>(&mut self, name: &str, value: Option<T>) -> Result<Option<T>, String> {
         if self.options.nounset && value.is_none() {
             let message = self.parameter_message(ParameterMessage::Unset);
@@ -645,34 +673,33 @@ impl<'a> Invocation<'a> {
             SubstringTarget::Scalar(name) => {
                 let value = if self.arrays.contains_key(name) {
                     self.array_element(name, &ArrayIndex::Number(0))
+                        .map(|value| Scalar::shared(value.into_vec()))
                 } else {
-                    self.parameter_value(name)
+                    self.parameter_snapshot(name)
                 };
                 (name, value)
             }
-            SubstringTarget::Array { name, index } => (name, self.array_element(name, index)),
+            SubstringTarget::Array { name, index } => (
+                name,
+                self.array_element(name, index)
+                    .map(|value| Scalar::shared(value.into_vec())),
+            ),
         };
         let Some(value) = self.require_parameter(name, value)? else {
             return Ok(vec![Vec::new()]);
         };
-        Ok(vec![self.substring_scalar(
-            slice,
-            value.into_vec(),
-            status,
-        )?])
+        Ok(vec![self.substring_scalar(slice, &value, status)?])
     }
 
     fn substring_scalar(
         &mut self,
         slice: &Substring,
-        mut value: Vec<u8>,
+        value: &Scalar,
         status: &mut Option<u8>,
     ) -> Result<Vec<u8>, String> {
         let offset = self.substring_bound(&slice.offset, status)?;
-        let widths = self
-            .character_locale()
-            .map(|locale| locale.character_lengths(&value));
-        let end = widths.as_ref().map_or(value.len(), Vec::len) as i128;
+        let widths = self.scalar_widths(value);
+        let end = widths.as_ref().map_or(value.bytes.len(), Vec::len) as i128;
         let Some(start) = substring_start(offset, end) else {
             return Ok(Vec::new());
         };
@@ -699,9 +726,7 @@ impl<'a> Invocation<'a> {
             }
             None => (start, stop),
         };
-        value.truncate(last);
-        value.drain(..first);
-        Ok(value)
+        Ok(value.bytes[first..last].to_vec())
     }
 
     fn expand_parts(
@@ -900,11 +925,10 @@ impl<'a> Invocation<'a> {
                         continue;
                     }
                     let length = self
-                        .require_parameter(name, self.parameter_value(name))?
+                        .require_parameter(name, self.parameter_snapshot(name))?
                         .map_or(0, |value| {
-                            let bytes = value.as_bytes();
-                            self.character_locale()
-                                .map_or(bytes.len(), |locale| locale.character_lengths(bytes).len())
+                            self.scalar_widths(&value)
+                                .map_or(value.bytes.len(), |widths| widths.len())
                         });
                     field.push(fragment(length.to_string()));
                 }

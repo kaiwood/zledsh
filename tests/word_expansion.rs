@@ -1098,6 +1098,32 @@ fn substring_expansion_preserves_native_bytes_and_uses_character_offsets() {
 }
 
 #[test]
+fn scalar_slices_snapshot_the_displayed_value_before_evaluating_bounds() {
+    assert_expansion(
+        r#"value=abcd; show "${value:value=1:value=2}" "$value"
+typeset -i16 number=31; show "${#number}" "${number: -2}""#,
+        &[],
+        "argc=2\n<bc>\n<2>\nargc=2\n<5>\n<1F>\n",
+    );
+}
+
+#[test]
+fn scalar_character_indices_follow_reassignment_and_locale_changes() {
+    let Some(utf8) = available_locale(&["en_US.UTF-8", "C.UTF-8"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"value=abc; show "${#value}" "${value: -2:1}"
+value=$1; show "${#value}" "${value: -2:1}"
+LC_ALL=C; show "${#value}" "${value: -2:1}"
+LC_ALL=$2; show "${#value}" "${value: -2:1}""#,
+        &[b"a\xc3\xa9\xff", utf8.as_bytes()],
+        utf8,
+        b"argc=2\n<3>\n<b>\nargc=2\n<3>\n<\xc3\xa9>\nargc=2\n<4>\n<\xa9>\nargc=2\n<3>\n<\xc3\xa9>\n",
+    );
+}
+
+#[test]
 fn substring_expansion_errors_stop_noninteractive_execution() {
     let dir = tempfile::tempdir().unwrap();
     for (command, diagnostic) in [

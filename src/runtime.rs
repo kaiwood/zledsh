@@ -28,7 +28,7 @@ pub(crate) use self::command::{builtin_names, is_builtin};
 use self::command::{direct_name, is_special_builtin, text_operands};
 
 use self::redirection::DescriptorState;
-use self::variables::{NumericAttribute, SavedVariable, TiedParameter};
+use self::variables::{NumericAttribute, SavedVariable, Scalar, TiedParameter};
 
 use self::descriptors::{Descriptor, Descriptors, inherited_descriptors};
 
@@ -51,7 +51,7 @@ pub(crate) struct Invocation<'a> {
     getopts_offset: usize,
     lineno_disabled: bool,
     descriptors: DescriptorState,
-    variables: HashMap<String, Vec<u8>>,
+    variables: HashMap<String, std::rc::Rc<Scalar>>,
     numeric_attributes: HashMap<String, NumericAttribute>,
     tied_parameters: HashMap<String, TiedParameter>,
     arrays: HashMap<String, BTreeMap<usize, String>>,
@@ -113,15 +113,21 @@ impl<'a> Invocation<'a> {
         let inherited_pwd = std::env::var_os("PWD");
         let pwd = crate::directory::logical(inherited_pwd.as_deref().map(std::path::Path::new));
         let mut variables = HashMap::from([
-            ("IFS".into(), DEFAULT_IFS.as_bytes().to_vec()),
-            ("OPTIND".into(), b"1".to_vec()),
+            (
+                "IFS".into(),
+                Scalar::shared(DEFAULT_IFS.as_bytes().to_vec()),
+            ),
+            ("OPTIND".into(), Scalar::shared(b"1".to_vec())),
             (
                 "PPID".into(),
-                unsafe { libc::getppid() }.to_string().into_bytes(),
+                Scalar::shared(unsafe { libc::getppid() }.to_string().into_bytes()),
             ),
         ]);
         if let Ok(pwd) = pwd {
-            variables.insert("PWD".into(), pwd.into_os_string().into_vec());
+            variables.insert(
+                "PWD".into(),
+                Scalar::shared(pwd.into_os_string().into_vec()),
+            );
         }
         Self {
             source_encoding: crate::locale::SourceEncoding::startup(),

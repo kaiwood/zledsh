@@ -1,10 +1,35 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{CString, OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::rc::Rc;
 
 use super::descriptors::Descriptor;
 use super::{Invocation, builtin_short_options, quote_scalar, text_operands, valid_name};
 use crate::{diagnostics::ParameterMessage, syntax::Word};
+
+// A slice can outlive an assignment made by its own offset or length expression.
+// Share immutable values so taking that snapshot does not copy the whole string.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(super) struct Scalar {
+    pub(super) bytes: Vec<u8>,
+    #[serde(skip)]
+    ascii: OnceCell<bool>,
+}
+
+impl Scalar {
+    pub(super) fn shared(bytes: Vec<u8>) -> Rc<Self> {
+        Rc::new(Self {
+            bytes,
+            ascii: OnceCell::new(),
+        })
+    }
+
+    pub(super) fn is_ascii(&self) -> bool {
+        *self.ascii.get_or_init(|| self.bytes.is_ascii())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum NumericAttribute {
@@ -69,7 +94,7 @@ pub(super) struct TiedParameter {
 }
 
 pub(super) struct SavedVariable {
-    value: Option<Vec<u8>>,
+    value: Option<Rc<Scalar>>,
     numeric: Option<NumericAttribute>,
     tie: Option<TiedParameter>,
     array: Option<BTreeMap<usize, String>>,
@@ -83,8 +108,10 @@ pub(super) struct SavedVariable {
 impl<'a> Invocation<'a> {
     pub(super) fn set_lineno(&mut self, line: usize) {
         if line != 0 && !self.lineno_disabled {
-            self.variables
-                .insert("LINENO".into(), line.to_string().into_bytes());
+            self.variables.insert(
+                "LINENO".into(),
+                Scalar::shared(line.to_string().into_bytes()),
+            );
         }
     }
 
@@ -295,7 +322,11 @@ impl<'a> Invocation<'a> {
                 .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_vec())))
                 .filter(|(name, _)| valid_name(name) && !self.unset.contains(name))
                 .collect();
-            variables.extend(self.variables.clone());
+            variables.extend(
+                self.variables
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.bytes.clone())),
+            );
             let mut entries: Vec<_> = variables
                 .into_iter()
                 .map(|(name, value)| {
@@ -405,7 +436,7 @@ impl<'a> Invocation<'a> {
             if self.exported.contains(name) || env.contains_key(OsStr::new(name)) {
                 env.insert(
                     name.into(),
-                    OsString::from_vec(self.format_variable(name, value)),
+                    OsString::from_vec(self.format_variable(name, &value.bytes)),
                 );
             }
         }
@@ -472,7 +503,7 @@ impl<'a> Invocation<'a> {
             .insert(name.into(), NumericAttribute::Integer(10));
         self.note_scalar_assignment_or_unset(name);
         self.variables
-            .insert(name.into(), count.to_string().into_bytes());
+            .insert(name.into(), Scalar::shared(count.to_string().into_bytes()));
         if self.options.allexport {
             self.exported.insert(name.into());
         }
@@ -523,7 +554,7 @@ impl<'a> Invocation<'a> {
 
     fn store_scalar(&mut self, name: &str, value: Vec<u8>) {
         self.note_scalar_assignment_or_unset(name);
-        self.variables.insert(name.into(), value);
+        self.variables.insert(name.into(), Scalar::shared(value));
         if self.options.allexport {
             self.exported.insert(name.into());
         }
@@ -593,7 +624,7 @@ impl<'a> Invocation<'a> {
 
     pub(crate) fn variable_os(&self, name: &str) -> Option<OsString> {
         if let Some(value) = self.variables.get(name) {
-            return Some(OsString::from_vec(self.format_variable(name, value)));
+            return Some(OsString::from_vec(self.format_variable(name, &value.bytes)));
         }
         self.raw_variable_os(name)
     }
@@ -601,8 +632,7 @@ impl<'a> Invocation<'a> {
     pub(super) fn raw_variable_os(&self, name: &str) -> Option<OsString> {
         self.variables
             .get(name)
-            .cloned()
-            .map(OsString::from_vec)
+            .map(|value| OsString::from_vec(value.bytes.clone()))
             .or_else(|| {
                 if self.unset.contains(name) {
                     None

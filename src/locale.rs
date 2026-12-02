@@ -65,6 +65,10 @@ impl Locale {
         f()
     }
 
+    pub(crate) fn is_utf8(&self) -> bool {
+        self.with(|| unsafe { zledsh_utf8_codeset() }) != 0
+    }
+
     pub(crate) fn character_lengths(&self, input: &[u8]) -> Vec<usize> {
         self.with(|| Self::current_character_lengths(input))
     }
@@ -170,7 +174,7 @@ impl SourceEncoding {
         };
         Self::Locale {
             name: name.into(),
-            utf8: locale.with(|| unsafe { zledsh_utf8_codeset() }) != 0,
+            utf8: locale.is_utf8(),
         }
     }
 
