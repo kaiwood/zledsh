@@ -156,7 +156,9 @@ fn function_queries_include_source_even_in_workers() {
 fn whence_shows_intermediate_directory_and_file_symlinks() {
     let output = run(r#"
 /bin/mkdir real
-/bin/ln -s /bin/echo real/b
+# Keep the endpoint in the fixture; /bin can itself be a symlink.
+/bin/cp /bin/echo real/target
+/bin/ln -s target real/b
 /bin/ln -s b real/a
 /bin/ln -s real linked
 whence -pS "$PWD/linked/a"
@@ -165,7 +167,9 @@ whence -pS "$PWD/linked/a"
     let text = std::str::from_utf8(&output.stdout).unwrap();
     assert!(text.contains("/linked/a -> "), "{text:?}");
     assert!(text.contains("/real/a -> "), "{text:?}");
-    assert!(text.contains("/real/b -> /bin/echo\n"), "{text:?}");
+    let (link, target) = text.rsplit_once(" -> ").unwrap();
+    assert!(link.ends_with("/real/b"), "{text:?}");
+    assert!(target.ends_with("/real/target\n"), "{text:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
