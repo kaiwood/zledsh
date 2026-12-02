@@ -287,7 +287,7 @@ fn type_describes_names_and_reports_misses_without_skipping_later_operands() {
         .args(["-c", "alias demo='printf no'; f() { :; }\ntype -- demo if f : printf missing_type_test /bin/cat"])
         .output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(output.stdout, b"demo is an alias for 'printf no'\nif is a reserved word\nf is a shell function\n: is a special builtin\nprintf is /usr/bin/printf\n/bin/cat is /bin/cat\n");
+    assert_eq!(output.stdout, b"demo is an alias for 'printf no'\nif is a reserved word\nf is a shell function\n: is a special builtin\nprintf is a shell builtin\n/bin/cat is /bin/cat\n");
     assert_eq!(
         output.stderr,
         b"zledsh: type: missing_type_test: not found\n"
@@ -434,17 +434,17 @@ fn lookup_distinguishes_functions_intrinsics_and_first_path_hit() {
     for name in ["cd", "export", "ordinary"] {
         symlink("/bin/echo", home.path().join("first").join(name)).unwrap();
     }
-    symlink("/usr/bin/printf", home.path().join("first/printf")).unwrap();
-    for name in ["printf", "ordinary"] {
+    symlink("/usr/bin/printf", home.path().join("first/render")).unwrap();
+    for name in ["render", "ordinary"] {
         symlink("/usr/bin/false", home.path().join("second").join(name)).unwrap();
     }
     check(
         home.path(),
         r#"PATH=./first:./second
-printf() { command printf 'function\n'; }
+render() { command render 'function\n'; }
 ordinary() { command printf 'ordinary function\n'; }
-printf
-command printf 'from-path\n'
+render
+command render 'from-path\n'
 ordinary
 command ordinary first-hit
 cd .
@@ -452,26 +452,26 @@ export value=kept
 command printf '%s\n' "$value"
 PATH=./second:./first
 command ordinary unexpected
-./first/printf 'ordinary-status:%s\n' "$?"
-command printf unexpected
-./first/printf 'printf-status:%s\n' "$?"
-unset -f printf
-printf unexpected
-./first/printf 'unwrapped-status:%s\n' "$?"
+./first/render 'ordinary-status:%s\n' "$?"
+command render unexpected
+./first/render 'render-status:%s\n' "$?"
+unset -f render
+render unexpected
+./first/render 'unwrapped-status:%s\n' "$?"
 PATH=./missing
 command -p printf 'standard-path\n'
-command printf unexpected 2>not-found
-./first/printf 'missing-status:%s\n' "$?"
+command render unexpected 2>not-found
+./first/render 'missing-status:%s\n' "$?"
 "#,
         concat!(
             "function\nfrom-path\nordinary function\nfirst-hit\nkept\n",
-            "ordinary-status:1\nprintf-status:1\nunwrapped-status:1\n",
+            "ordinary-status:1\nrender-status:1\nunwrapped-status:1\n",
             "standard-path\nmissing-status:127\n",
         ),
     );
     assert_eq!(
         fs::read(home.path().join("not-found")).unwrap(),
-        b"zledsh: printf: command not found\n"
+        b"zledsh: render: command not found\n"
     );
 }
 

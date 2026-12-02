@@ -69,7 +69,7 @@ pub(crate) fn inherited_descriptor(fd: RawFd) -> bool {
     flags >= 0 && flags & libc::FD_CLOEXEC == 0
 }
 
-fn candidates(name: &OsStr, path: &OsStr) -> impl Iterator<Item = PathBuf> {
+pub(crate) fn candidates(name: &OsStr, path: &OsStr) -> impl Iterator<Item = PathBuf> {
     let explicit = name.as_bytes().contains(&b'/');
     let name = name.to_owned();
     explicit.then(|| PathBuf::from(&name)).into_iter().chain(

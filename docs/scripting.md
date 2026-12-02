@@ -119,11 +119,15 @@ Unlike ordinary redirections, `exec` with no program keeps its redirections in t
 
 ## Find and run commands
 
-After alias expansion, unqualified command names resolve as special builtins, shell functions, intrinsic utilities, then the first executable match in `PATH`. An intrinsic is a builtin that does not search `PATH`. In addition to the [POSIX intrinsic names](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap01.html#tag_18_07), zledsh treats `compgen`, `complete`, `dirs`, `false`, `local`, `popd`, `print`, `pushd`, `pwd`, `source`, and `true` as intrinsic. It does not install directory-associated builtins or functions.
+After alias expansion, unqualified command names resolve as special builtins, shell functions, intrinsic utilities, then the first executable match in `PATH`. An intrinsic is a builtin that does not search `PATH`. In addition to the [POSIX intrinsic names](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap01.html#tag_18_07), zledsh treats `[`, `builtin`, `compgen`, `complete`, `declare`, `dirs`, `echo`, `false`, `history`, `let`, `local`, `popd`, `print`, `printf`, `pushd`, `pwd`, `source`, `test`, `true`, `typeset`, and `whence` as intrinsic. It does not install directory-associated builtins or functions.
 
 Use `command name` to bypass shell functions without skipping intrinsic utilities. A function named `command` can itself shadow the builtin; use `unset -f command` to restore access to it.
 
-`printf` is not a builtin. Use `command -v printf` to see what will run, or use an explicit path such as `/usr/bin/printf` to skip lookup. For Issue 8 behavior, put a [POSIX.1-2024 `printf`](https://pubs.opengroup.org/onlinepubs/9799919799/utilities/printf.html) on `PATH`, including support for numbered conversions such as `%2$s`. The selected utility controls formatting and diagnostics and receives native argument bytes. Like other external commands, it is subject to the host's argument size limits. With no function or executable match, `printf` returns 127.
+Use `test -f file` or `[ "$left" = "$right" ]` for in-process, literal comparisons. `[` requires a separate closing `]`. Use shell `&&` and `||` to combine tests; the legacy `test -a`, `test -o`, and `test '(' ... ')'` forms are not supported.
+
+Use `printf '%s\n' "$value"` for literal text and `printf '%2$s:%1$s\n' one two` to select operands by number. Native `printf` supports string, byte, escaped-string, integer, and floating-point conversions. Fixed widths and precisions up to 1,000,000 are supported; `*` field specifications are not. `echo` uses the XSI operand convention: it interprets backslash escapes and prints a first `-n` literally. Use `printf '%s' "$value"` to omit the newline. Explicit paths such as `/usr/bin/printf` still invoke the external utility.
+
+Use `builtin name` to bypass a same-named function and require a native command. `whence -w name` prints the lookup category, `whence -pa name` lists executable matches on `PATH`, and `whence -m 'prefix*'` matches command names. Zsh's function-source and intermediate-symlink display options are not supported.
 
 Use `command -v name` to see how a name resolves, or `command -V name` to include its category. Neither form runs the named command. `type name` provides a similar description and diagnoses missing names. `command -p` searches `/usr/bin:/bin` without changing the `PATH` passed to the utility.
 
@@ -142,6 +146,8 @@ Prefix a command with an assignment to override a variable for that command, for
 Use `while getopts 'ab:' opt; do …; done` to parse script flags; `b:` requires a value and puts it in `$OPTARG`. After the loop, run `shift "$((OPTIND - 1))"` to leave only operands. Set `OPTIND=1` before parsing a new argument list.
 
 `set -a` (`set -o allexport`) exports variables as they are assigned. `set +a` stops automatically exporting new assignments without clearing existing export attributes.
+
+`let 'count += 1' 'count * 2'` evaluates each operand in order using zledsh's integer arithmetic and returns success if the last value is nonzero. `typeset name=value` (also `declare`) creates a local inside a function; use `-g` to keep the declaration outside the current function scope. `-x` marks a scalar for export, `-r` makes it read-only, `-a` declares an indexed array, and `-p` lists declarations. Use `name=(...)` separately to populate an array. This does not implement zsh's full declaration language, including numeric attributes, associative and tied parameters, or function attributes.
 
 Use `readonly name=value` to protect a value from reassignment or `unset`. You can still export the existing value with `export name`. Bare `set`, `export -p`, and `readonly -p` print reusable shell input. Treat those listings like the underlying variables: they can contain secrets. See [special builtin contracts](special-builtins.md) and [bytes and locales](shell-bytes.md) for details.
 

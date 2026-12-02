@@ -419,3 +419,166 @@ fn listing_operands(args: &[OsString]) -> Result<Option<&[OsString]>, String> {
         Err("-p does not take operands".into())
     }
 }
+
+#[derive(Default)]
+struct DeclarationOptions {
+    global: bool,
+    listing: bool,
+    arrays: Option<bool>,
+    export: Option<bool>,
+    readonly: Option<bool>,
+}
+
+impl Invocation<'_> {
+    pub(super) fn typeset(&mut self, args: &[OsString], output: &Descriptor) -> Result<(), String> {
+        let mut options = DeclarationOptions::default();
+        let mut operands = args.iter().peekable();
+        while let Some(option) =
+            operands.next_if(|arg| matches!(arg.as_bytes(), [b'-' | b'+', ..] if arg.len() > 1))
+        {
+            if option == "--" {
+                break;
+            }
+            let set = option.as_bytes()[0] == b'-';
+            for &flag in &option.as_bytes()[1..] {
+                match flag {
+                    b'g' => options.global = set,
+                    b'p' if set => options.listing = true,
+                    b'a' => options.arrays = Some(set),
+                    b'x' => options.export = Some(set),
+                    b'r' => options.readonly = Some(set),
+                    _ => return Err(format!("unsupported option: {}", option.to_string_lossy())),
+                }
+            }
+        }
+        if operands.peek().is_none() {
+            let names: BTreeSet<_> = self
+                .variables
+                .keys()
+                .map(String::as_str)
+                .chain(self.arrays.keys().map(String::as_str))
+                .chain(self.exported.iter().map(String::as_str))
+                .chain(self.readonly.iter().map(String::as_str))
+                .collect();
+            for name in names {
+                if options
+                    .arrays
+                    .is_none_or(|value| self.arrays.contains_key(name) == value)
+                    && options
+                        .export
+                        .is_none_or(|value| self.exported.contains(name) == value)
+                    && options
+                        .readonly
+                        .is_none_or(|value| self.readonly.contains(name) == value)
+                {
+                    self.write_declaration(name, options.listing, output)?;
+                }
+            }
+            return Ok(());
+        }
+        for operand in operands {
+            let (name, value) = match operand.as_bytes().iter().position(|&b| b == b'=') {
+                Some(index) => (
+                    &operand.as_bytes()[..index],
+                    Some(&operand.as_bytes()[index + 1..]),
+                ),
+                None => (operand.as_bytes(), None),
+            };
+            let name = std::str::from_utf8(name)
+                .ok()
+                .filter(|name| valid_name(name))
+                .ok_or("expected a variable name or assignment")?;
+            if options.listing {
+                self.write_declaration(name, true, output)?;
+                continue;
+            }
+            let local = !options.global
+                && options.export != Some(true)
+                && self
+                    .locals
+                    .last()
+                    .is_some_and(|frame| !frame.contains_key(name));
+            if local {
+                self.save_local(name)?;
+                self.readonly.remove(name);
+                self.unset_variable(name)?;
+            }
+            if options.readonly == Some(false) && self.readonly.contains(name) {
+                return Err(format!("{name}: cannot remove readonly attribute"));
+            }
+            if options.arrays == Some(true) {
+                if options.export == Some(true) {
+                    return Err("cannot export an indexed array".into());
+                }
+                if value.is_some() {
+                    return Err("assign indexed arrays separately: name=(...)".into());
+                }
+                if !self.arrays.contains_key(name) {
+                    self.assign_array(name, &[], false)?;
+                }
+            } else if let Some(value) = value {
+                self.ensure_writable(name)?;
+                self.arrays.remove(name);
+                self.assign_bytes(name, value.to_vec())?;
+            } else if self.variable_os(name).is_none() && !self.arrays.contains_key(name) {
+                self.assign_bytes(name, Vec::new())?;
+            }
+            match options.export {
+                Some(true) => {
+                    self.exported.insert(name.into());
+                }
+                Some(false) => {
+                    self.exported.remove(name);
+                }
+                None => {}
+            }
+            if options.readonly == Some(true) {
+                self.readonly.insert(name.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn write_declaration(
+        &self,
+        name: &str,
+        replay: bool,
+        output: &Descriptor,
+    ) -> Result<(), String> {
+        let mut attributes = String::new();
+        let assignment = if let Some(array) = self.arrays.get(name) {
+            attributes.push('a');
+            let values = array
+                .values()
+                .map(|value| quote_scalar(value.as_bytes()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{name}=({values})")
+        } else if let Some(value) = self.variable_os(name) {
+            format!("{name}={}", quote_scalar(value.as_bytes()))
+        } else if self.readonly.contains(name) || self.exported.contains(name) {
+            name.to_owned()
+        } else {
+            return Err(format!("{name}: no such variable"));
+        };
+        if self.exported.contains(name) {
+            attributes.push('x');
+        }
+        if self.readonly.contains(name) {
+            attributes.push('r');
+        }
+        let listing = if replay {
+            if attributes.starts_with('a') {
+                // The simple assignment syntax owns array literals.
+                format!("{assignment}\ntypeset -{attributes} {name}\n")
+            } else if attributes.is_empty() {
+                format!("typeset {assignment}\n")
+            } else {
+                format!("typeset -{attributes} {assignment}\n")
+            }
+        } else {
+            format!("{assignment}\n")
+        };
+        output.write(&listing).map_err(|error| error.to_string())
+    }
+}

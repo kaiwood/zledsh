@@ -35,7 +35,7 @@ mod jobs_and_signals;
 mod utilities;
 
 #[test]
-fn printf_formats_decimal_from_path() {
+fn printf_formats_decimal_natively() {
     let home = tempfile::tempdir().unwrap();
     check(home.path(), r"printf '%d\n' 42", "42\n");
 }
@@ -54,7 +54,7 @@ fn printf_reports_invalid_numbers_and_continues_formatting() {
     assert_eq!(output.stdout, b"12\n34\n");
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(diagnostic.contains("12junk"), "{output:?}");
-    assert!(!diagnostic.starts_with("zledsh:"), "{output:?}");
+    assert!(diagnostic.starts_with("zledsh: printf:"), "{output:?}");
 }
 
 #[test]

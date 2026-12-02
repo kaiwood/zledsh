@@ -76,11 +76,11 @@ impl History {
             .ok()
     }
 
-    pub(crate) fn fc(&mut self, args: &[OsString]) -> Result<Fc, String> {
+    pub(crate) fn fc(&mut self, args: &[OsString], mut list: bool) -> Result<Fc, String> {
         if self.paused {
             return Err("history is paused".into());
         }
-        let (mut list, mut numbers, mut reverse, mut replay) = (false, true, false, false);
+        let (mut numbers, mut reverse, mut replay) = (true, false, false);
         let mut editor = None;
         let mut args = args.iter().map(|arg| arg.as_bytes()).peekable();
         while let Some(flag) =

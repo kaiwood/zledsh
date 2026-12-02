@@ -121,7 +121,7 @@ command -V if saved f : printf ./probe
         shell(&path).args(["-c", source]).output().unwrap(),
         0,
         &format!(
-            "if\n{}\nif is a reserved word\nsaved is an alias for 'printf not-run'\nf is a shell function\n: is a special builtin\nprintf is /usr/bin/printf\n./probe is {}\n",
+            "if\n{}\nif is a reserved word\nsaved is an alias for 'printf not-run'\nf is a shell function\n: is a special builtin\nprintf is a shell builtin\n./probe is {}\n",
             probe.display(),
             probe.display()
         ),

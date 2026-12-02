@@ -72,7 +72,6 @@ pub(super) enum Descriptor {
 }
 
 impl Descriptor {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn is_terminal(&self) -> bool {
         match self {
             Self::Inherited(fd) => unsafe { libc::isatty(*fd) == 1 },

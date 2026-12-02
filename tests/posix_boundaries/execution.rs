@@ -169,7 +169,7 @@ command -v a f : printf if ./probe
 command -v zledsh_never_exists || printf 'query:%s\n' "$?"
 command zledsh_never_exists 2>/dev/null || printf 'execute:%s\n' "$?""#,
         &format!(
-            "alias a='printf unexpected'\nf\n:\n/usr/bin/printf\nif\n{}/probe\nquery:1\nexecute:127\n",
+            "alias a='printf unexpected'\nf\n:\nprintf\nif\n{}/probe\nquery:1\nexecute:127\n",
             root.display()
         ),
     );

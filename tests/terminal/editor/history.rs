@@ -568,3 +568,18 @@ fn fc_lists_multiline_and_duplicate_commands_with_stable_numbers() {
     assert!(history.contains("fc -s -999;"));
     tty.finish();
 }
+
+#[test]
+fn history_is_an_in_process_listing_builtin() {
+    let mut tty = Terminal::start("history-builtin> ", &[], |_| {});
+    tty.expect("history-builtin> ");
+    tty.send("echo recorded\n");
+    tty.expect("\x1b[?2004hhistory-builtin> ");
+    tty.send("history -n 1 1 > listed\n");
+    tty.expect("\x1b[?2004hhistory-builtin> ");
+    assert_eq!(
+        fs::read_to_string(tty.home().join("listed")).unwrap(),
+        "\techo recorded\n"
+    );
+    tty.finish();
+}

@@ -5,9 +5,11 @@ mod directory_builtins;
 mod expansion;
 mod input_builtins;
 mod lists;
+mod output_builtins;
 mod pipeline;
 mod print_builtin;
 mod redirection;
+mod test_builtin;
 mod variables;
 mod worker;
 
@@ -607,6 +609,7 @@ impl<'a> Invocation<'a> {
     fn fc(
         &mut self,
         args: &[OsString],
+        list: bool,
         input: &mut dyn BufRead,
         descriptors: &Descriptors,
     ) -> Result<(), String> {
@@ -616,7 +619,7 @@ impl<'a> Invocation<'a> {
         if self.interactive_history.is_none() {
             self.interactive_history = Some(crate::history::History::new(self));
         }
-        match self.interactive_history.as_mut().unwrap().fc(args)? {
+        match self.interactive_history.as_mut().unwrap().fc(args, list)? {
             crate::history::Fc::List(listing) => {
                 self.listed_history = true;
                 descriptors[1]

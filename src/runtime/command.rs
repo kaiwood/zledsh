@@ -151,11 +151,25 @@ impl<'a> Invocation<'a> {
     ) {
         let mut bypass_functions = false;
         let mut standard_path = false;
+        let mut builtin_only = false;
         while let [prefix, rest @ ..] = argv {
-            if prefix != "command" || (!bypass_functions && self.functions.contains_key("command"))
-            {
+            let Some(name @ ("builtin" | "command")) = prefix.to_str() else {
+                break;
+            };
+            if !bypass_functions && self.functions.contains_key(name) {
                 break;
             }
+            if name == "builtin" {
+                if rest.is_empty() {
+                    self.status = 0;
+                    return;
+                }
+                builtin_only = true;
+                bypass_functions = true;
+                argv = rest;
+                continue;
+            }
+            builtin_only = false;
             bypass_functions = true;
             let (options, operands) = match command_options(rest) {
                 Ok(parsed) => parsed,
@@ -188,6 +202,15 @@ impl<'a> Invocation<'a> {
                 jobs.reset_exit_warning();
             }
         }
+        if builtin_only && !name.to_str().is_some_and(is_builtin) {
+            self.report_utility(
+                &descriptors[2],
+                "builtin",
+                &format!("no such builtin: {}", name.to_string_lossy()),
+            );
+            self.status = 1;
+            return;
+        }
         let Some(name) = name.to_str() else {
             self.status = self.external(argv, descriptors, pipeline_stage, standard_path);
             return;
@@ -198,6 +221,32 @@ impl<'a> Invocation<'a> {
         }
         if !bypass_functions && !is_special_builtin(name) && self.functions.contains_key(name) {
             self.call_function(name, args, input, &descriptors);
+            return;
+        }
+        if matches!(name, "test" | "[") {
+            self.status = self.test_builtin(name, args, &descriptors);
+            return;
+        }
+        if matches!(name, "echo" | "printf") {
+            self.status = self.output_builtin(name, args, &descriptors);
+            return;
+        }
+        if name == "let" {
+            self.status = self.let_builtin(args, &descriptors[2]);
+            return;
+        }
+        if matches!(name, "typeset" | "declare") {
+            self.status = match self.typeset(args, &descriptors[1]) {
+                Ok(()) => 0,
+                Err(error) => {
+                    self.report_utility(&descriptors[2], name, &error);
+                    1
+                }
+            };
+            return;
+        }
+        if name == "whence" {
+            self.status = self.whence(args, &descriptors);
             return;
         }
         let text_args = if matches!(
@@ -511,9 +560,9 @@ impl<'a> Invocation<'a> {
                 };
             }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            "fc" => {
-                if let Err(error) = self.fc(&argv[1..], input, &descriptors) {
-                    self.report_utility(&descriptors[2], "fc", &error.to_string());
+            "fc" | "history" => {
+                if let Err(error) = self.fc(&argv[1..], name == "history", input, &descriptors) {
+                    self.report_utility(&descriptors[2], name, &error.to_string());
                     self.status = 1;
                 }
             }
@@ -849,6 +898,15 @@ const BUILTINS: &[Builtin] = &[
     Special("unset"),
     Regular("read"),
     Regular("print"),
+    Regular("echo"),
+    Regular("printf"),
+    Regular("test"),
+    Regular("builtin"),
+    Regular("let"),
+    Regular("typeset"),
+    Regular("declare"),
+    Regular("whence"),
+    Regular("["),
     Regular("fg"),
     Regular("alias"),
     Regular("unalias"),
@@ -880,6 +938,8 @@ const BUILTINS: &[Builtin] = &[
     Regular("ulimit"),
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     Regular("fc"),
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    Regular("history"),
 ];
 
 pub(crate) fn builtin_names() -> impl Iterator<Item = &'static str> {

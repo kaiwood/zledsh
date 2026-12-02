@@ -161,3 +161,210 @@ impl<'a> Invocation<'a> {
             .unwrap_or_else(|| OsString::from(DEFAULT_PATH))
     }
 }
+
+#[derive(Default)]
+struct WhenceOptions {
+    verbose: bool,
+    csh: bool,
+    category: bool,
+    path_only: bool,
+    all: bool,
+    pattern: bool,
+    resolve_links: bool,
+}
+
+impl Invocation<'_> {
+    pub(super) fn whence(&self, args: &[OsString], fds: &Descriptors) -> u8 {
+        let result = self.whence_query(args, &fds[1]);
+        match result {
+            Ok(found) => u8::from(!found),
+            Err(error) => {
+                self.report_utility(&fds[2], "whence", &error);
+                1
+            }
+        }
+    }
+
+    fn whence_query(&self, args: &[OsString], output: &Descriptor) -> Result<bool, String> {
+        let mut options = WhenceOptions::default();
+        let mut args = args.iter().peekable();
+        while let Some(option) = args.next_if(|arg| arg.as_bytes().starts_with(b"-")) {
+            if option == "--" || option == "-" {
+                break;
+            }
+            for &flag in &option.as_bytes()[1..] {
+                match flag {
+                    b'v' => options.verbose = true,
+                    b'c' => options.csh = true,
+                    b'w' => options.category = true,
+                    b'p' => options.path_only = true,
+                    b'a' => options.all = true,
+                    b'm' => options.pattern = true,
+                    b's' => options.resolve_links = true,
+                    _ => return Err(format!("unsupported option: -{}", char::from(flag))),
+                }
+            }
+        }
+        let path = self.command_path();
+        let names = if options.pattern {
+            let mut names = std::collections::BTreeSet::new();
+            for entry in std::env::split_paths(&path)
+                .filter_map(|dir| {
+                    std::fs::read_dir(if dir.as_os_str().is_empty() {
+                        ".".into()
+                    } else {
+                        dir
+                    })
+                    .ok()
+                })
+                .flatten()
+                .flatten()
+            {
+                if process::is_executable(&entry.path()) {
+                    names.insert(entry.file_name());
+                }
+            }
+            names.extend(self.hashed_paths.keys().cloned().map(OsString::from_vec));
+            if !options.all && !options.path_only {
+                names.extend(
+                    self.aliases
+                        .keys()
+                        .chain(self.functions.keys())
+                        .map(OsString::from),
+                );
+                names.extend(super::command::builtin_names().map(OsString::from));
+            }
+            let mut matches = Vec::new();
+            for pattern in args {
+                let pattern = crate::pattern::TextPattern::compile(
+                    pattern.as_bytes().iter().map(|&b| (b, false)),
+                )?;
+                matches.extend(self.with_matching_locale(|| {
+                    names
+                        .iter()
+                        .filter(|name| pattern.matches(name.as_bytes()))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                }));
+            }
+            matches
+        } else {
+            args.cloned().collect()
+        };
+        let mut success = !names.is_empty();
+        for name in names {
+            let mut found = false;
+            if !options.path_only
+                && let Some(text) = name.to_str()
+            {
+                let kind = if self.aliases.contains_key(text) {
+                    Some("alias")
+                } else if syntax::is_reserved_word(text) {
+                    Some("reserved")
+                } else if is_special_builtin(text) {
+                    Some("builtin")
+                } else if self.functions.contains_key(text) {
+                    Some("function")
+                } else if is_builtin(text) {
+                    Some("builtin")
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    let alias = self
+                        .aliases
+                        .get(text)
+                        .map(|alias| self.source_encoding.decode(alias));
+                    let description = match (options.category, options.csh, options.verbose, kind) {
+                        (true, _, _, _) => format!("{text}: {kind}"),
+                        (_, true, _, "alias") => format!(
+                            "{text}: aliased to {}",
+                            String::from_utf8_lossy(alias.as_deref().unwrap_or_default())
+                        ),
+                        (_, true, _, "builtin") => format!("{text}: shell built-in command"),
+                        (_, true, _, "reserved") => format!("{text}: shell reserved word"),
+                        (_, _, true, "alias") => format!(
+                            "{text} is an alias for {}",
+                            String::from_utf8_lossy(alias.as_deref().unwrap_or_default())
+                        ),
+                        (_, _, true, "builtin") => format!("{text} is a shell builtin"),
+                        (_, _, true, "reserved") => format!("{text} is a reserved word"),
+                        (_, _, true, "function") => format!("{text} is a shell function"),
+                        _ => alias.map_or_else(
+                            || text.to_owned(),
+                            |body| String::from_utf8_lossy(&body).into_owned(),
+                        ),
+                    };
+                    output
+                        .write(&format!("{description}\n"))
+                        .map_err(|error| error.to_string())?;
+                    found = true;
+                }
+            }
+            if options.all || !found {
+                let remembered = (!options.path_only)
+                    .then(|| self.remembered_path(&name, false))
+                    .flatten();
+                let paths = remembered
+                    .into_iter()
+                    .map(std::path::PathBuf::from)
+                    .chain(process::candidates(&name, &path));
+                let mut seen = std::collections::HashSet::new();
+                for candidate in paths.filter(|candidate| process::is_executable(candidate)) {
+                    if !seen.insert(candidate.clone()) {
+                        continue;
+                    }
+                    let mut line = Vec::new();
+                    if options.category {
+                        line.extend_from_slice(name.as_bytes());
+                        line.extend_from_slice(if remembered == Some(candidate.as_os_str()) {
+                            b": hashed"
+                        } else {
+                            b": command"
+                        });
+                    } else {
+                        if options.verbose && !options.csh {
+                            line.extend_from_slice(name.as_bytes());
+                            line.extend_from_slice(b" is ");
+                        }
+                        line.extend_from_slice(candidate.as_os_str().as_bytes());
+                        if options.resolve_links
+                            && let Ok(target) = candidate.canonicalize()
+                            && std::path::absolute(&candidate)
+                                .is_ok_and(|original| original != target)
+                        {
+                            line.extend_from_slice(b" -> ");
+                            line.extend_from_slice(target.as_os_str().as_bytes());
+                        }
+                    }
+                    line.push(b'\n');
+                    output
+                        .write_bytes(&line)
+                        .map_err(|error| error.to_string())?;
+                    found = true;
+                    if !options.all {
+                        break;
+                    }
+                }
+            }
+            if !found {
+                success = false;
+                let suffix: &[u8] = if options.category {
+                    b": none\n"
+                } else if options.verbose || options.csh {
+                    b" not found\n"
+                } else {
+                    b""
+                };
+                if !suffix.is_empty() {
+                    let mut line = name.into_vec();
+                    line.extend_from_slice(suffix);
+                    output
+                        .write_bytes(&line)
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+        }
+        Ok(success)
+    }
+}

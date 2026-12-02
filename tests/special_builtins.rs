@@ -353,7 +353,7 @@ printf -- 'getopts:%s:%s\n' "$opt" "$OPTARG"
 if getopts -- ab: opt -abvalue -- operand; then exit 9; fi
 printf -- 'end:%s\n' "$OPTIND"
 . -- ./-file
-hash echo
+hash cat
 hash > before_reset
 hash -r --
 hash > hashes

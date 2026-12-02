@@ -1,16 +1,23 @@
 use std::{
-    ffi::CString,
+    ffi::{CString, OsStr},
     fs,
     mem::MaybeUninit,
-    os::unix::fs::{FileTypeExt, MetadataExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{FileTypeExt, MetadataExt},
+    },
 };
 
 pub(crate) fn unary(op: &str, value: &str) -> bool {
+    unary_os(op, OsStr::new(value))
+}
+
+pub(crate) fn unary_os(op: &str, value: &OsStr) -> bool {
     match op {
         "-n" => !value.is_empty(),
         "-z" => value.is_empty(),
         "-L" | "-h" => fs::symlink_metadata(value).is_ok_and(|m| m.is_symlink()),
-        "-r" | "-w" | "-x" => CString::new(value).is_ok_and(|path| {
+        "-r" | "-w" | "-x" => CString::new(value.as_bytes()).is_ok_and(|path| {
             let mode = match op {
                 "-r" => libc::R_OK,
                 "-w" => libc::W_OK,
@@ -22,6 +29,8 @@ pub(crate) fn unary(op: &str, value: &str) -> bool {
             "-e" | "-a" => true,
             "-f" => m.is_file(),
             "-d" => m.is_dir(),
+            "-g" => u64::from(m.mode()) & u64::from(libc::S_ISGID) != 0,
+            "-u" => u64::from(m.mode()) & u64::from(libc::S_ISUID) != 0,
             "-s" => m.len() != 0,
             "-b" => m.file_type().is_block_device(),
             "-c" => m.file_type().is_char_device(),
@@ -39,6 +48,10 @@ pub(crate) fn binary(op: &str, left: &str, right: &str) -> bool {
     if op == ">" {
         return left > right;
     }
+    file_binary(op, OsStr::new(left), OsStr::new(right))
+}
+
+pub(crate) fn file_binary(op: &str, left: &OsStr, right: &OsStr) -> bool {
     let left = fs::metadata(left).ok();
     let right = fs::metadata(right).ok();
     match (op, left, right) {

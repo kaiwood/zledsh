@@ -266,7 +266,7 @@ impl<'a> Invocation<'a> {
             if word.assignment
                 && matches!(
                     direct_name(&fields, self.functions.contains_key("command")),
-                    Some("export" | "local" | "readonly")
+                    Some("export" | "local" | "readonly" | "typeset" | "declare")
                 )
             {
                 fields.extend(
@@ -384,6 +384,32 @@ impl<'a> Invocation<'a> {
             .into_iter()
             .map(field_bytes)
             .collect())
+    }
+
+    pub(super) fn let_builtin(
+        &mut self,
+        args: &[OsString],
+        stderr: &super::descriptors::Descriptor,
+    ) -> u8 {
+        let args = if args.first().is_some_and(|arg| arg == "--") {
+            &args[1..]
+        } else {
+            args
+        };
+        let result = if args.is_empty() {
+            Err("expected an arithmetic expression".into())
+        } else {
+            args.iter().try_fold(0, |_, arg| {
+                self.evaluate_arithmetic_text(arg.to_str().ok_or("arithmetic operand is not text")?)
+            })
+        };
+        match result {
+            Ok(value) => u8::from(value == 0),
+            Err(error) => {
+                self.report_utility(stderr, "let", &error);
+                2
+            }
+        }
     }
 
     pub(super) fn evaluate_arithmetic(

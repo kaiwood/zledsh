@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <stdlib.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
@@ -42,4 +44,24 @@ size_t zledsh_control_bytes(unsigned int control, char *output, size_t capacity)
         return 0;
     memcpy(output, bytes, count);
     return count;
+}
+
+/* Decode one character using the caller's active LC_CTYPE. */
+size_t zledsh_character_number(const char *input, size_t len, unsigned int *number) {
+    mbstate_t state = {0};
+    wchar_t ch;
+    size_t width = mbrtowc(&ch, input, len, &state);
+    if (width > 0 && width <= len) {
+        *number = (unsigned int)ch;
+        return width;
+    }
+    return 0;
+}
+
+/* Report range errors without requiring platform-specific errno access in Rust. */
+int zledsh_parse_double(const char *input, double *value) {
+    char *end;
+    errno = 0;
+    *value = strtod(input, &end);
+    return end != input && *end == '\0' && errno != ERANGE;
 }
