@@ -680,6 +680,21 @@ fn terminal_command_substitution_captures_more_than_sixteen_mib() {
 }
 
 #[test]
+fn terminal_relay_exits_without_waiting_for_host_to_read_final_output() {
+    for input in ["exit 0\n", "\x04"] {
+        let mut tty = Terminal::start(
+            "relay-exit> ",
+            &[("ZLEDSH_TEST_SESSION_LEADER", "1"), ("TERM", "xterm")],
+            |_| {},
+        );
+        tty.expect("\x1b[?2004hrelay-exit> ");
+        tty.send(input);
+        // Keep the master open, but leave the editor's final output unread.
+        tty.wait_success();
+    }
+}
+
+#[test]
 fn interactive_signal_dispositions_cover_editing_and_foreground_execution() {
     let mut tty = Terminal::start("signal-policy> ", &[], |home| {
         executable(

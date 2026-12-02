@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use crate::terminal_modes::{TTY, attributes, restore_attributes, set_attributes};
+use crate::terminal_modes::{TTY, attributes, set_attributes};
 
 const LIMIT: usize = 32_000;
 const CHUNK: usize = 8192;
@@ -345,7 +345,11 @@ impl OuterTerminal {
 
 impl Drop for OuterTerminal {
     fn drop(&mut self) {
-        restore_attributes(&self.original);
+        // TCSAFLUSH waits for output the terminal host may no longer read.
+        // Restore immediately, then clear typeahead and any PENDIN set by
+        // the switch back to canonical mode.
+        let _ = set_attributes(&self.original);
+        unsafe { libc::tcflush(TTY, libc::TCIFLUSH) };
         for (signal, old) in &self.handlers {
             unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
         }

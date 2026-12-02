@@ -5,6 +5,7 @@
 ### Interactive
 
 - Press Tab after a filename pattern to insert all matching paths into the draft. `**/*.md` searches recursively on Tab without enabling the execution-time `globstar` option.
+- Fixed a macOS shutdown hang after `exit` or Ctrl+D when the terminal stops reading the shell’s final output.
 
 ## 0.5.0
 
