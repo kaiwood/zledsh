@@ -278,9 +278,7 @@ impl Invocation<'_> {
         let mut success = !names.is_empty();
         for name in names {
             let mut found = false;
-            if !options.path_only
-                && let Some(text) = name.to_str()
-            {
+            if let Some(text) = name.to_str().filter(|_| !options.path_only) {
                 let kind = if self.aliases.contains_key(text) {
                     Some("alias")
                 } else if syntax::is_reserved_word(text) {
@@ -328,14 +326,20 @@ impl Invocation<'_> {
                                 (_, true, _, "builtin") => {
                                     format!("{text}: shell built-in command")
                                 }
-                                (_, true, _, "reserved") => format!("{text}: shell reserved word"),
+                                (_, true, _, "reserved") => {
+                                    format!("{text}: shell reserved word")
+                                }
                                 (_, _, true, "alias") => format!(
                                     "{text} is an alias for {}",
                                     String::from_utf8_lossy(alias.as_deref().unwrap_or_default())
                                 ),
                                 (_, _, true, "builtin") => format!("{text} is a shell builtin"),
-                                (_, _, true, "reserved") => format!("{text} is a reserved word"),
-                                (_, _, true, "function") => format!("{text} is a shell function"),
+                                (_, _, true, "reserved") => {
+                                    format!("{text} is a reserved word")
+                                }
+                                (_, _, true, "function") => {
+                                    format!("{text} is a shell function")
+                                }
                                 _ => alias.map_or_else(
                                     || text.to_owned(),
                                     |body| String::from_utf8_lossy(&body).into_owned(),
@@ -380,13 +384,15 @@ impl Invocation<'_> {
                                 line.extend_from_slice(b" -> ");
                                 line.extend_from_slice(target.as_os_str().as_bytes());
                             }
-                        } else if options.resolve_links
-                            && let Ok(target) = candidate.canonicalize()
-                            && std::path::absolute(&candidate)
-                                .is_ok_and(|original| original != target)
-                        {
-                            line.extend_from_slice(b" -> ");
-                            line.extend_from_slice(target.as_os_str().as_bytes());
+                        } else if options.resolve_links {
+                            if let Ok(target) = candidate.canonicalize() {
+                                if std::path::absolute(&candidate)
+                                    .is_ok_and(|original| original != target)
+                                {
+                                    line.extend_from_slice(b" -> ");
+                                    line.extend_from_slice(target.as_os_str().as_bytes());
+                                }
+                            }
                         }
                     }
                     line.push(b'\n');

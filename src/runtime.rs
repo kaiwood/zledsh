@@ -755,12 +755,12 @@ impl<'a> Invocation<'a> {
             self.status = 2;
             return;
         }
-        if self.functions[name].autoload
-            && let Err(error) = self.load_function(name)
-        {
-            self.report(&descriptors[2], &format!("{name}: {error}"));
-            self.status = 1;
-            return;
+        if self.functions[name].autoload {
+            if let Err(error) = self.load_function(name) {
+                self.report(&descriptors[2], &format!("{name}: {error}"));
+                self.status = 1;
+                return;
+            }
         }
         let definition = &self.functions[name];
         let body = definition.body.clone();

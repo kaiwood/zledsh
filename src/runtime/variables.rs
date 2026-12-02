@@ -76,10 +76,10 @@ impl NumericAttribute {
             Self::Fixed(precision) => format!("{:.*}", precision, number.float()),
             Self::Exponential(precision) => {
                 let text = format!("{:.*e}", precision.saturating_sub(1), number.float());
-                if let Some((mantissa, exponent)) = text.split_once('e')
-                    && let Ok(exponent) = exponent.parse::<i32>()
-                {
-                    return format!("{mantissa}e{exponent:+03}");
+                if let Some((mantissa, exponent)) = text.split_once('e') {
+                    if let Ok(exponent) = exponent.parse::<i32>() {
+                        return format!("{mantissa}e{exponent:+03}");
+                    }
                 }
                 text
             }
@@ -600,24 +600,29 @@ impl<'a> Invocation<'a> {
 
     fn format_variable(&self, name: &str, value: &[u8]) -> Vec<u8> {
         if let Some(attribute @ NumericAttribute::Integer(base)) = self.numeric_attributes.get(name)
-            && *base != 10
-            && let Some(number) = std::str::from_utf8(value)
-                .ok()
-                .and_then(|text| text.parse::<i64>().ok())
         {
-            return attribute
-                .format(crate::arithmetic::Number::Integer(number))
-                .into_bytes();
+            if *base != 10 {
+                if let Some(number) = std::str::from_utf8(value)
+                    .ok()
+                    .and_then(|text| text.parse::<i64>().ok())
+                {
+                    return attribute
+                        .format(crate::arithmetic::Number::Integer(number))
+                        .into_bytes();
+                }
+            }
         }
         if let Some(attribute @ (NumericAttribute::Fixed(_) | NumericAttribute::Exponential(_))) =
             self.numeric_attributes.get(name)
-            && let Some(number) = std::str::from_utf8(value)
+        {
+            if let Some(number) = std::str::from_utf8(value)
                 .ok()
                 .and_then(|text| text.parse::<f64>().ok())
-        {
-            return attribute
-                .format(crate::arithmetic::Number::Float(number))
-                .into_bytes();
+            {
+                return attribute
+                    .format(crate::arithmetic::Number::Float(number))
+                    .into_bytes();
+            }
         }
         value.to_vec()
     }
@@ -804,10 +809,10 @@ impl Invocation<'_> {
         {
             return Err("cannot declare a numeric array".into());
         }
-        if options.functions.is_some()
-            && let Some(set) = options.tied.take()
-        {
-            options.function_trace = Some(set.then_some(false));
+        if options.functions.is_some() {
+            if let Some(set) = options.tied.take() {
+                options.function_trace = Some(set.then_some(false));
+            }
         }
         if options.tied == Some(false) {
             return Err("unset either tied parameter to remove the tie".into());
@@ -1164,8 +1169,10 @@ impl Invocation<'_> {
         replay: bool,
         output: &Descriptor,
     ) -> Result<(), String> {
-        if replay && let Some((scalar, _)) = self.tied_names(name) {
-            return self.write_tie(scalar, output);
+        if replay {
+            if let Some((scalar, _)) = self.tied_names(name) {
+                return self.write_tie(scalar, output);
+            }
         }
         let mut attributes = String::new();
         let assignment = if let Some(array) = self.associative_arrays.get(name) {

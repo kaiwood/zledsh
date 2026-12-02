@@ -121,12 +121,13 @@ impl<'a> Invocation<'a> {
                 } => {
                     // Lookahead only marked a candidate. Resolve the filename
                     // from the worker's parse so aliases keep their normal timing.
-                    if file_candidate
-                        && let Ok(script) = shell.parse_at(&source, false, 1, None)
-                        && let Some((target, line)) = file_substitution_target(&script)
-                    {
-                        let status = shell.capture_file(target.clone(), line, descriptors);
-                        return Ok(shell.finish(&mut input, Ok(status)));
+                    if file_candidate {
+                        if let Ok(script) = shell.parse_at(&source, false, 1, None) {
+                            if let Some((target, line)) = file_substitution_target(&script) {
+                                let status = shell.capture_file(target.clone(), line, descriptors);
+                                return Ok(shell.finish(&mut input, Ok(status)));
+                            }
+                        }
                     }
                     let result = shell.run_source(&source, &mut input).map(|()| shell.status);
                     return Ok(shell.finish(&mut input, result));

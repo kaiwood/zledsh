@@ -99,11 +99,11 @@ impl History {
         let mut local = false;
         let mut elapsed = false;
         let mut timestamp = None;
-        if let Some(flag) = args.first().and_then(|arg| arg.to_str())
-            && matches!(flag, "-R" | "-W" | "-A" | "-p" | "-P")
-        {
-            self.file_operation(flag, &args[1..])?;
-            return Ok(Fc::List(Vec::new()));
+        if let Some(flag) = args.first().and_then(|arg| arg.to_str()) {
+            if matches!(flag, "-R" | "-W" | "-A" | "-p" | "-P") {
+                self.file_operation(flag, &args[1..])?;
+                return Ok(Fc::List(Vec::new()));
+            }
         }
         let mut args = args.iter().map(|arg| arg.as_bytes()).peekable();
         while let Some(flag) =

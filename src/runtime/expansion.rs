@@ -492,10 +492,10 @@ impl<'a> Invocation<'a> {
     }
 
     fn parameter_snapshot(&self, name: &str) -> Option<Rc<Scalar>> {
-        if let Some(value) = self.variables.get(name)
-            && !self.numeric_attributes.contains_key(name)
-        {
-            return Some(Rc::clone(value));
+        if !self.numeric_attributes.contains_key(name) {
+            if let Some(value) = self.variables.get(name) {
+                return Some(Rc::clone(value));
+            }
         }
         self.parameter_value(name)
             .map(|value| Scalar::shared(value.into_vec()))

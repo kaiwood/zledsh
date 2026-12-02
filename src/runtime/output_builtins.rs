@@ -195,14 +195,14 @@ fn digits(input: &mut &[u8]) -> Result<Option<usize>, String> {
 
 fn position(input: &mut &[u8]) -> Result<Option<usize>, String> {
     let mut candidate = *input;
-    if let Some(position) = digits(&mut candidate)?
-        && let [b'$', rest @ ..] = candidate
-    {
-        *input = rest;
-        return position
-            .checked_sub(1)
-            .map(Some)
-            .ok_or_else(|| "numbered conversion starts at 1".into());
+    if let Some(position) = digits(&mut candidate)? {
+        if let [b'$', rest @ ..] = candidate {
+            *input = rest;
+            return position
+                .checked_sub(1)
+                .map(Some)
+                .ok_or_else(|| "numbered conversion starts at 1".into());
+        }
     }
     Ok(None)
 }
@@ -526,10 +526,10 @@ fn arithmetic_operand(
 
 fn parse_number(shell: &Invocation<'_>, mut input: &[u8], signed: bool) -> (u64, bool, bool) {
     if let [b'\'' | b'"', rest @ ..] = input {
-        if let [first, ..] = rest
-            && first.is_ascii()
-        {
-            return (u64::from(*first), false, rest.len() == 1);
+        if let [first, ..] = rest {
+            if first.is_ascii() {
+                return (u64::from(*first), false, rest.len() == 1);
+            }
         }
         let mut number = 0;
         let mut decode =

@@ -79,9 +79,7 @@ fn extended_token(source: &str) -> Result<(Token<'_>, &str), &'static str> {
             return Ok((Token::Op(op), rest));
         }
     }
-    if source.starts_with('[')
-        && let Some(close) = source.find(']')
-    {
+    if let Some(close) = source.strip_prefix('[').and_then(|_| source.find(']')) {
         let start = close + 1;
         let end = start
             + source[start..]
@@ -365,11 +363,12 @@ impl<'a, F: FnMut(&str, Option<Number>) -> Result<Option<String>, &'static str>>
             integer(text)
         } {
             Ok(Number::Integer(value))
-        } else if self.extended
-            && (text.contains('.') || text.contains('e') || text.contains('E'))
-            && let Ok(value) = text.parse::<f64>()
+        } else if self.extended && (text.contains('.') || text.contains('e') || text.contains('E'))
         {
-            Ok(Number::Float(value))
+            match text.parse::<f64>() {
+                Ok(value) => Ok(Number::Float(value)),
+                Err(_) => Err("invalid arithmetic variable value"),
+            }
         } else {
             Err(if self.extended {
                 "invalid arithmetic variable value"
@@ -538,10 +537,10 @@ fn numeric_binary(
     if op == "," {
         return Ok(rhs);
     }
-    if let (Number::Integer(a), Number::Integer(b)) = (lhs, rhs)
-        && !(extended && op == "**" && b < 0)
-    {
-        return binary(op, a, b).map(Number::Integer);
+    if let (Number::Integer(a), Number::Integer(b)) = (lhs, rhs) {
+        if !(extended && op == "**" && b < 0) {
+            return binary(op, a, b).map(Number::Integer);
+        }
     }
     let (a, b) = (lhs.float(), rhs.float());
     Ok(match op {
