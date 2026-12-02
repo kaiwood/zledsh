@@ -603,3 +603,34 @@ fn history_pattern_filters_the_selected_range() {
     );
     tty.finish();
 }
+
+#[test]
+fn fc_times_internal_events_and_switches_history_lists() {
+    let mut tty = Terminal::start("history-metadata> ", &[], |_| {});
+    tty.expect("history-metadata> ");
+    for line in [
+        "echo original",
+        "fc -W saved",
+        "fc -p",
+        "echo isolated",
+        "history -nIt '%Y' 2 2 > timed",
+        "fc -R saved",
+        "history -nm 'echo original' > imported",
+        "fc -P",
+        "history -nm 'echo isolated' > missing",
+    ] {
+        tty.send(&format!("{line}\n"));
+        tty.expect("\x1b[?2004hhistory-metadata> ");
+    }
+    let home = tty.home();
+    let time = fs::read_to_string(home.join("timed")).unwrap();
+    let (year, command) = time.trim_start_matches('\t').split_once('\t').unwrap();
+    assert!(year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()));
+    assert_eq!(command, "echo isolated\n");
+    assert_eq!(
+        fs::read_to_string(home.join("imported")).unwrap(),
+        "\techo original\n"
+    );
+    assert!(fs::read(home.join("missing")).unwrap().is_empty());
+    tty.finish();
+}

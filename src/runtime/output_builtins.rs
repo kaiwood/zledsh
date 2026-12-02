@@ -60,9 +60,9 @@ impl Invocation<'_> {
             echo(args, &mut bytes);
             Ok(())
         } else {
-            printf(self, args, &mut bytes, &mut emit, |operand| {
+            printf(self, args, &mut bytes, &mut emit, |shell, operand| {
                 bad_operand = true;
-                self.report_utility(
+                shell.report_utility(
                     &fds[2],
                     name,
                     &format!("invalid numeric operand: {}", super::quote_scalar(operand)),
@@ -75,12 +75,7 @@ impl Invocation<'_> {
                     return Err("cannot store a NUL byte in a variable".into());
                 }
                 if array_target {
-                    self.ensure_writable(target)?;
-                    self.arrays.insert(
-                        target.to_owned(),
-                        elements.into_iter().enumerate().collect(),
-                    );
-                    Ok(())
+                    self.assign_indexed_values(target, elements.into_iter().enumerate().collect())
                 } else {
                     self.assign_bytes(target, bytes)
                 }
@@ -246,7 +241,7 @@ fn conversion(input: &mut &[u8]) -> Result<Conversion, String> {
     let Some((&kind, rest)) = input.split_first() else {
         return Err("incomplete conversion".into());
     };
-    if !b"bcqsdiouxXaAeEfFgG".contains(&kind) {
+    if !b"bcnqsdiouxXaAeEfFgG".contains(&kind) {
         return Err(format!("unsupported conversion: %{}", char::from(kind)));
     }
     spec.kind = kind;
@@ -255,11 +250,11 @@ fn conversion(input: &mut &[u8]) -> Result<Conversion, String> {
 }
 
 fn printf(
-    shell: &Invocation<'_>,
+    shell: &mut Invocation<'_>,
     args: &[OsString],
     output: &mut Vec<u8>,
     emit: &mut impl FnMut(&mut Vec<u8>, bool) -> Result<(), String>,
-    mut bad_operand: impl FnMut(&[u8]),
+    mut bad_operand: impl FnMut(&Invocation<'_>, &[u8]),
 ) -> Result<(), String> {
     let args = if args.first().is_some_and(|arg| arg == "--") {
         &args[1..]
@@ -271,7 +266,9 @@ fn printf(
         let mut format = format.as_bytes();
         let mut consumed = 0;
         let mut mode = None;
+        let mut written = 0usize;
         while !format.is_empty() {
+            let before = output.len();
             match format {
                 [b'%', b'%', rest @ ..] => {
                     output.push(b'%');
@@ -302,7 +299,7 @@ fn printf(
                         };
                         let (value_abs, negative, valid) = parse_number(shell, value, true);
                         if !valid {
-                            bad_operand(value);
+                            bad_operand(shell, value);
                         }
                         if value_abs > 1_000_000 {
                             return Err("format number out of range".into());
@@ -321,7 +318,16 @@ fn printf(
                     if let Some(position) = spec.precision_arg {
                         spec.precision = usize::try_from(field(position)?).ok();
                     }
-                    if spec.write(shell, operand(spec.position)?, output, &mut bad_operand)? {
+                    let value = operand(spec.position)?;
+                    if spec.kind == b'n' {
+                        if let Some(value) = value {
+                            let name = std::str::from_utf8(value)
+                                .ok()
+                                .filter(|name| super::valid_name(name))
+                                .ok_or("%n requires a variable name")?;
+                            shell.assign_printf_count(name, written)?;
+                        }
+                    } else if spec.write(shell, value, output, &mut bad_operand)? {
                         return emit(output, true);
                     }
                 }
@@ -329,6 +335,7 @@ fn printf(
                     escape(&mut format, output, false);
                 }
             }
+            written += output.len() - before;
             if output.len() >= 65_536 {
                 emit(output, false)?;
             }
@@ -344,10 +351,10 @@ fn printf(
 impl Conversion {
     fn write(
         &self,
-        shell: &Invocation<'_>,
+        shell: &mut Invocation<'_>,
         supplied: Option<&[u8]>,
         output: &mut Vec<u8>,
-        bad_operand: &mut impl FnMut(&[u8]),
+        bad_operand: &mut impl FnMut(&Invocation<'_>, &[u8]),
     ) -> Result<bool, String> {
         let operand = supplied.unwrap_or_default();
         match self.kind {
@@ -370,7 +377,7 @@ impl Conversion {
                     libc::LC_NUMERIC_MASK,
                     &shell.locale_setting("LC_NUMERIC"),
                 );
-                let mut format = || self.float(supplied, output, bad_operand);
+                let mut format = || self.float(shell, supplied, output, bad_operand);
                 return if let Some(locale) = locale {
                     locale.with(format)
                 } else {
@@ -379,9 +386,19 @@ impl Conversion {
             }
             kind => {
                 let signed = matches!(kind, b'd' | b'i');
-                let (number, negative, valid) = parse_number(shell, operand, signed);
+                let (mut number, mut negative, valid) = parse_number(shell, operand, signed);
                 if supplied.is_some() && !valid {
-                    bad_operand(operand);
+                    if let Some(value) = arithmetic_operand(shell, operand) {
+                        let value = value.integer().unwrap_or_else(|_| value.float() as i64);
+                        negative = signed && value < 0;
+                        number = if signed {
+                            value.unsigned_abs()
+                        } else {
+                            value as u64
+                        };
+                    } else {
+                        bad_operand(shell, operand);
+                    }
                 }
                 let mut digits = match kind {
                     b'o' => format!("{number:o}"),
@@ -415,15 +432,20 @@ impl Conversion {
 
     fn float(
         &self,
+        shell: &mut Invocation<'_>,
         operand: Option<&[u8]>,
         output: &mut Vec<u8>,
-        bad_operand: &mut impl FnMut(&[u8]),
+        bad_operand: &mut impl FnMut(&Invocation<'_>, &[u8]),
     ) -> Result<bool, String> {
         let mut value = 0.0;
         if let Some(operand) = operand {
             let input = CString::new(operand).map_err(|_| "invalid numeric operand")?;
             if unsafe { zledsh_parse_double(input.as_ptr(), &mut value) } == 0 {
-                bad_operand(operand);
+                if let Some(number) = arithmetic_operand(shell, operand) {
+                    value = number.float();
+                } else {
+                    bad_operand(shell, operand);
+                }
             }
         }
         let mut format = String::from("%");
@@ -484,6 +506,22 @@ impl Conversion {
             output.resize(output.len() + padding, b' ');
         }
     }
+}
+
+// Keep POSIX number parsing (including octal, quoted characters and partial
+// conversion diagnostics) as the first choice; expressions are an extension.
+fn arithmetic_operand(
+    shell: &mut Invocation<'_>,
+    bytes: &[u8],
+) -> Option<crate::arithmetic::Number> {
+    let source = std::str::from_utf8(bytes).ok()?.trim();
+    if source.is_empty()
+        || source.bytes().all(|byte| byte.is_ascii_digit())
+        || (super::valid_name(source) && shell.raw_variable_os(source).is_none())
+    {
+        return None;
+    }
+    shell.evaluate_arithmetic_mode(source, true).ok()
 }
 
 fn parse_number(shell: &Invocation<'_>, mut input: &[u8], signed: bool) -> (u64, bool, bool) {

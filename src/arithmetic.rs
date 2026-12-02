@@ -41,12 +41,55 @@ fn token(source: &str) -> Result<(Token<'_>, &str), &'static str> {
     Err("invalid arithmetic token")
 }
 
+fn based_digits(text: &str, radix: u32) -> Option<i64> {
+    if !(2..=36).contains(&radix) {
+        return None;
+    }
+    i64::from_str_radix(&text.replace('_', ""), radix).ok()
+}
+
+fn integer_extended(text: &str) -> Option<i64> {
+    let (sign, text) = match text.as_bytes().first() {
+        Some(b'+' | b'-') => (&text[..1], &text[1..]),
+        _ => ("", text),
+    };
+    let (radix, digits) = if let Some((base, digits)) = text.split_once('#') {
+        (base.replace('_', "").parse().ok()?, digits)
+    } else if let Some(digits) = text.strip_prefix('[') {
+        let (base, digits) = digits.split_once(']')?;
+        (base.replace('_', "").parse().ok()?, digits)
+    } else if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+        (2, digits)
+    } else if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        (16, digits)
+    } else {
+        (10, text)
+    };
+    if sign.is_empty() {
+        based_digits(digits, radix)
+    } else {
+        based_digits(&format!("{sign}{digits}"), radix)
+    }
+}
+
 fn extended_token(source: &str) -> Result<(Token<'_>, &str), &'static str> {
     let source = source.trim_start();
-    for op in ["**=", "**", "++", "--"] {
+    for op in ["**=", "&&=", "||=", "^^=", "**", "++", "--", "^^"] {
         if let Some(rest) = source.strip_prefix(op) {
             return Ok((Token::Op(op), rest));
         }
+    }
+    if source.starts_with('[')
+        && let Some(close) = source.find(']')
+    {
+        let start = close + 1;
+        let end = start
+            + source[start..]
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+        let number = integer_extended(&source[..end]).ok_or("invalid based integer")?;
+        return Ok((Token::Number(number), &source[end..]));
     }
     if source
         .as_bytes()
@@ -58,10 +101,20 @@ fn extended_token(source: &str) -> Result<(Token<'_>, &str), &'static str> {
             start
                 + bytes[start..]
                     .iter()
-                    .take_while(|c| c.is_ascii_digit())
+                    .take_while(|c| c.is_ascii_digit() || **c == b'_')
                     .count()
         };
         let mut end = digits(0);
+        if bytes.get(end) == Some(&b'#') {
+            let start = end + 1;
+            end = start
+                + source[start..]
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                    .count();
+            let number = integer_extended(&source[..end]).ok_or("invalid based integer")?;
+            return Ok((Token::Number(number), &source[end..]));
+        }
         let mut float = false;
         if bytes.get(end) == Some(&b'.') {
             float = true;
@@ -77,10 +130,19 @@ fn extended_token(source: &str) -> Result<(Token<'_>, &str), &'static str> {
         }
         if float {
             let value = source[..end]
+                .replace('_', "")
                 .parse::<f64>()
                 .map_err(|_| "invalid floating-point constant")?;
             return Ok((Token::Float(value), &source[end..]));
         }
+    }
+    if source.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        let end = source
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        let number = integer_extended(&source[..end]).ok_or("invalid integer constant")?;
+        return Ok((Token::Number(number), &source[end..]));
     }
     token(source)
 }
@@ -297,7 +359,11 @@ impl<'a, F: FnMut(&str, Option<Number>) -> Result<Option<String>, &'static str>>
         let text = text.trim();
         if text.is_empty() {
             Ok(Number::ZERO)
-        } else if let Some(value) = integer(text) {
+        } else if let Some(value) = if self.extended {
+            integer_extended(text)
+        } else {
+            integer(text)
+        } {
             Ok(Number::Integer(value))
         } else if self.extended
             && (text.contains('.') || text.contains('e') || text.contains('E'))
@@ -380,9 +446,9 @@ impl<'a, F: FnMut(&str, Option<Number>) -> Result<Option<String>, &'static str>>
             let power = match op {
                 "," => 0,
                 "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "&=" | "^=" | "|="
-                | "**=" => 1,
+                | "**=" | "&&=" | "||=" | "^^=" => 1,
                 "?" => 2,
-                "||" => 3,
+                "||" | "^^" => 3,
                 "&&" => 4,
                 "|" => 5,
                 "^" => 6,
@@ -394,6 +460,22 @@ impl<'a, F: FnMut(&str, Option<Number>) -> Result<Option<String>, &'static str>>
                 "*" | "/" | "%" => 12,
                 "**" => 13,
                 _ => break,
+            };
+            let power = if self.extended {
+                match op {
+                    "<<" | ">>" => 13,
+                    "&" => 12,
+                    "^" => 11,
+                    "|" => 10,
+                    "**" => 9,
+                    "*" | "/" | "%" => 8,
+                    "+" | "-" => 7,
+                    "<" | "<=" | ">" | ">=" => 6,
+                    "==" | "!=" => 5,
+                    _ => power,
+                }
+            } else {
+                power
             };
             if power < minimum {
                 break;
@@ -421,8 +503,9 @@ impl<'a, F: FnMut(&str, Option<Number>) -> Result<Option<String>, &'static str>>
                 left = Value::number(if !lhs.is_zero() { yes } else { no });
                 continue;
             }
-            let rhs_active =
-                active && !(op == "&&" && lhs.is_zero() || op == "||" && !lhs.is_zero());
+            let rhs_active = active
+                && !(matches!(op, "&&" | "&&=") && lhs.is_zero()
+                    || matches!(op, "||" | "||=") && !lhs.is_zero());
             let right = self.expression(power + u8::from(power != 1 && op != "**"), rhs_active)?;
             let rhs = self.resolve(right, rhs_active)?;
             let result = if !active {
@@ -470,6 +553,7 @@ fn numeric_binary(
         "**" => Number::Float(a.powf(b)),
         "&&" => Number::Integer(i64::from(a != 0.0 && b != 0.0)),
         "||" => Number::Integer(i64::from(a != 0.0 || b != 0.0)),
+        "^^" => Number::Integer(i64::from((a != 0.0) ^ (b != 0.0))),
         "==" => Number::Integer(i64::from(a == b)),
         "!=" => Number::Integer(i64::from(a != b)),
         "<" => Number::Integer(i64::from(a < b)),
@@ -516,6 +600,7 @@ fn binary(op: &str, lhs: i64, rhs: i64) -> Result<i64, &'static str> {
         "^" => lhs ^ rhs,
         "&&" => i64::from(lhs != 0 && rhs != 0),
         "||" => i64::from(lhs != 0 || rhs != 0),
+        "^^" => i64::from((lhs != 0) ^ (rhs != 0)),
         "==" => i64::from(lhs == rhs),
         "!=" => i64::from(lhs != rhs),
         "<" => i64::from(lhs < rhs),

@@ -504,6 +504,14 @@ impl<'a> Invocation<'a> {
     }
 
     fn array_element(&self, name: &str, index: &ArrayIndex) -> Option<OsString> {
+        if let Some(array) = self.associative_arrays.get(name) {
+            return match index {
+                ArrayIndex::Number(index) => array.get(&index.to_string()),
+                ArrayIndex::Variable(key) => array.get(key),
+                ArrayIndex::All { .. } => None,
+            }
+            .map(OsString::from);
+        }
         let index = match index {
             ArrayIndex::Number(index) => *index,
             ArrayIndex::Variable(name) => self.variable(name)?.parse().ok()?,
@@ -813,6 +821,21 @@ impl<'a> Invocation<'a> {
                                     fields.push(std::mem::take(&mut field));
                                     field.push(protected(value));
                                 }
+                            } else if let Some(array) = self.associative_arrays.get(name) {
+                                if let ArrayIndex::All { star: true } = index {
+                                    let values = array
+                                        .values()
+                                        .map(|value| value.as_bytes().to_vec())
+                                        .collect::<Vec<_>>();
+                                    field.push(bytes(self.join_values(&values)));
+                                } else {
+                                    append_values(
+                                        &mut fields,
+                                        &mut field,
+                                        array.values().map(|value| value.as_bytes().to_vec()),
+                                        Origin::Quoted,
+                                    );
+                                }
                             } else if let Some(value) = self.variable(name) {
                                 field.push(protected(&value));
                             } else {
@@ -872,6 +895,10 @@ impl<'a> Invocation<'a> {
                     field.push(bytes(trimmed.to_vec()));
                 }
                 Part::Length(name) => {
+                    if let Some(array) = self.associative_arrays.get(name) {
+                        field.push(fragment(array.len().to_string()));
+                        continue;
+                    }
                     let length = self
                         .require_parameter(name, self.parameter_value(name))?
                         .map_or(0, |value| {

@@ -149,6 +149,8 @@ pub(crate) struct FunctionDefinition {
     #[serde(with = "crate::stack")]
     pub body: Script,
     pub source: Vec<u8>,
+    pub trace: Option<bool>,
+    pub autoload: bool,
 }
 
 pub(crate) fn file_substitution_target(script: &[Statement]) -> Option<(&Word, usize)> {
@@ -191,6 +193,7 @@ pub(crate) enum Statement {
         words: Vec<Word>,
         local: bool,
         declaration: bool,
+        associative: bool,
     },
     Function {
         name: String,

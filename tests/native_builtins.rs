@@ -215,3 +215,105 @@ typeset -p price
     );
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+#[test]
+fn let_accepts_radices_and_native_precedence_without_changing_posix_arithmetic() {
+    let output = run(r#"
+let 'total=16#ff + [2]10 + 0B11 + 1_000' 'shift=2+1<<2' 'decimal=010'
+let 'short=0' 'short &&= (total=0)'
+printf '%s:%s:%s:%s\n' "$total" "$shift" "$decimal" "$((2+1<<2))"
+typeset -i16 h=-255
+let 'h += 1'
+printf '%s:%s\n' "$h" "$((h+1))"
+( printf '%s\n' "$h" )
+typeset -p h
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"1260:6:10:12\n-16#FE:-253\n-16#FE\ntypeset -i16 h='-254'\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn printf_counts_bytes_per_pass_and_evaluates_numeric_expressions() {
+    let output = run(r#"
+base=6
+printf -v captured '%s%n' abc first longer second
+printf '%s:%d:%.2f:%x\n' "$captured" 'base+2' '3/2.0' '16#ff'
+printf '%s:%s\n' "$first" "$second"
+readonly locked=5
+printf 'prefix%n' locked; printf ':%s:%s\n' "$?" "$locked"
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"abclonger:8:1.50:ff\n3:6\nprefix:1:5\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("locked"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn declares_associative_arrays_and_preserves_scope_and_worker_state() {
+    let output = run(r#"
+typeset -A menu=(tea hot 7 seven)
+f() { declare -A menu=(tea cold); printf '%s\n' "${menu[tea]}"; }
+f
+( printf '%s:%s:%s\n' "${menu[tea]}" "${menu[7]}" "${#menu}" )
+unset 'menu[tea]'
+typeset -p menu
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"cold\nhot:seven:2\ntypeset -A menu=('7' 'seven')\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn tied_parameters_update_both_directions_and_restore_temporary_values() {
+    let output = run(r#"
+typeset -T ITEMS='a,,c' items ,
+printf '<%s>\n' "${items[@]}"
+items=(x y)
+show() { printf '%s:%s\n' "$ITEMS" "${items[0]}"; }
+( show )
+ITEMS=temporary show
+show
+unset items
+printf '%s\n' "${ITEMS-unset}"
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"<a>\n<>\n<c>\nx,y:x\ntemporary:temporary\nx,y:x\nunset\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn function_attributes_enable_tracing_and_load_a_native_body_from_fpath() {
+    let output = run(r#"
+FPATH=$PWD
+printf '%s\n' 'printf "loaded:%s\n" "$1"' > lazy
+typeset -fu lazy
+typeset -f lazy
+lazy one
+printf '%s\n' 'printf wrong' > lazy
+lazy two
+f() { printf traced; }
+typeset -ft f
+f
+typeset -f +t f
+f
+"#);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"typeset -fu lazy\nloaded:one\nloaded:two\ntracedtraced"
+    );
+    let trace = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(trace.matches("printf traced").count(), 1, "{trace:?}");
+}

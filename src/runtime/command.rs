@@ -69,6 +69,11 @@ impl<'a> Invocation<'a> {
                 let (name, value) = assignment_parts(field)?;
                 self.ensure_writable(name)?;
                 if temporary {
+                    if let Some(partner) = self.tied_partner(name) {
+                        saved
+                            .entry(partner.to_owned())
+                            .or_insert_with(|| self.save_variable(partner));
+                    }
                     saved
                         .entry(name.to_owned())
                         .or_insert_with(|| self.save_variable(name));

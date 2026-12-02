@@ -503,7 +503,7 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
         Statement::Arithmetic(arithmetic_word(input)?)
     } else if let Some(compound) = standard_compound(input, &name, depth)? {
         compound
-    } else if let Some((name, local, declaration)) = array_header(input)? {
+    } else if let Some((name, local, declaration, associative)) = array_header(input)? {
         let mut words = Vec::new();
         loop {
             skip_newlines(input)?;
@@ -521,6 +521,7 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
             words,
             local,
             declaration,
+            associative,
         }
     } else if let Some(name) = function_header(input)? {
         skip_newlines(input)?;
@@ -543,6 +544,8 @@ fn command_form(input: &mut Source<'_>, depth: usize) -> ParseResult<Statement> 
             definition: FunctionDefinition {
                 body: vec![Statement::Located(body_line, Box::new(body))],
                 source: command_label(source_start, input.offset),
+                trace: None,
+                autoload: false,
             },
         }
     } else {
@@ -717,7 +720,7 @@ fn compound_redirects(input: &mut Source<'_>, command: Statement) -> ParseResult
     }
 }
 
-fn array_header(input: &mut Source<'_>) -> ParseResult<Option<(String, bool, bool)>> {
+fn array_header(input: &mut Source<'_>) -> ParseResult<Option<(String, bool, bool, bool)>> {
     let mut ahead = input.clone();
     let Some(mut name) = continued_name(&mut ahead)? else {
         return Ok(None);
@@ -726,10 +729,11 @@ fn array_header(input: &mut Source<'_>) -> ParseResult<Option<(String, bool, boo
     let followed_by_blank = ahead.peek().is_some_and(|&ch| blank(ch, encoded));
     let local = name == "local" && followed_by_blank;
     let declaration = matches!(name.as_str(), "typeset" | "declare") && followed_by_blank;
+    let mut associative = false;
     if local || declaration {
         skip_space(&mut ahead)?;
-        if declaration && head(&ahead)? == "-a" {
-            take_head(&mut ahead)?;
+        if declaration && matches!(head(&ahead)?.as_str(), "-a" | "-A") {
+            associative = take_head(&mut ahead)? == "-A";
             skip_space(&mut ahead)?;
         }
         let Some(array_name) = continued_name(&mut ahead)? else {
@@ -741,7 +745,7 @@ fn array_header(input: &mut Source<'_>) -> ParseResult<Option<(String, bool, boo
         return Ok(None);
     }
     *input = ahead;
-    Ok(Some((name, local, declaration)))
+    Ok(Some((name, local, declaration, associative)))
 }
 
 fn function_header(input: &mut Source<'_>) -> ParseResult<Option<String>> {

@@ -28,7 +28,7 @@ pub(crate) use self::command::{builtin_names, is_builtin};
 use self::command::{direct_name, is_special_builtin, text_operands};
 
 use self::redirection::DescriptorState;
-use self::variables::{NumericAttribute, SavedVariable};
+use self::variables::{NumericAttribute, SavedVariable, TiedParameter};
 
 use self::descriptors::{Descriptor, Descriptors, inherited_descriptors};
 
@@ -53,10 +53,13 @@ pub(crate) struct Invocation<'a> {
     descriptors: DescriptorState,
     variables: HashMap<String, Vec<u8>>,
     numeric_attributes: HashMap<String, NumericAttribute>,
+    tied_parameters: HashMap<String, TiedParameter>,
     arrays: HashMap<String, BTreeMap<usize, String>>,
+    associative_arrays: HashMap<String, BTreeMap<String, String>>,
     hashed_paths: BTreeMap<Vec<u8>, Vec<u8>>,
     aliases: HashMap<String, String>,
     functions: HashMap<String, syntax::FunctionDefinition>,
+    trace_current_function_only: bool,
     completions: HashMap<String, String>,
     exported: HashSet<String>,
     readonly: HashSet<String>,
@@ -138,10 +141,13 @@ impl<'a> Invocation<'a> {
             descriptors: DescriptorState::new(inherited_descriptors()),
             variables,
             numeric_attributes: HashMap::new(),
+            tied_parameters: HashMap::new(),
             arrays: HashMap::new(),
+            associative_arrays: HashMap::new(),
             hashed_paths: BTreeMap::new(),
             aliases: HashMap::new(),
             functions: HashMap::new(),
+            trace_current_function_only: false,
             completions: HashMap::new(),
             exported: HashSet::new(),
             readonly: HashSet::new(),
@@ -690,6 +696,44 @@ impl<'a> Invocation<'a> {
         Ok(())
     }
 
+    fn load_function(&mut self, name: &str) -> Result<(), String> {
+        let path = self.variable_os("FPATH").ok_or("FPATH is unset")?;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .filter_map(|path| {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(path)
+                    .ok()
+            })
+            .find(|file| file.metadata().is_ok_and(|metadata| metadata.is_file()))
+            .ok_or("no readable autoload file on FPATH")?;
+        // Parse the entire file before running any of its commands.
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        let source = self
+            .source_encoding
+            .encode(&bytes)
+            .map_err(|error| error.to_string())?;
+        let body = self
+            .parse(&source, false)
+            .map_err(|error| error.message().to_string())?;
+        let definition = self.functions.get_mut(name).expect("registered autoload");
+        definition.body = body;
+        definition.autoload = false;
+        let mut source = b"{\n".to_vec();
+        source.extend_from_slice(&bytes);
+        if !source.ends_with(b"\n") {
+            source.push(b'\n');
+        }
+        source.push(b'}');
+        definition.source = source;
+        Ok(())
+    }
+
     fn call_function(
         &mut self,
         name: &str,
@@ -705,7 +749,22 @@ impl<'a> Invocation<'a> {
             self.status = 2;
             return;
         }
-        let body = self.functions[name].body.clone();
+        if self.functions[name].autoload
+            && let Err(error) = self.load_function(name)
+        {
+            self.report(&descriptors[2], &format!("{name}: {error}"));
+            self.status = 1;
+            return;
+        }
+        let definition = &self.functions[name];
+        let body = definition.body.clone();
+        let trace = definition.trace;
+        let previous_local_trace = self.trace_current_function_only;
+        let saved_trace = self.options.xtrace;
+        if trace.is_some() || previous_local_trace {
+            self.options.xtrace = trace.is_some();
+        }
+        self.trace_current_function_only = trace == Some(false);
         let previous = std::mem::replace(
             &mut self.args,
             args.iter()
@@ -715,6 +774,10 @@ impl<'a> Invocation<'a> {
         self.locals.push(HashMap::new());
         self.script_depth += 1;
         self.run_with_descriptors(&body, input, descriptors);
+        self.trace_current_function_only = previous_local_trace;
+        if trace.is_some() || previous_local_trace {
+            self.options.xtrace = saved_trace;
+        }
         self.script_depth -= 1;
         let locals = self.locals.pop().unwrap();
         self.restore_variables(locals);

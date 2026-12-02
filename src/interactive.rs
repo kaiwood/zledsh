@@ -310,6 +310,7 @@ fn run_shell(
         if let Some(capture) = &mut capture {
             capture.begin(input_pending)?;
         }
+        let started = std::time::Instant::now();
         invocation.listed_history = false;
         invocation.replayed_history = false;
         match parsed {
@@ -333,7 +334,7 @@ fn run_shell(
         let source_bytes = invocation.source_encoding.decode(&source);
         let history_source = String::from_utf8_lossy(&source_bytes);
         if !invocation.replayed_history {
-            history.record(&source_bytes);
+            history.record_timed(&source_bytes, started);
         }
         if record_context && !invocation.replayed_history {
             last_command = Some(LastCommand {
@@ -410,6 +411,7 @@ impl AgentShell<'_, '_> {
             // This handshake flushes the command echo on the real terminal before execution.
             capture.begin(transcript::input_pending())?;
         }
+        let started = std::time::Instant::now();
         self.invocation.listed_history = false;
         self.invocation.replayed_history = false;
         self.invocation.interactive_history = Some(std::mem::take(self.history));
@@ -420,7 +422,7 @@ impl AgentShell<'_, '_> {
             .take()
             .expect("interactive history");
         if !self.invocation.replayed_history {
-            self.history.record(&command);
+            self.history.record_timed(&command, started);
         }
         let output = match &mut self.transcript {
             Some(capture) => capture

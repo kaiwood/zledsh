@@ -155,9 +155,17 @@ impl<'a> Invocation<'a> {
                     words,
                     local,
                     declaration,
+                    associative,
                 } => {
                     let local = *local || (*declaration && !self.locals.is_empty());
-                    self.status = match self.assign_array(name, words, local) {
+                    let result = if *associative
+                        || (!*declaration && self.associative_arrays.contains_key(name))
+                    {
+                        self.assign_associative_array(name, words, local)
+                    } else {
+                        self.assign_array(name, words, local)
+                    };
+                    self.status = match result {
                         Ok(status) => {
                             if *declaration {
                                 0

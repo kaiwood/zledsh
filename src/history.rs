@@ -1,10 +1,12 @@
-use std::ffi::{OsStr, OsString};
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::runtime::Invocation;
 
@@ -34,6 +36,9 @@ pub struct History {
     pub paused: bool,
     limit: usize,
     path: Option<PathBuf>,
+    startup_last: usize,
+    recorded: BTreeMap<usize, (libc::time_t, Duration)>,
+    stack: Vec<History>,
 }
 
 pub(crate) enum Fc {
@@ -61,8 +66,10 @@ impl History {
             paused: false,
             limit,
             path,
+            ..Self::default()
         };
         history.refresh();
+        history.startup_last = history.next.saturating_sub(1);
         history
     }
 
@@ -88,6 +95,16 @@ impl History {
         let (mut numbers, mut reverse, mut replay) = (true, false, false);
         let mut editor = None;
         let mut filter = false;
+        let mut internal = false;
+        let mut local = false;
+        let mut elapsed = false;
+        let mut timestamp = None;
+        if let Some(flag) = args.first().and_then(|arg| arg.to_str())
+            && matches!(flag, "-R" | "-W" | "-A" | "-p" | "-P")
+        {
+            self.file_operation(flag, &args[1..])?;
+            return Ok(Fc::List(Vec::new()));
+        }
         let mut args = args.iter().map(|arg| arg.as_bytes()).peekable();
         while let Some(flag) =
             args.next_if(|arg| arg.starts_with(b"-") && arg.len() > 1 && !arg[1].is_ascii_digit())
@@ -102,6 +119,22 @@ impl History {
                     b'n' => numbers = false,
                     b'r' => reverse = true,
                     b'm' => filter = true,
+                    b'I' => internal = true,
+                    b'L' => local = true,
+                    b'D' => elapsed = true,
+                    b'd' => timestamp = Some(c"%H:%M".to_owned()),
+                    b'f' => timestamp = Some(c"%m/%d/%y %H:%M".to_owned()),
+                    b'E' => timestamp = Some(c"%d.%m.%Y %H:%M".to_owned()),
+                    b'i' => timestamp = Some(c"%Y-%m-%d %H:%M".to_owned()),
+                    b't' => {
+                        let format = if options.as_slice().is_empty() {
+                            args.next().ok_or("-t requires a time format")?
+                        } else {
+                            options.as_slice()
+                        };
+                        timestamp = Some(CString::new(format).map_err(|_| "invalid time format")?);
+                        break;
+                    }
                     b's' => replay = true,
                     b'e' => {
                         editor = Some(if options.as_slice().is_empty() {
@@ -118,7 +151,7 @@ impl History {
         }
         if (list && (replay || editor.is_some()))
             || (replay && (editor.is_some() || reverse))
-            || (!list && !numbers)
+            || (!list && (!numbers || elapsed || timestamp.is_some()))
         {
             return Err("incompatible fc options".into());
         }
@@ -209,6 +242,10 @@ impl History {
             } else {
                 index
             }];
+            let metadata = self.recorded.get(number);
+            if metadata.is_none() && (internal || (local && *number > self.startup_last)) {
+                continue;
+            }
             if let Some(pattern) = &pattern {
                 let matches = || pattern.matches(command.as_bytes());
                 if !locale.map_or_else(matches, |locale| locale.with(matches)) {
@@ -222,6 +259,16 @@ impl History {
             }
             if numbers {
                 output.extend_from_slice(number.to_string().as_bytes());
+            }
+            if let Some((started, duration)) = metadata {
+                if let Some(format) = &timestamp {
+                    output.push(b'\t');
+                    output.extend(render_time(*started, format));
+                }
+                if elapsed {
+                    let seconds = duration.as_secs();
+                    output.extend(format!("\t{}:{:02}", seconds / 60, seconds % 60).as_bytes());
+                }
             }
             for line in command.as_bytes().split(|&b| b == b'\n') {
                 output.push(b'\t');
@@ -272,6 +319,10 @@ impl History {
     }
 
     pub fn record(&mut self, source: impl AsRef<[u8]>) {
+        self.record_timed(source, Instant::now());
+    }
+
+    pub fn record_timed(&mut self, source: impl AsRef<[u8]>, started: Instant) {
         let source = source.as_ref();
         if self.paused || source.iter().all(u8::is_ascii_whitespace) {
             return;
@@ -281,6 +332,9 @@ impl History {
             Ok(text) => HistoryText::Text(text.to_owned()),
             Err(_) => HistoryText::Bytes(source.to_vec()),
         };
+        let duration = started.elapsed();
+        let timestamp =
+            unsafe { libc::time(std::ptr::null_mut()) } - duration.as_secs() as libc::time_t;
         let next = self.next;
         let limit = self.limit;
         if let Some(entries) = self.disk(|path| {
@@ -291,19 +345,136 @@ impl History {
             persist(path, &entries)?;
             Ok(entries)
         }) {
+            if let Some((number, _)) = entries.last() {
+                self.recorded.insert(*number, (timestamp, duration));
+            }
             self.next = self.next.saturating_add(1);
             self.replace(entries);
         } else {
             self.entries.push((next, text));
             trim(&mut self.entries, limit);
             self.next = next.saturating_add(1);
+            self.recorded.insert(next, (timestamp, duration));
+            self.trim_metadata();
         }
+    }
+
+    fn trim_metadata(&mut self) {
+        let first = self.entries.first().map_or(self.next, |entry| entry.0);
+        self.recorded.retain(|number, _| *number >= first);
     }
 
     fn replace(&mut self, mut entries: Vec<Entry>) {
         self.next = self.next.max(next_number(&entries));
         trim(&mut entries, self.limit);
         self.entries = entries;
+        self.trim_metadata();
+    }
+
+    fn file_operation(&mut self, flag: &str, args: &[OsString]) -> Result<(), String> {
+        if !crate::interactive::matching_identity() {
+            return Err("history files require matching real and effective IDs".into());
+        }
+        let absolute = |path: &OsStr| std::path::absolute(path).map_err(|error| error.to_string());
+        if flag == "-P" {
+            if !args.is_empty() {
+                return Err("-P takes no operands".into());
+            }
+            let mut older = self.stack.pop().ok_or("history stack is empty")?;
+            older.stack = std::mem::take(&mut self.stack);
+            *self = older;
+            return Ok(());
+        }
+        if flag == "-p" {
+            let limit = match args.get(1) {
+                Some(value) => value
+                    .to_str()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .ok_or("invalid history size")?,
+                None if args.is_empty() => 512,
+                None => self.limit,
+            };
+            if args.len() > 2 {
+                return Err("too many -p operands".into());
+            }
+            let path = args.first().map(|path| absolute(path)).transpose()?;
+            let mut fresh = Self {
+                next: 1,
+                limit,
+                path,
+                ..Self::default()
+            };
+            if let Some(path) = fresh.path.as_deref() {
+                let entries = with_lock(path, read_entries).map_err(|error| error.to_string())?;
+                fresh.replace(entries);
+                fresh.startup_last = fresh.next.saturating_sub(1);
+            }
+            fresh.stack = std::mem::take(&mut self.stack);
+            let old = std::mem::replace(self, fresh);
+            self.stack.push(old);
+            return Ok(());
+        }
+        if args.len() > 1 {
+            return Err("expected at most one history file".into());
+        }
+        self.refresh();
+        let path = args
+            .first()
+            .map(|path| absolute(path))
+            .transpose()?
+            .or_else(|| self.path.clone())
+            .ok_or("no history file")?;
+        if self.path.as_ref() == Some(&path) {
+            // The active file is already shared and updated by record(); do
+            // not append duplicate events or clobber another session's data.
+            return Ok(());
+        }
+        let imported = with_lock(&path, |path| {
+            let mut entries = read_entries(path)?;
+            match flag {
+                "-W" => persist(path, &self.entries)?,
+                "-A" => {
+                    let next = next_number(&entries);
+                    for (id, (_, command)) in (next..usize::MAX).zip(&self.entries) {
+                        entries.push((id, command.clone()));
+                    }
+                    trim(&mut entries, self.limit);
+                    persist(path, &entries)?;
+                }
+                _ => return Ok(entries),
+            }
+            Ok(Vec::new())
+        })
+        .map_err(|error| error.to_string())?;
+        if imported.is_empty() {
+            return Ok(());
+        }
+        let next = self.next;
+        let limit = self.limit;
+        let merge = |entries: &mut Vec<Entry>| {
+            let next = next.max(next_number(entries));
+            entries.extend(
+                (next..usize::MAX)
+                    .zip(imported)
+                    .map(|(id, (_, command))| (id, command)),
+            );
+            trim(entries, limit.max(1));
+        };
+        if let Some(active) = &self.path {
+            let entries = with_lock(active, |active| {
+                let mut entries = read_entries(active)?;
+                merge(&mut entries);
+                persist(active, &entries)?;
+                Ok(entries)
+            })
+            .map_err(|error| error.to_string())?;
+            self.replace(entries);
+        } else {
+            let mut entries = std::mem::take(&mut self.entries);
+            merge(&mut entries);
+            self.replace(entries);
+        }
+        Ok(())
     }
 
     fn disk<T>(&mut self, action: impl FnOnce(&Path) -> io::Result<T>) -> Option<T> {
@@ -316,6 +487,24 @@ impl History {
             }
         }
     }
+}
+
+fn render_time(timestamp: libc::time_t, format: &CStr) -> Vec<u8> {
+    let mut time = std::mem::MaybeUninit::uninit();
+    if unsafe { libc::localtime_r(&timestamp, time.as_mut_ptr()) }.is_null() {
+        return Vec::new();
+    }
+    let mut bytes = vec![0u8; 257];
+    let len = unsafe {
+        libc::strftime(
+            bytes.as_mut_ptr().cast(),
+            bytes.len(),
+            format.as_ptr(),
+            time.as_ptr(),
+        )
+    };
+    bytes.truncate(len);
+    bytes
 }
 
 fn trim(entries: &mut Vec<Entry>, limit: usize) {

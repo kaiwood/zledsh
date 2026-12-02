@@ -10,7 +10,7 @@ use super::descriptors::{
     Descriptor, Descriptors, closed_stdio, inherited_descriptors, stage, worker_descriptors,
 };
 use super::redirection::DescriptorState;
-use super::variables::NumericAttribute;
+use super::variables::{NumericAttribute, TiedParameter};
 use crate::{
     options::ShellOptions,
     process,
@@ -36,6 +36,7 @@ struct WorkerContext {
     ignore_errexit: bool,
     variables: HashMap<String, Vec<u8>>,
     numeric_attributes: HashMap<String, NumericAttribute>,
+    tied_parameters: HashMap<String, TiedParameter>,
     exported: HashSet<String>,
     readonly: HashSet<String>,
     unset: HashSet<String>,
@@ -48,6 +49,7 @@ struct WorkerState {
     diagnostic_marker: Option<std::path::PathBuf>,
     task: WorkerTask,
     arrays: HashMap<String, BTreeMap<usize, String>>,
+    associative_arrays: HashMap<String, BTreeMap<String, String>>,
     aliases: HashMap<String, String>,
     functions: HashMap<String, FunctionDefinition>,
     status: u8,
@@ -95,6 +97,7 @@ impl<'a> Invocation<'a> {
         let mut shell = Invocation::from_worker_context(&saved.name, saved.context);
         shell.diagnostic_marker = saved.diagnostic_marker;
         shell.arrays = saved.arrays;
+        shell.associative_arrays = saved.associative_arrays;
         shell.aliases = saved.aliases;
         shell.functions = saved.functions;
         shell.status = saved.status;
@@ -219,6 +222,7 @@ impl<'a> Invocation<'a> {
             lineno_disabled: self.lineno_disabled,
             variables: self.variables.clone(),
             numeric_attributes: self.numeric_attributes.clone(),
+            tied_parameters: self.tied_parameters.clone(),
             exported: self.exported.clone(),
             readonly: self.readonly.clone(),
             unset: self.unset.clone(),
@@ -240,6 +244,7 @@ impl<'a> Invocation<'a> {
         shell.shell_worker = true;
         shell.variables = context.variables;
         shell.numeric_attributes = context.numeric_attributes;
+        shell.tied_parameters = context.tied_parameters;
         shell.exported = context.exported;
         shell.readonly = context.readonly;
         shell.unset = context.unset;
@@ -253,6 +258,7 @@ impl<'a> Invocation<'a> {
             diagnostic_marker: self.diagnostic_marker.clone(),
             task,
             arrays: self.arrays.clone(),
+            associative_arrays: self.associative_arrays.clone(),
             aliases: self.aliases.clone(),
             functions: self.functions.clone(),
             status: self.status,

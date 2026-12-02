@@ -8,7 +8,7 @@ use crate::{diagnostics::ParameterMessage, syntax::Word};
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum NumericAttribute {
-    Integer,
+    Integer(u32),
     Fixed(usize),
     Exponential(usize),
 }
@@ -16,7 +16,8 @@ pub(super) enum NumericAttribute {
 impl NumericAttribute {
     fn flag(self) -> String {
         match self {
-            Self::Integer => "i".into(),
+            Self::Integer(10) => "i".into(),
+            Self::Integer(base) => format!("i{base}"),
             Self::Fixed(10) => "F".into(),
             Self::Exponential(10) => "E".into(),
             Self::Fixed(n) => format!("F{n}"),
@@ -26,10 +27,27 @@ impl NumericAttribute {
 
     fn format(self, number: crate::arithmetic::Number) -> String {
         match self {
-            Self::Integer => number
-                .integer()
-                .unwrap_or_else(|_| number.float() as i64)
-                .to_string(),
+            Self::Integer(base) => {
+                let integer = number.integer().unwrap_or_else(|_| number.float() as i64);
+                if base == 10 {
+                    return integer.to_string();
+                }
+                let (mut value, mut digits) = (integer.unsigned_abs(), Vec::new());
+                loop {
+                    digits.push(
+                        b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[(value % u64::from(base)) as usize],
+                    );
+                    value /= u64::from(base);
+                    if value == 0 {
+                        break;
+                    }
+                }
+                let sign = if integer < 0 { "-" } else { "" };
+                format!(
+                    "{sign}{base}#{}",
+                    digits.into_iter().rev().map(char::from).collect::<String>()
+                )
+            }
             Self::Fixed(precision) => format!("{:.*}", precision, number.float()),
             Self::Exponential(precision) => {
                 let text = format!("{:.*e}", precision.saturating_sub(1), number.float());
@@ -44,10 +62,18 @@ impl NumericAttribute {
     }
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct TiedParameter {
+    array: String,
+    separator: char,
+}
+
 pub(super) struct SavedVariable {
     value: Option<Vec<u8>>,
     numeric: Option<NumericAttribute>,
+    tie: Option<TiedParameter>,
     array: Option<BTreeMap<usize, String>>,
+    associative: Option<BTreeMap<String, String>>,
     exported: bool,
     readonly: bool,
     getopts_offset: Option<usize>,
@@ -80,10 +106,20 @@ impl<'a> Invocation<'a> {
             } else {
                 self.numeric_attributes.remove(&name);
             }
+            if let Some(tie) = saved.tie {
+                self.tied_parameters.insert(name.clone(), tie);
+            } else {
+                self.tied_parameters.remove(&name);
+            }
             if let Some(array) = saved.array {
                 self.arrays.insert(name.clone(), array);
             } else {
                 self.arrays.remove(&name);
+            }
+            if let Some(array) = saved.associative {
+                self.associative_arrays.insert(name.clone(), array);
+            } else {
+                self.associative_arrays.remove(&name);
             }
             if saved.unset {
                 self.unset.insert(name.clone());
@@ -115,14 +151,92 @@ impl<'a> Invocation<'a> {
         if local {
             self.save_local(name)?;
         }
+        self.assign_indexed_values(name, values.into_iter().enumerate().collect())?;
+        Ok(status.unwrap_or(0))
+    }
+
+    pub(super) fn tied_names(&self, name: &str) -> Option<(&str, &TiedParameter)> {
+        self.tied_parameters
+            .get_key_value(name)
+            .or_else(|| {
+                self.tied_parameters
+                    .iter()
+                    .find(|(_, tie)| tie.array == name)
+            })
+            .map(|(name, tie)| (name.as_str(), tie))
+    }
+
+    pub(super) fn tied_partner(&self, name: &str) -> Option<&str> {
+        self.tied_names(name).map(|(scalar, tie)| {
+            if scalar == name {
+                tie.array.as_str()
+            } else {
+                scalar
+            }
+        })
+    }
+
+    pub(super) fn assign_indexed_values(
+        &mut self,
+        name: &str,
+        values: BTreeMap<usize, String>,
+    ) -> Result<(), String> {
+        self.ensure_writable(name)?;
+        if let Some((scalar, tie)) = self.tied_names(name) {
+            if scalar == name {
+                return Err("a tied scalar cannot become an array".into());
+            }
+            let scalar = scalar.to_owned();
+            self.ensure_writable(&scalar)?;
+            let value = values
+                .values()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(&tie.separator.to_string());
+            self.store_scalar(&scalar, value.into_bytes());
+        }
         self.hide_scalar(name);
+        self.associative_arrays.remove(name);
         self.numeric_attributes.remove(name);
-        self.arrays
-            .insert(name.into(), values.into_iter().enumerate().collect());
+        self.arrays.insert(name.into(), values);
+        Ok(())
+    }
+
+    pub(super) fn assign_associative_array(
+        &mut self,
+        name: &str,
+        words: &[Word],
+        local: bool,
+    ) -> Result<u8, String> {
+        if self.tied_names(name).is_some() {
+            return Err("a tied parameter cannot become associative".into());
+        }
+        self.ensure_writable(name)?;
+        let mut status = None;
+        let values = text_operands(&self.expand_words(words, &mut status)?)?;
+        if values.len() % 2 != 0 {
+            return Err("associative arrays need alternating keys and values".into());
+        }
+        if values.iter().step_by(2).any(String::is_empty) {
+            return Err("empty associative key".into());
+        }
+        if local {
+            self.save_local(name)?;
+        }
+        self.hide_scalar(name);
+        self.arrays.remove(name);
+        self.numeric_attributes.remove(name);
+        self.associative_arrays.insert(name.into(), {
+            let mut values = values.into_iter();
+            std::iter::from_fn(|| Some((values.next()?, values.next()?))).collect()
+        });
         Ok(status.unwrap_or(0))
     }
 
     fn save_local(&mut self, name: &str) -> Result<(), String> {
+        if self.tied_names(name).is_some() {
+            return Err("cannot localize a tied parameter".into());
+        }
         let saved = self.save_variable(name);
         let frame = self
             .locals
@@ -136,7 +250,9 @@ impl<'a> Invocation<'a> {
         SavedVariable {
             value: self.variables.get(name).cloned(),
             numeric: self.numeric_attributes.get(name).copied(),
+            tie: self.tied_parameters.get(name).cloned(),
             array: self.arrays.get(name).cloned(),
+            associative: self.associative_arrays.get(name).cloned(),
             exported: self.exported.contains(name),
             readonly: self.readonly.contains(name),
             getopts_offset: (name == "OPTIND").then_some(self.getopts_offset),
@@ -159,8 +275,12 @@ impl<'a> Invocation<'a> {
                 self.report(output, &format!("local: {error}"));
                 return 2;
             }
-            self.save_local(name).expect("local frame checked above");
+            if let Err(error) = self.save_local(name) {
+                self.report(output, &format!("local: {error}"));
+                return 2;
+            }
             self.arrays.remove(name);
+            self.associative_arrays.remove(name);
             self.numeric_attributes.remove(name);
             self.assign_value(name, value.into())
                 .expect("writable variable checked above");
@@ -341,12 +461,46 @@ impl<'a> Invocation<'a> {
         }
     }
 
+    pub(super) fn assign_printf_count(&mut self, name: &str, count: usize) -> Result<(), String> {
+        self.ensure_writable(name)?;
+        if self.tied_names(name).is_some() {
+            return Err("cannot make a tied parameter numeric".into());
+        }
+        self.arrays.remove(name);
+        self.associative_arrays.remove(name);
+        self.numeric_attributes
+            .insert(name.into(), NumericAttribute::Integer(10));
+        self.note_scalar_assignment_or_unset(name);
+        self.variables
+            .insert(name.into(), count.to_string().into_bytes());
+        if self.options.allexport {
+            self.exported.insert(name.into());
+        }
+        Ok(())
+    }
+
     pub(super) fn assign_value(&mut self, name: &str, value: String) -> Result<(), String> {
         self.assign_bytes(name, value.into_bytes())
     }
 
     pub(super) fn assign_bytes(&mut self, name: &str, value: Vec<u8>) -> Result<(), String> {
         self.ensure_writable(name)?;
+        if let Some((scalar, tie)) = self.tied_names(name) {
+            let text = std::str::from_utf8(&value).map_err(|_| "tied parameters require text")?;
+            if scalar != name {
+                return self.assign_indexed_values(name, [(0, text.to_owned())].into());
+            }
+            let array = tie.array.clone();
+            self.ensure_writable(&array)?;
+            let values = text
+                .split(tie.separator)
+                .map(str::to_owned)
+                .enumerate()
+                .collect();
+            self.arrays.insert(array, values);
+            self.store_scalar(name, value);
+            return Ok(());
+        }
         let value = if let Some(attribute) = self.numeric_attributes.get(name).copied() {
             let value =
                 std::str::from_utf8(&value).map_err(|_| "numeric assignment is not text")?;
@@ -356,25 +510,38 @@ impl<'a> Invocation<'a> {
                 self.evaluate_arithmetic_mode(value, true)?
             };
             match attribute {
-                NumericAttribute::Integer => attribute.format(number),
+                NumericAttribute::Integer(_) => NumericAttribute::Integer(10).format(number),
                 _ => crate::arithmetic::Number::Float(number.float()).to_string(),
             }
             .into_bytes()
         } else {
             value
         };
+        self.store_scalar(name, value);
+        Ok(())
+    }
+
+    fn store_scalar(&mut self, name: &str, value: Vec<u8>) {
         self.note_scalar_assignment_or_unset(name);
         self.variables.insert(name.into(), value);
         if self.options.allexport {
             self.exported.insert(name.into());
         }
-        Ok(())
     }
 
     fn unset_variable(&mut self, name: &str) -> Result<(), String> {
         self.ensure_writable(name)?;
+        if let Some((scalar, tie)) = self.tied_names(name) {
+            let (scalar, array) = (scalar.to_owned(), tie.array.clone());
+            self.ensure_writable(&scalar)?;
+            self.ensure_writable(&array)?;
+            self.tied_parameters.remove(&scalar);
+            self.unset_variable(&scalar)?;
+            return self.unset_variable(&array);
+        }
         self.note_scalar_assignment_or_unset(name);
         self.arrays.remove(name);
+        self.associative_arrays.remove(name);
         self.numeric_attributes.remove(name);
         self.hide_scalar(name);
         self.exported.remove(name);
@@ -401,6 +568,16 @@ impl<'a> Invocation<'a> {
     }
 
     fn format_variable(&self, name: &str, value: &[u8]) -> Vec<u8> {
+        if let Some(attribute @ NumericAttribute::Integer(base)) = self.numeric_attributes.get(name)
+            && *base != 10
+            && let Some(number) = std::str::from_utf8(value)
+                .ok()
+                .and_then(|text| text.parse::<i64>().ok())
+        {
+            return attribute
+                .format(crate::arithmetic::Number::Integer(number))
+                .into_bytes();
+        }
         if let Some(attribute @ (NumericAttribute::Fixed(_) | NumericAttribute::Exponential(_))) =
             self.numeric_attributes.get(name)
             && let Some(number) = std::str::from_utf8(value)
@@ -480,10 +657,19 @@ impl<'a> Invocation<'a> {
             if let Some((array, index)) =
                 name.strip_suffix(']').and_then(|name| name.split_once('['))
             {
+                if self.associative_arrays.contains_key(array) {
+                    self.ensure_writable(array)?;
+                    self.associative_arrays
+                        .get_mut(array)
+                        .unwrap()
+                        .remove(index);
+                    continue;
+                }
                 if let Ok(index) = index.parse::<usize>() {
                     self.ensure_writable(array)?;
-                    if let Some(values) = self.arrays.get_mut(array) {
+                    if let Some(mut values) = self.arrays.get(array).cloned() {
                         values.remove(&index);
+                        self.assign_indexed_values(array, values)?;
                     }
                     continue;
                 }
@@ -512,9 +698,13 @@ fn listing_operands(args: &[OsString]) -> Result<Option<&[OsString]>, String> {
 struct DeclarationOptions {
     global: bool,
     functions: Option<bool>,
+    function_trace: Option<Option<bool>>,
+    autoload: bool,
     numeric: Option<Option<NumericAttribute>>,
     listing: bool,
     arrays: Option<bool>,
+    associative: bool,
+    tied: Option<bool>,
     export: Option<bool>,
     readonly: Option<bool>,
 }
@@ -535,6 +725,9 @@ impl Invocation<'_> {
                 match flag {
                     b'g' => options.global = set,
                     b'f' => options.functions = Some(set),
+                    b't' => options.function_trace = Some(set.then_some(true)),
+                    b'T' => options.tied = Some(set),
+                    b'u' if set => options.autoload = true,
                     b'i' | b'E' | b'F' => {
                         if !set {
                             options.numeric = Some(None);
@@ -558,34 +751,114 @@ impl Invocation<'_> {
                         .transpose()
                         .map_err(|_| "invalid numeric attribute")?
                         .unwrap_or(10);
-                        if precision > 1024 || (flag == b'i' && precision != 10) {
+                        if precision > 1024 || (flag == b'i' && !(2..=36).contains(&precision)) {
                             return Err("unsupported numeric base or precision".into());
                         }
                         options.numeric = Some(Some(match flag {
-                            b'i' => NumericAttribute::Integer,
+                            b'i' => NumericAttribute::Integer(precision as u32),
                             b'F' => NumericAttribute::Fixed(precision),
                             _ => NumericAttribute::Exponential(precision),
                         }));
                     }
                     b'p' if set => options.listing = true,
                     b'a' => options.arrays = Some(set),
+                    b'A' if set => options.associative = true,
                     b'x' => options.export = Some(set),
                     b'r' => options.readonly = Some(set),
                     _ => return Err(format!("unsupported option: {}", option.to_string_lossy())),
                 }
             }
         }
-        if options.arrays == Some(true) && matches!(options.numeric, Some(Some(_))) {
+        if (options.arrays == Some(true) || options.associative)
+            && matches!(options.numeric, Some(Some(_)))
+        {
             return Err("cannot declare a numeric array".into());
+        }
+        if options.functions.is_some()
+            && let Some(set) = options.tied.take()
+        {
+            options.function_trace = Some(set.then_some(false));
+        }
+        if options.tied == Some(false) {
+            return Err("unset either tied parameter to remove the tie".into());
+        }
+        if options.tied == Some(true) {
+            if options.functions.is_some()
+                || options.arrays.is_some()
+                || options.associative
+                || options.readonly.is_some()
+                || options.numeric.is_some()
+                || options.function_trace.is_some()
+                || options.autoload
+            {
+                return Err("incompatible tied parameter attributes".into());
+            }
+            let names: Vec<_> = operands.collect();
+            if names.is_empty() {
+                let mut names: Vec<_> = self.tied_parameters.keys().collect();
+                names.sort_unstable();
+                for name in names {
+                    self.write_tie(name, output)?;
+                }
+                return Ok(());
+            }
+            if options.listing {
+                for name in names {
+                    let (scalar, _) = name
+                        .to_str()
+                        .and_then(|name| self.tied_names(name))
+                        .ok_or("not a tied parameter")?;
+                    self.write_tie(scalar, output)?;
+                }
+                return Ok(());
+            }
+            if !self.locals.is_empty() && !options.global {
+                return Err("local ties are not supported; use -gT".into());
+            }
+            return self.declare_tie(&names, options.export == Some(true));
+        }
+        let function_attributes = options.function_trace.is_some() || options.autoload;
+        if function_attributes && options.functions.is_none() {
+            return Err("function attributes require -f".into());
         }
         if let Some(bodies) = options.functions {
             if options.arrays.is_some()
+                || options.associative
                 || options.export.is_some()
                 || options.readonly.is_some()
                 || options.global
                 || options.numeric.is_some()
             {
                 return Err("unsupported function attributes".into());
+            }
+            if function_attributes && !options.listing {
+                if operands.peek().is_none() {
+                    return Err("expected a function name".into());
+                }
+                for name in operands {
+                    let name = name
+                        .to_str()
+                        .filter(|name| valid_name(name))
+                        .ok_or("invalid function name")?;
+                    if options.autoload {
+                        self.functions.entry(name.into()).or_insert_with(|| {
+                            crate::syntax::FunctionDefinition {
+                                body: Vec::new(),
+                                source: format!("{{ typeset -fu {name}; }}").into_bytes(),
+                                trace: None,
+                                autoload: true,
+                            }
+                        });
+                    }
+                    let function = self
+                        .functions
+                        .get_mut(name)
+                        .ok_or_else(|| format!("{name}: no such function"))?;
+                    if let Some(trace) = options.function_trace {
+                        function.trace = trace;
+                    }
+                }
+                return Ok(());
             }
             let names: Vec<_> = if operands.peek().is_none() {
                 let mut names: Vec<_> = self.functions.keys().map(String::as_str).collect();
@@ -601,7 +874,11 @@ impl Invocation<'_> {
                     .functions
                     .get(name)
                     .ok_or_else(|| format!("{name}: no such function"))?;
-                if bodies {
+                if bodies && function.autoload {
+                    output
+                        .write(&format!("typeset -fu {name}"))
+                        .map_err(|error| error.to_string())?;
+                } else if bodies {
                     output
                         .write(&format!("{name} () "))
                         .and_then(|()| output.write_bytes(&function.source))
@@ -619,13 +896,22 @@ impl Invocation<'_> {
                 .keys()
                 .map(String::as_str)
                 .chain(self.arrays.keys().map(String::as_str))
+                .chain(self.associative_arrays.keys().map(String::as_str))
                 .chain(self.exported.iter().map(String::as_str))
                 .chain(self.readonly.iter().map(String::as_str))
                 .collect();
             for name in names {
-                if options
-                    .arrays
-                    .is_none_or(|value| self.arrays.contains_key(name) == value)
+                if options.listing
+                    && self
+                        .tied_names(name)
+                        .is_some_and(|(scalar, _)| scalar != name)
+                {
+                    continue;
+                }
+                if (!options.associative || self.associative_arrays.contains_key(name))
+                    && options
+                        .arrays
+                        .is_none_or(|value| self.arrays.contains_key(name) == value)
                     && options
                         .export
                         .is_none_or(|value| self.exported.contains(name) == value)
@@ -673,9 +959,14 @@ impl Invocation<'_> {
             }
             if let Some(attribute) = options.numeric {
                 self.ensure_writable(name)?;
+                if self.tied_names(name).is_some() {
+                    return Err("cannot make a tied parameter numeric".into());
+                }
                 match attribute {
                     Some(attribute) => {
-                        if self.arrays.contains_key(name) {
+                        if self.arrays.contains_key(name)
+                            || self.associative_arrays.contains_key(name)
+                        {
                             return Err("cannot make an array numeric".into());
                         }
                         let old = self.numeric_attributes.insert(name.into(), attribute);
@@ -697,7 +988,17 @@ impl Invocation<'_> {
                     }
                 }
             }
-            if options.arrays == Some(true) {
+            if options.associative {
+                if options.export == Some(true) || options.arrays == Some(true) || value.is_some() {
+                    return Err(
+                        "use typeset -A name=(key value ...) to initialize an associative array"
+                            .into(),
+                    );
+                }
+                if !self.associative_arrays.contains_key(name) {
+                    self.assign_associative_array(name, &[], false)?;
+                }
+            } else if options.arrays == Some(true) {
                 if options.export == Some(true) {
                     return Err("cannot export an indexed array".into());
                 }
@@ -711,8 +1012,12 @@ impl Invocation<'_> {
             {
                 self.ensure_writable(name)?;
                 self.arrays.remove(name);
+                self.associative_arrays.remove(name);
                 self.assign_bytes(name, value.to_vec())?;
-            } else if self.variable_os(name).is_none() && !self.arrays.contains_key(name) {
+            } else if self.variable_os(name).is_none()
+                && !self.arrays.contains_key(name)
+                && !self.associative_arrays.contains_key(name)
+            {
                 self.assign_bytes(name, Vec::new())?;
             }
             match options.export {
@@ -731,14 +1036,119 @@ impl Invocation<'_> {
         Ok(())
     }
 
+    fn declare_tie(&mut self, args: &[&OsString], exported: bool) -> Result<(), String> {
+        let [scalar, array, extra @ ..] = args else {
+            return Err("-T requires a scalar and an array name".into());
+        };
+        if extra.len() > 1 {
+            return Err("too many -T operands".into());
+        }
+        let scalar = scalar.to_str().ok_or("invalid tied scalar")?;
+        let (scalar, value) = scalar
+            .split_once('=')
+            .map_or((scalar, None), |(name, value)| (name, Some(value)));
+        let array = array
+            .to_str()
+            .filter(|name| valid_name(name))
+            .ok_or("invalid tied array")?;
+        if !valid_name(scalar)
+            || scalar == array
+            || self.arrays.contains_key(scalar)
+            || self.associative_arrays.contains_key(scalar)
+            || self.associative_arrays.contains_key(array)
+            || self.numeric_attributes.contains_key(scalar)
+            || self.numeric_attributes.contains_key(array)
+        {
+            return Err("invalid tied parameters".into());
+        }
+        self.ensure_writable(scalar)?;
+        self.ensure_writable(array)?;
+        if self.tied_names(scalar).is_some() || self.tied_names(array).is_some() {
+            return Err("parameter is already tied".into());
+        }
+        let separator = if let Some(arg) = extra.first() {
+            let mut chars = arg.to_str().ok_or("invalid separator")?.chars();
+            match (chars.next(), chars.next()) {
+                (Some(ch), None) => ch,
+                _ => return Err("separator must be one character".into()),
+            }
+        } else {
+            ':'
+        };
+        let existing = if value.is_none() {
+            self.raw_variable_os(scalar)
+        } else {
+            None
+        };
+        if existing
+            .as_ref()
+            .is_some_and(|value| value.to_str().is_none())
+        {
+            return Err("tied parameters require text".into());
+        }
+        let previous_array = self.arrays.get(array).cloned().unwrap_or_default();
+        self.tied_parameters.insert(
+            scalar.into(),
+            TiedParameter {
+                array: array.into(),
+                separator,
+            },
+        );
+        if let Some(value) = value
+            .map(str::as_bytes)
+            .or_else(|| existing.as_ref().map(|value| value.as_bytes()))
+        {
+            self.assign_bytes(scalar, value.to_vec())?;
+            self.hide_scalar(array);
+        } else {
+            self.assign_indexed_values(array, previous_array)?;
+        }
+        self.exported.remove(array);
+        if exported {
+            self.exported.insert(scalar.into());
+        }
+        Ok(())
+    }
+
+    fn write_tie(&self, scalar: &str, output: &Descriptor) -> Result<(), String> {
+        let tie = &self.tied_parameters[scalar];
+        let value = self.raw_variable_os(scalar).unwrap_or_default();
+        let flag = if self.exported.contains(scalar) {
+            "xT"
+        } else {
+            "T"
+        };
+        output
+            .write(&format!(
+                "typeset -{flag} {scalar}={} {} {}\n",
+                quote_scalar(value.as_bytes()),
+                tie.array,
+                quote_scalar(tie.separator.to_string().as_bytes())
+            ))
+            .map_err(|error| error.to_string())
+    }
+
     fn write_declaration(
         &self,
         name: &str,
         replay: bool,
         output: &Descriptor,
     ) -> Result<(), String> {
+        if replay && let Some((scalar, _)) = self.tied_names(name) {
+            return self.write_tie(scalar, output);
+        }
         let mut attributes = String::new();
-        let assignment = if let Some(array) = self.arrays.get(name) {
+        let assignment = if let Some(array) = self.associative_arrays.get(name) {
+            attributes.push('A');
+            let values = array
+                .iter()
+                .flat_map(|(key, value)| {
+                    [quote_scalar(key.as_bytes()), quote_scalar(value.as_bytes())]
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{name}=({values})")
+        } else if let Some(array) = self.arrays.get(name) {
             attributes.push('a');
             let values = array
                 .values()
@@ -767,7 +1177,9 @@ impl Invocation<'_> {
             attributes.push_str(&attribute.flag());
         }
         let listing = if replay {
-            if attributes.starts_with('a') {
+            if attributes.starts_with('A') && attributes.len() > 1 {
+                format!("typeset -A {assignment}\ntypeset -{attributes} {name}\n")
+            } else if attributes.starts_with('a') {
                 // The simple assignment syntax owns array literals.
                 format!("{assignment}\ntypeset -{attributes} {name}\n")
             } else if attributes.is_empty() {
