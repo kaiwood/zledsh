@@ -94,6 +94,7 @@ pub(crate) enum Part {
     },
     Substitution(String),
     Arithmetic(Word),
+    Substring(Substring),
     Length(String),
     Trim {
         name: String,
@@ -118,8 +119,22 @@ pub(crate) enum ParameterOperator {
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Substring {
+    pub target: SubstringTarget,
+    pub offset: Word,
+    pub length: Option<Word>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) enum SubstringTarget {
+    Scalar(String),
+    Positional { star: bool },
+    Array { name: String, index: ArrayIndex },
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ArrayIndex {
-    All,
+    All { star: bool },
     Number(usize),
     Variable(String),
 }

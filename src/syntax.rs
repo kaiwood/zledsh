@@ -10,7 +10,7 @@ use self::ast::HereDocument;
 pub(crate) use self::ast::WordPart;
 pub(crate) use self::ast::{
     ArrayIndex, CaseClause, Command, Condition, ParameterOperator, Part, Redirect, RedirectKind,
-    Script, Statement, Word,
+    Script, Statement, Substring, SubstringTarget, Word,
 };
 pub(crate) use self::simple_command::descriptor_number;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

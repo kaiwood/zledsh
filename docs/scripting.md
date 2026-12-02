@@ -48,6 +48,23 @@ Brace expansion generates arguments before parameter and pathname expansion: `pr
 
 Use `$((expression))` for signed integer arithmetic, including assignments and short-circuit operators. Arithmetic operands allow parameter and command substitutions; a backslash before `$` or a backquote keeps that character literal. Invalid arithmetic reports an expansion error. As a command, `((expression))` uses the same operators, writes no result, and succeeds only when the value is nonzero. Backquoted command substitution also runs natively; prefer `$(...)` when nesting substitutions.
 
+### Slice strings and lists
+
+Use `${value:offset:length}` to take part of a string, or `${value:offset}` to take the rest. The offset starts at zero, and both bounds are integer arithmetic expressions. A negative offset counts from the end: write `${value: -3}` with a space so the shell doesn't read it as the `:-` default operator. A negative length marks the end of the slice relative to the end of the string.
+
+```sh
+version=v0.5.0
+printf '%s\n' "${version:1}"    # 0.5.0
+printf '%s\n' "${version:1:3}"  # 0.5
+printf '%s\n' "${version: -1}"  # 0
+```
+
+String slices also work on individual arguments (`${1:1:3}`) and indexed array elements (`${items[0]:1:3}`). Like `${#value}`, they count characters in the selected `LC_CTYPE` locale. Each malformed byte counts as one unit and is preserved.
+
+Use `"${@:2}"` to forward arguments starting at `$2`, or `"${@:2:3}"` to forward at most three. Offset `0` includes `$0`, and offset `-1` starts at the last argument. Use `"${items[@]:offset:length}"` to slice an indexed array: the offset is an array index, negative offsets count from one past the highest index, and the length counts existing elements, skipping holes. List lengths cannot be negative. Quoted `@` slices keep each item as a separate argument, including empty items; quoted `*` slices (`"${*:2}"` or `"${items[*]:2}"`) join them using the first character of `IFS`.
+
+Substring expansion is a zledsh extension, not POSIX shell syntax.
+
 ## Combine commands
 
 `&&` and `||` short-circuit, and `!` reverses a pipeline’s exit status. `for`, `while`, and `until` support `break` and `continue`. `case` selects the first matching pattern, with `*`, `?`, bracket expressions, and `|` alternatives. Quote metacharacters to match them literally; unlike filename patterns, `case` patterns can match slashes and leading dots. End a branch with `;&` to run the following branch without testing its pattern. Use `{ list; }` to group commands without isolating changes to variables or the working directory. Use `( list )` to isolate those changes and `exit` in a subshell.

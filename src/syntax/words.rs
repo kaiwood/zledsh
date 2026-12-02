@@ -1,7 +1,7 @@
 use super::source::Source;
 use super::{
-    ArrayIndex, ParameterOperator, ParseError, ParseResult, Part, Word, WordPart, boundary, list,
-    logical_sequence, skip_continuations,
+    ArrayIndex, ParameterOperator, ParseError, ParseResult, Part, Substring, SubstringTarget, Word,
+    WordPart, boundary, list, logical_sequence, skip_continuations,
 };
 use crate::locale::{Locale, SourceEncoding};
 
@@ -366,15 +366,16 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
             skip_continuations(input)?;
             if let Some(symbol) = input.next_if(|ch| matches!(ch, '@' | '*')) {
                 skip_continuations(input)?;
-                input
-                    .next_if_eq(&'}')
-                    .ok_or("unsupported braced parameter operator")?;
-                word.push(
-                    Part::Positional {
-                        star: symbol == '*',
-                    },
-                    quoted,
-                );
+                let star = symbol == '*';
+                let part = if input.next_if_eq(&':').is_some() {
+                    substring(input, SubstringTarget::Positional { star })?
+                } else {
+                    input
+                        .next_if_eq(&'}')
+                        .ok_or("unsupported braced parameter operator")?;
+                    Part::Positional { star }
+                };
+                word.push(part, quoted);
                 return Ok(());
             }
             if input.peek() == Some(&'#') {
@@ -393,8 +394,10 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
             let name = parameter_name(input)?.ok_or("unsupported braced parameter")?;
             if input.next_if_eq(&'[').is_some() {
                 skip_continuations(input)?;
-                let index = if input.next_if_eq(&'@').is_some() {
-                    ArrayIndex::All
+                let index = if let Some(symbol) = input.next_if(|ch| matches!(ch, '@' | '*')) {
+                    ArrayIndex::All {
+                        star: symbol == '*',
+                    }
                 } else if input.peek().is_some_and(char::is_ascii_digit) {
                     let mut digits = String::new();
                     while let Some(digit) = input.next_if(char::is_ascii_digit) {
@@ -409,10 +412,22 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
                 } else {
                     ArrayIndex::Variable(continued_name(input)?.ok_or("expected an array index")?)
                 };
-                if !logical_sequence(input, "]}")? {
-                    return Err("expected ]} after array index".into());
-                }
-                word.push(Part::Array { name, index }, quoted);
+                skip_continuations(input)?;
+                input
+                    .next_if_eq(&']')
+                    .ok_or("expected ]} after array index")?;
+                skip_continuations(input)?;
+                let part = if input.next_if_eq(&':').is_some() {
+                    substring(input, SubstringTarget::Array { name, index })?
+                } else {
+                    if matches!(index, ArrayIndex::All { star: true })
+                        || input.next_if_eq(&'}').is_none()
+                    {
+                        return Err("expected ]} after array index".into());
+                    }
+                    Part::Array { name, index }
+                };
+                word.push(part, quoted);
                 return Ok(());
             }
             if let Some(op) = input.next_if(|ch| matches!(ch, '#' | '%')) {
@@ -442,7 +457,8 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
             let default = if operator.is_some() {
                 Some(parameter_word(input, quoted)?)
             } else if if_empty {
-                return Err("unsupported braced parameter operator".into());
+                word.push(substring(input, SubstringTarget::Scalar(name))?, quoted);
+                return Ok(());
             } else {
                 None
             };
@@ -477,6 +493,70 @@ fn parameter_at(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
     };
     word.push(part, quoted);
     Ok(())
+}
+
+fn substring(input: &mut Source<'_>, target: SubstringTarget) -> ParseResult<Part> {
+    skip_continuations(input)?;
+    if input
+        .peek()
+        .is_some_and(|ch| matches!(ch, '-' | '+' | '=' | '?'))
+    {
+        return Err("unsupported braced parameter operator".into());
+    }
+    let offset = substring_expression(input, true)?;
+    let length = if input.next_if_eq(&':').is_some() {
+        Some(substring_expression(input, false)?)
+    } else {
+        None
+    };
+    input
+        .next_if_eq(&'}')
+        .ok_or(ParseError::Incomplete("unclosed substring expansion"))?;
+    Ok(Part::Substring(Substring {
+        target,
+        offset,
+        length,
+    }))
+}
+
+fn substring_expression(input: &mut Source<'_>, offset: bool) -> ParseResult<Word> {
+    let mut expression = Word::default();
+    let mut parentheses = 0usize;
+    let mut questions = 0usize;
+    // A colon in a conditional expression is not the length separator.
+    while let Some(ch) = input
+        .next_if(|ch| *ch != '}' && !(*ch == ':' && offset && parentheses == 0 && questions == 0))
+    {
+        match ch {
+            '(' => {
+                parentheses += 1;
+                literal(&mut expression, ch, true);
+            }
+            ')' => {
+                parentheses = parentheses.saturating_sub(1);
+                literal(&mut expression, ch, true);
+            }
+            '?' | ':' if offset && parentheses == 0 => {
+                questions = if ch == '?' {
+                    questions + 1
+                } else {
+                    questions - 1
+                };
+                literal(&mut expression, ch, true);
+            }
+            '$' => parameter_at(input, &mut expression, true)?,
+            '`' => backquoted(input, &mut expression, true)?,
+            '"' => double_quoted(input, &mut expression)?,
+            '\'' => expression.push(Part::Literal(single_quoted(input)?), true),
+            '\\' => match input.next_if(|ch| matches!(ch, '\n' | '$' | '`' | '\\' | '}' | ':')) {
+                Some('\n') => {}
+                Some(ch) => literal(&mut expression, ch, true),
+                None => literal(&mut expression, ch, true),
+            },
+            _ => literal(&mut expression, ch, true),
+        }
+    }
+    Ok(expression)
 }
 
 fn parameter_name(input: &mut Source<'_>) -> ParseResult<Option<String>> {

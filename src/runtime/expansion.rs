@@ -3,7 +3,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use super::{DEFAULT_IFS, Invocation, direct_name, valid_name};
 use crate::diagnostics::ParameterMessage;
-use crate::syntax::{self, ArrayIndex, ParameterOperator, Part, Word};
+use crate::syntax::{self, ArrayIndex, ParameterOperator, Part, Substring, SubstringTarget, Word};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
@@ -18,6 +18,28 @@ struct Fragment {
 }
 
 type Field = Vec<Fragment>;
+
+fn append_values(
+    fields: &mut Vec<Field>,
+    field: &mut Field,
+    values: impl IntoIterator<Item = Vec<u8>>,
+    origin: Origin,
+) {
+    let mut values = values.into_iter();
+    if let Some(text) = values.next() {
+        field.push(Fragment { text, origin });
+        for text in values {
+            fields.push(std::mem::take(field));
+            field.push(Fragment { text, origin });
+        }
+    }
+}
+
+fn substring_start(offset: i64, end: i128) -> Option<i128> {
+    let offset = i128::from(offset);
+    let start = if offset < 0 { end + offset } else { offset };
+    (0..=end).contains(&start).then_some(start)
+}
 
 fn login_home(login: &str) -> Option<Vec<u8>> {
     let login = CString::new(login).ok()?;
@@ -438,6 +460,199 @@ impl<'a> Invocation<'a> {
         message
     }
 
+    fn array_element(&self, name: &str, index: &ArrayIndex) -> Option<OsString> {
+        let index = match index {
+            ArrayIndex::Number(index) => *index,
+            ArrayIndex::Variable(name) => self.variable(name)?.parse().ok()?,
+            ArrayIndex::All { .. } => unreachable!(),
+        };
+        match self.arrays.get(name) {
+            Some(array) => array.get(&index).map(OsString::from),
+            None if index == 0 => self.variable_os(name),
+            None => None,
+        }
+    }
+
+    fn join_values(&self, values: &[Vec<u8>]) -> Vec<u8> {
+        let ifs = self.variable_os("IFS");
+        let separator = ifs
+            .as_deref()
+            .map_or(DEFAULT_IFS.as_bytes(), OsStrExt::as_bytes);
+        let width = if separator.is_empty() {
+            0
+        } else {
+            self.character_locale().map_or(1, |locale| {
+                locale
+                    .character_lengths(separator)
+                    .first()
+                    .copied()
+                    .unwrap_or(0)
+            })
+        };
+        values.join(&separator[..width])
+    }
+
+    fn substring_bound(&mut self, word: &Word, status: &mut Option<u8>) -> Result<i64, String> {
+        let result = self.expand(word, status).and_then(|parts| {
+            let expression = parts.join(" ");
+            if expression.trim().is_empty() {
+                Ok(0)
+            } else {
+                self.evaluate_arithmetic_text(&expression)
+            }
+        });
+        result.map_err(|error| self.parameter_error(format!("substring expansion: {error}")))
+    }
+
+    fn substring_length(
+        &mut self,
+        slice: &Substring,
+        status: &mut Option<u8>,
+    ) -> Result<Option<i64>, String> {
+        slice
+            .length
+            .as_ref()
+            .map(|word| self.substring_bound(word, status))
+            .transpose()
+    }
+
+    fn substring_list_bounds(
+        &mut self,
+        slice: &Substring,
+        end: i128,
+        status: &mut Option<u8>,
+    ) -> Result<Option<(usize, usize)>, String> {
+        let offset = self.substring_bound(&slice.offset, status)?;
+        let Some(start) = substring_start(offset, end) else {
+            return Ok(None);
+        };
+        let count = match self.substring_length(slice, status)? {
+            Some(length) if length < 0 => {
+                return Err(
+                    self.parameter_error("substring expansion: negative list length".into())
+                );
+            }
+            Some(length) => usize::try_from(length).unwrap_or(usize::MAX),
+            None => usize::MAX,
+        };
+        Ok((start < end).then_some((start as usize, count)))
+    }
+
+    fn expand_substring(
+        &mut self,
+        slice: &Substring,
+        status: &mut Option<u8>,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let (name, value) = match &slice.target {
+            SubstringTarget::Positional { .. } => {
+                let bounds =
+                    self.substring_list_bounds(slice, self.args.len() as i128 + 1, status)?;
+                return Ok(match bounds {
+                    Some((start, count)) => std::iter::once(&self.arg0)
+                        .chain(&self.args)
+                        .skip(start)
+                        .take(count)
+                        .cloned()
+                        .collect(),
+                    None => Vec::new(),
+                });
+            }
+            SubstringTarget::Array {
+                name,
+                index: ArrayIndex::All { .. },
+            } => {
+                let scalar = if self.arrays.contains_key(name) {
+                    None
+                } else {
+                    self.variable_os(name)
+                };
+                let last = self
+                    .arrays
+                    .get(name)
+                    .and_then(|array| array.last_key_value().map(|(&key, _)| key))
+                    .or_else(|| scalar.as_ref().map(|_| 0));
+                let Some(last) = last else {
+                    return Ok(Vec::new());
+                };
+                let Some((start, count)) =
+                    self.substring_list_bounds(slice, last as i128 + 1, status)?
+                else {
+                    return Ok(Vec::new());
+                };
+                return Ok(match scalar {
+                    Some(value) => std::iter::once(value.into_vec()).take(count).collect(),
+                    None => self
+                        .arrays
+                        .get(name)
+                        .into_iter()
+                        .flat_map(|array| array.range(start..))
+                        .take(count)
+                        .map(|(_, value)| value.as_bytes().to_vec())
+                        .collect(),
+                });
+            }
+            SubstringTarget::Scalar(name) => {
+                let value = if self.arrays.contains_key(name) {
+                    self.array_element(name, &ArrayIndex::Number(0))
+                } else {
+                    self.parameter_value(name)
+                };
+                (name, value)
+            }
+            SubstringTarget::Array { name, index } => (name, self.array_element(name, index)),
+        };
+        let Some(value) = self.require_parameter(name, value)? else {
+            return Ok(vec![Vec::new()]);
+        };
+        Ok(vec![self.substring_scalar(
+            slice,
+            value.into_vec(),
+            status,
+        )?])
+    }
+
+    fn substring_scalar(
+        &mut self,
+        slice: &Substring,
+        mut value: Vec<u8>,
+        status: &mut Option<u8>,
+    ) -> Result<Vec<u8>, String> {
+        let offset = self.substring_bound(&slice.offset, status)?;
+        let widths = self
+            .character_locale()
+            .map(|locale| locale.character_lengths(&value));
+        let end = widths.as_ref().map_or(value.len(), Vec::len) as i128;
+        let Some(start) = substring_start(offset, end) else {
+            return Ok(Vec::new());
+        };
+        let stop = match self.substring_length(slice, status)? {
+            Some(length) if length < 0 => end + i128::from(length),
+            Some(length) => (start + i128::from(length)).min(end),
+            None => end,
+        };
+        if stop < start {
+            return Err(self.parameter_error("substring expansion: end precedes offset".into()));
+        }
+        let (start, stop) = (start as usize, stop as usize);
+        let (first, last) = match widths {
+            Some(widths) => {
+                let first = widths[..start]
+                    .iter()
+                    .map(|&width| width.max(1))
+                    .sum::<usize>();
+                let len = widths[start..stop]
+                    .iter()
+                    .map(|&width| width.max(1))
+                    .sum::<usize>();
+                (first, first + len)
+            }
+            None => (start, stop),
+        };
+        value.truncate(last);
+        value.drain(..first);
+        Ok(value)
+    }
+
     fn expand_parts(
         &mut self,
         word: &Word,
@@ -522,37 +737,31 @@ impl<'a> Invocation<'a> {
                 }
                 Part::Positional { star } if *star && (part.quoted || !field_splitting) => {
                     // POSIX.1-2024 2.5.2: only join $* in a non-splitting context.
-                    let ifs = self.variable_os("IFS");
-                    let separator = ifs
-                        .as_deref()
-                        .map_or(DEFAULT_IFS.as_bytes(), OsStrExt::as_bytes);
-                    let width = if separator.is_empty() {
-                        0
-                    } else {
-                        self.character_locale().map_or(1, |locale| {
-                            locale
-                                .character_lengths(separator)
-                                .first()
-                                .copied()
-                                .unwrap_or(0)
-                        })
-                    };
-                    field.push(bytes(self.args.join(&separator[..width])));
+                    field.push(bytes(self.join_values(&self.args)));
                 }
                 Part::Positional { .. } => {
-                    let Some((first, rest)) = self.args.split_first() else {
-                        continue;
-                    };
-                    field.push(bytes(first.clone()));
-                    for arg in rest {
-                        fields.push(std::mem::take(&mut field));
-                        field.push(bytes(arg.clone()));
+                    append_values(&mut fields, &mut field, self.args.iter().cloned(), origin);
+                }
+                Part::Substring(slice) => {
+                    let values = self.expand_substring(slice, status)?;
+                    let star = matches!(
+                        slice.target,
+                        SubstringTarget::Positional { star: true }
+                            | SubstringTarget::Array {
+                                index: ArrayIndex::All { star: true },
+                                ..
+                            }
+                    );
+                    if star && (part.quoted || !field_splitting) {
+                        field.push(bytes(self.join_values(&values)));
+                    } else {
+                        append_values(&mut fields, &mut field, values, origin);
                     }
                 }
                 Part::Array { name, index } => {
                     let array = self.arrays.get(name);
                     match index {
-                        ArrayIndex::All => {
+                        ArrayIndex::All { .. } => {
                             if let Some(array) = array {
                                 let mut values = array.values();
                                 let Some(first) = values.next() else { continue };
@@ -568,21 +777,10 @@ impl<'a> Invocation<'a> {
                             }
                         }
                         _ => {
-                            let mut text = String::new();
-                            let index = match index {
-                                ArrayIndex::Number(index) => Some(*index),
-                                ArrayIndex::Variable(name) => {
-                                    self.variable(name).and_then(|value| value.parse().ok())
-                                }
-                                ArrayIndex::All => unreachable!(),
-                            };
-                            if let Some(index) = index {
-                                if let Some(value) = array.and_then(|array| array.get(&index)) {
-                                    text.push_str(value);
-                                } else if index == 0 && array.is_none() {
-                                    text = self.variable(name).unwrap_or_default();
-                                }
-                            }
+                            let text = self
+                                .array_element(name, index)
+                                .and_then(|value| value.into_string().ok())
+                                .unwrap_or_default();
                             field.push(fragment(text));
                         }
                     }

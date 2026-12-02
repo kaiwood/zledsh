@@ -1008,3 +1008,120 @@ emit=5; show "$((emit))" "$((1 + 2))""#,
         "argc=2\n<left:\\$>\n<left:\\>\nargc=2\n<5>\n<3>\n",
     );
 }
+
+#[test]
+fn substring_expansion_slices_scalars_and_evaluates_arithmetic_bounds() {
+    assert_expansion(
+        r#"value=abcdef; offset=1; length=2
+show "${value:offset + 1:length}" "${value:3}" "${value: -3:2}" "${value:1:-2}"
+show "${value:99}" "${value: -99:1}" "${value:2:0}" ${value:99} "${unset:-fallback}"
+show "${value:1 ? 2 : 3:1}" "${value:(0 ? 2 : 3):1}" "${value:${unset:-1}:$(printf 2)}"
+show "${value::2}" "${value:2:}" "${1:1:2}" "${value:1:\
+2}"
+value='!a b?'; show ${value:1:3} "${value:1:3}"
+( show "${value:2:2}" )"#,
+        &["wxyz"],
+        concat!(
+            "argc=4\n<cd>\n<def>\n<de>\n<bcd>\n",
+            "argc=4\n<>\n<>\n<>\n<fallback>\n",
+            "argc=3\n<c>\n<d>\n<bc>\n",
+            "argc=4\n<ab>\n<>\n<xy>\n<bc>\n",
+            "argc=3\n<a>\n<b>\n<a b>\n",
+            "argc=1\n< b>\n",
+        ),
+    );
+}
+
+#[test]
+fn substring_expansion_preserves_positional_list_boundaries() {
+    assert_expansion(
+        r#"show "${@:0:2}"
+show "${@: -2}" "${@:1:0}" "${@:9}" "${@: -9}"
+show pre"${@:1:2}"post
+IFS=:; show "${*:1:2}" ${*:1:2}
+set --; show "${@:1}" "${*:1}" "${@:0}"
+"#,
+        &["a b", "", "last"],
+        concat!(
+            "argc=2\n<expansion-test>\n<a b>\n",
+            "argc=2\n<>\n<last>\n",
+            "argc=2\n<prea b>\n<post>\n",
+            "argc=2\n<a b:>\n<a b>\n",
+            "argc=2\n<>\n<expansion-test>\n",
+        ),
+    );
+}
+
+#[test]
+fn substring_expansion_slices_sparse_indexed_arrays() {
+    assert_expansion(
+        r#"items=('a b' gap '' gap tail)
+unset 'items[1]' 'items[3]'
+show "${items[@]:1:2}" "${items[@]: -2:1}" "${items[@]:5}" "${items[@]: -6}"
+show "${items[@]:0:0}" "${items[@]:0:2}" ${items[@]:0:2}
+show "${items[@\
+]}" "${items[@\
+]\
+:4}"
+IFS=:; index=0
+show "${items[*]:0:2}" "${items[index]:1:2}" "${items:2}"
+scalar='a b'; show "${scalar[@]:0:1}" "${scalar[0]:2}"
+"#,
+        &[],
+        concat!(
+            "argc=3\n<>\n<tail>\n<tail>\n",
+            "argc=4\n<a b>\n<>\n<a>\n<b>\n",
+            "argc=4\n<a b>\n<>\n<tail>\n<tail>\n",
+            "argc=3\n<a b:>\n< b>\n<b>\n",
+            "argc=2\n<a b>\n<b>\n",
+        ),
+    );
+}
+
+#[test]
+fn substring_expansion_preserves_native_bytes_and_uses_character_offsets() {
+    assert_expansion_bytes(
+        r#"value=$1; show "${value:1:2}" "${@:1:1}""#,
+        &[b"a\xff\x80z"],
+        "C",
+        b"argc=2\n<\xff\x80>\n<a\xff\x80z>\n",
+    );
+    let Some(utf8) = available_locale(&["en_US.UTF-8", "C.UTF-8"]) else {
+        return;
+    };
+    assert_expansion_bytes(
+        r#"value=$1; show "${value:1:2}" "${value: -2:1}""#,
+        &[b"a\xc3\xa9\xffz"],
+        utf8,
+        b"argc=2\n<\xc3\xa9\xff>\n<\xff>\n",
+    );
+}
+
+#[test]
+fn substring_expansion_errors_stop_noninteractive_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    for (command, diagnostic) in [
+        ("${value:1 / 0}", "invalid arithmetic division"),
+        ("${value:3:-2}", "end precedes offset"),
+        ("${@:1:-1}", "negative list length"),
+        ("${items[@]:0:-1}", "negative list length"),
+        ("${missing:0:1}", "missing: parameter is unset"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "C")
+            .args(["-uc", &format!("value=abcd; items=(a b); set -- a; printf '%s' \"{command}\"; printf wrong > continued")])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{output:?}"
+        );
+        assert!(!dir.path().join("continued").exists());
+    }
+}
