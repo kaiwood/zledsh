@@ -1,7 +1,7 @@
 use super::source::Source;
 use super::{
     ArrayIndex, ParameterOperator, ParseError, ParseResult, Part, Substring, SubstringTarget, Word,
-    WordPart, boundary, list, logical_sequence, skip_continuations,
+    WordPart, boundary, file_substitution_target, list, logical_sequence, skip_continuations,
 };
 use crate::locale::{Locale, SourceEncoding};
 
@@ -717,7 +717,13 @@ fn backquoted(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseRes
                 nested.character_locale = input.character_locale;
                 list(&mut nested, &[], 0)?;
                 nested.require_here_documents()?;
-                word.push(Part::Substitution(source), quoted);
+                word.push(
+                    Part::Substitution {
+                        source,
+                        file_candidate: false,
+                    },
+                    quoted,
+                );
                 return Ok(());
             }
             '\\' => match input.next_if(|ch| {
@@ -746,7 +752,7 @@ fn substitution(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
     let pending = std::mem::take(&mut input.pending_here);
     // Alias expansion must participate in delimiter detection: an alias may
     // introduce a here-document whose body contains a literal right parenthesis.
-    list(input, &[")"], 0)?;
+    let script = list(input, &[")"], 0)?;
     input.require_here_documents()?;
     if input.peek().is_none() {
         return Err(ParseError::Incomplete("unclosed command substitution"));
@@ -767,7 +773,13 @@ fn substitution(input: &mut Source<'_>, word: &mut Word, quoted: bool) -> ParseR
             true
         })
         .collect();
-    word.push(Part::Substitution(source), quoted);
+    word.push(
+        Part::Substitution {
+            source,
+            file_candidate: file_substitution_target(&script).is_some(),
+        },
+        quoted,
+    );
     Ok(())
 }
 

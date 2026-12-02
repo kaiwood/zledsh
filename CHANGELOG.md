@@ -5,6 +5,7 @@
 ### Shell
 
 - Added substring expansion for scalar values, positional arguments, and indexed arrays.
+- Added `$(<file)` to capture file contents without invoking `cat`.
 
 ### Interactive
 

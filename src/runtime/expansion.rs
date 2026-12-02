@@ -793,8 +793,11 @@ impl<'a> Invocation<'a> {
                         })?;
                     field.push(fragment(value.to_string()));
                 }
-                Part::Substitution(source) => {
-                    let (text, code) = self.substitute(source)?;
+                Part::Substitution {
+                    source,
+                    file_candidate,
+                } => {
+                    let (text, code) = self.substitute(source, *file_candidate)?;
                     *status = Some(code);
                     field.push(bytes(text));
                 }

@@ -13,7 +13,7 @@ use super::redirection::DescriptorState;
 use crate::{
     options::ShellOptions,
     process,
-    syntax::{Command, Script, Statement},
+    syntax::{Command, Redirect, RedirectKind, Script, Statement, Word, file_substitution_target},
 };
 
 // State inherited by both native shell workers.
@@ -51,7 +51,10 @@ struct WorkerState {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum WorkerTask {
-    Script(String),
+    Script {
+        source: String,
+        file_candidate: bool,
+    },
     List(Script),
     Stage(Command),
     Complete {
@@ -93,7 +96,7 @@ impl<'a> Invocation<'a> {
         shell.inherited_background_pid = saved.last_background_pid;
         if let Some(closed) = closed {
             shell.relay_job_stops = shell.options.monitor.unwrap_or(false)
-                && !matches!(saved.task, WorkerTask::Script(_));
+                && !matches!(saved.task, WorkerTask::Script { .. });
             let descriptors = worker_descriptors(closed);
             shell.descriptors = DescriptorState::new(descriptors.clone());
             let mut input = BufReader::with_capacity(1, process::Stdin);
@@ -104,7 +107,19 @@ impl<'a> Invocation<'a> {
                 WorkerTask::Stage(command) => {
                     shell.run_simple_command(&command, &mut input, &descriptors, true)
                 }
-                WorkerTask::Script(source) => {
+                WorkerTask::Script {
+                    source,
+                    file_candidate,
+                } => {
+                    // Lookahead only marked a candidate. Resolve the filename
+                    // from the worker's parse so aliases keep their normal timing.
+                    if file_candidate
+                        && let Ok(script) = shell.parse_at(&source, false, 1, None)
+                        && let Some((target, line)) = file_substitution_target(&script)
+                    {
+                        let status = shell.capture_file(target.clone(), line, descriptors);
+                        return Ok(shell.finish(&mut input, Ok(status)));
+                    }
                     let result = shell.run_source(&source, &mut input).map(|()| shell.status);
                     return Ok(shell.finish(&mut input, result));
                 }
@@ -114,7 +129,7 @@ impl<'a> Invocation<'a> {
         }
         process::null_stdin().map_err(|error| error.to_string())?;
         match saved.task {
-            WorkerTask::Script(source) => {
+            WorkerTask::Script { source, .. } => {
                 let result = shell
                     .run_source(&source, &mut io::empty())
                     .map(|()| shell.status);
@@ -279,11 +294,43 @@ impl<'a> Invocation<'a> {
         Ok(child)
     }
 
-    fn substitution_command(&self, source: &str) -> io::Result<std::process::Command> {
+    fn capture_file(&mut self, target: Word, line: usize, mut descriptors: Descriptors) -> u8 {
+        if self.parse_only() {
+            return 0;
+        }
+        self.set_lineno(line);
+        let redirect = Redirect::File {
+            fd: 0,
+            target,
+            kind: RedirectKind::Read,
+        };
+        let result = self
+            .redirect(&[redirect], &mut descriptors, &mut None)
+            .and_then(|()| {
+                let Descriptor::File(file) = &descriptors[0] else {
+                    unreachable!()
+                };
+                let mut output = io::stdout().lock();
+                io::copy(&mut file.as_ref(), &mut output)
+                    .and_then(|_| output.flush())
+                    .map_err(|error| {
+                        format!("command substitution: {}", self.messages().io(&error))
+                    })
+            });
+        match result {
+            Ok(()) => 0,
+            Err(error) => {
+                self.report(&descriptors[2], &error);
+                if self.exited { 2 } else { 1 }
+            }
+        }
+    }
+
+    fn substitution_command(&self, task: WorkerTask) -> io::Result<std::process::Command> {
         use std::os::unix::process::CommandExt;
 
         let descriptors = self.descriptors.for_expansion();
-        let state = worker_payload(&self.worker_state(WorkerTask::Script(source.into())))?;
+        let state = worker_payload(&self.worker_state(task))?;
         let state_fd = process::duplicate(state.as_raw_fd())?;
         let closed = closed_stdio(&descriptors) & !(1 << 1);
         let mut command = std::process::Command::new(std::env::current_exe()?);
@@ -325,9 +372,16 @@ impl<'a> Invocation<'a> {
         Ok(command)
     }
 
-    pub(super) fn substitute(&self, source: &str) -> Result<(Vec<u8>, u8), String> {
+    pub(super) fn substitute(
+        &self,
+        source: &str,
+        file_candidate: bool,
+    ) -> Result<(Vec<u8>, u8), String> {
         let capture = || -> io::Result<_> {
-            let mut command = self.substitution_command(source)?;
+            let mut command = self.substitution_command(WorkerTask::Script {
+                source: source.into(),
+                file_candidate,
+            })?;
             command.stdout(Stdio::piped());
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Some(tty) = self.foreground.as_ref().filter(|tty| tty.has_terminal()) {

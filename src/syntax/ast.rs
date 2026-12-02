@@ -92,7 +92,10 @@ pub(crate) enum Part {
         name: String,
         index: ArrayIndex,
     },
-    Substitution(String),
+    Substitution {
+        source: String,
+        file_candidate: bool,
+    },
     Arithmetic(Word),
     Substring(Substring),
     Length(String),
@@ -140,6 +143,28 @@ pub(crate) enum ArrayIndex {
 }
 
 pub(crate) type Script = Vec<Statement>;
+
+pub(crate) fn file_substitution_target(script: &[Statement]) -> Option<(&Word, usize)> {
+    let [Statement::Pipeline(stages)] = script else {
+        return None;
+    };
+    let [command] = stages.as_slice() else {
+        return None;
+    };
+    if command.background || command.compound.is_some() || !command.words.is_empty() {
+        return None;
+    }
+    match command.redirects.as_slice() {
+        [
+            Redirect::File {
+                fd: 0,
+                target,
+                kind: RedirectKind::Read,
+            },
+        ] => Some((target, command.line)),
+        _ => None,
+    }
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Statement {

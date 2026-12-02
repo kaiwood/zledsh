@@ -919,3 +919,95 @@ printf 'not written' >link/output/ && exit 14
         b"payload\n"
     );
 }
+
+#[test]
+fn file_substitution_reads_native_bytes_without_running_a_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let contents = b"  first\xff line\n$(exit 22)\n\n";
+    fs::write(dir.path().join("input file"), contents).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("PATH", dir.path())
+        .env("LC_ALL", "C")
+        .args([
+            "-c",
+            r#"program=$(<"${file:=input file}") || exit 10
+case ${file-unset} in unset) ;; *) exit 11;; esac
+/usr/bin/printf '<%s>\n' "$program" "$(
+    # The input redirect can span lines and contain another substitution.
+    0<"$(/usr/bin/printf '%s' 'input file')";
+)""#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"<  first\xff line\n$(exit 22)>\n<  first\xff line\n$(exit 22)>\n"
+    );
+    assert_eq!(fs::read(dir.path().join("input file")).unwrap(), contents);
+}
+
+#[test]
+fn file_substitution_does_not_change_other_redirection_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("input"), b"not printed\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+        .current_dir(dir.path())
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("LC_ALL", "C")
+        .args([
+            "-c",
+            r#"<input
+/usr/bin/printf '<%s>\n' "$(<input <input)" "$(<input; /usr/bin/printf yes)" "$(<input /usr/bin/printf command)"
+alias action=''
+f() { /usr/bin/printf '<%s>\n' "$(<input action)" "$(<input)"; }
+alias action='/usr/bin/printf deferred'
+f"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"<>\n<yes>\n<command>\n<deferred>\n<not printed>\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn file_substitution_reports_missing_files_and_rejects_nul_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("binary"), b"before\0after\n").unwrap();
+    for (script, status, diagnostic) in [
+        (
+            "program=$(<missing)",
+            1,
+            "missing: No such file or directory",
+        ),
+        (
+            "program=$(<binary)",
+            2,
+            "command substitution contains a NUL byte",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_zledsh"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("LC_ALL", "C")
+            .args(["-c", script])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{output:?}"
+        );
+    }
+}
